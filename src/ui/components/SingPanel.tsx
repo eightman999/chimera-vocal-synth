@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { inPlugin } from "../../audio/pluginBridge.ts";
 import { useStore } from "../store.ts";
-import { useSing, playTune, stopSinging, soundingSyllable, sungNow, TUNES, ensureDictionary } from "../singing.ts";
+import { useSing, playTune, stopSinging, soundingSyllable, sungNow, TUNES, ensureDictionary, METERS, STYLES } from "../singing.ts";
 import { engine } from "../../audio/AudioEngine.ts";
 import { canRecord, Clip } from "../../song/record.ts";
 import { mouthWords } from "../mouthWords.ts";
@@ -16,6 +16,9 @@ import { LangPick } from "./LangPick.tsx";
 import { EncoderPages } from "./Encoder.tsx";
 import { noteName } from "./VoiceControls.tsx";
 import type { InfoFn } from "./AnatomyView.tsx";
+
+const STYLE_NAMES: Record<string, string> = { speech: "Original", kayo: "Kayō" };
+const STYLE_OPTIONS = STYLES.map((id) => ({ value: id, label: STYLE_NAMES[id] ?? id[0].toUpperCase() + id.slice(1) }));
 
 /** epilarynx narrowing for the singer's ring (measured: +3 to +12 dB at 2.4–3.6 kHz, adult male) */
 const RING = 0.85;
@@ -36,6 +39,7 @@ export const singInfo: InfoFn = (_m, _f, tele) => {
   if (tele && tele.t.voicing > 0.3) out.push(`Note ${noteName(tele.t.f0)} ${tele.t.f0.toFixed(0)} Hz`);
   const syl = syllableNow();
   if (syl) out.push(`Syllable ${syl}`);
+  if (tele && !inPlugin && useSing.getState().lungs > 0) out.push(`Air ${Math.round(tele.t.lungVolume * 100)}%`);
   out.push(useStore.getState().artic.epilarynx >= RING - 0.05 ? "Ring on" : "Ring off");
   return out;
 };
@@ -108,6 +112,42 @@ function SongControls() {
   const setTempo = useSing((s) => s.setTempo);
   const key = useSing((s) => s.key);
   const setKey = useSing((s) => s.setKey);
+  const support = useSing((s) => s.support);
+  const setSupport = useSing((s) => s.setSupport);
+  const openness = useSing((s) => s.openness);
+  const setOpenness = useSing((s) => s.setOpenness);
+  const accent = useSing((s) => s.accent);
+  const setAccent = useSing((s) => s.setAccent);
+  const meter = useSing((s) => s.meter);
+  const setMeter = useSing((s) => s.setMeter);
+  const natural = useSing((s) => s.natural);
+  const setNatural = useSing((s) => s.setNatural);
+  const posture = useSing((s) => s.posture);
+  const setPosture = useSing((s) => s.setPosture);
+  const nasal = useSing((s) => s.nasal);
+  const setNasal = useSing((s) => s.setNasal);
+  const register = useSing((s) => s.register);
+  const setRegister = useSing((s) => s.setRegister);
+  const pitchAdapt = useSing((s) => s.pitchAdapt);
+  const setPitchAdapt = useSing((s) => s.setPitchAdapt);
+  const lungs = useSing((s) => s.lungs);
+  const setLungs = useSing((s) => s.setLungs);
+  const catchBreath = useSing((s) => s.catchBreath);
+  const setCatchBreath = useSing((s) => s.setCatchBreath);
+  const kobushi = useSing((s) => s.kobushi);
+  const setKobushi = useSing((s) => s.setKobushi);
+  const shakuri = useSing((s) => s.shakuri);
+  const setShakuri = useSing((s) => s.setShakuri);
+  const fall = useSing((s) => s.fall);
+  const setFall = useSing((s) => s.setFall);
+  const vibratoLate = useSing((s) => s.vibratoLate);
+  const setVibratoLate = useSing((s) => s.setVibratoLate);
+  const vibratoPulse = useSing((s) => s.vibratoPulse);
+  const setVibratoPulse = useSing((s) => s.setVibratoPulse);
+  const vibratoShape = useSing((s) => s.vibratoShape);
+  const setVibratoShape = useSing((s) => s.setVibratoShape);
+  const percent = (v: number) => ({ value: String(Math.round(v * 100)), unit: "%" });
+  const bright = { label: "Bright", value: source.brightness, min: 0, max: 1, onChange: (v: number) => setSource({ brightness: v }), format: percent };
   return (
     <EncoderPages
       label="Song voice"
@@ -122,22 +162,61 @@ function SongControls() {
             { label: "Ring", value: epilarynx, min: 0, max: 1, onChange: (v) => setArtic({ epilarynx: v }), format: (v) => ({ value: String(Math.round(v * 100)), unit: "%" }) },
           ],
         },
-        // the tune's speed and key, from the next time Sing is pressed (the plugin has no tunes: the host plays)
+        // Six full pages keep the tabs on one line on desktop. The plugin has only Song and Tone.
         ...(inPlugin
-          ? []
+          ? [{ name: "Tone", encoders: [bright] }]
           : [
+              {
+                name: "Singer",
+                encoders: [
+                  { label: "Support", value: support, min: 0, max: 1, onChange: setSupport, format: percent },
+                  { label: "Open", value: openness, min: 0, max: 1, onChange: setOpenness, format: percent },
+                  // finite air: the singer runs down and must breathe (0 is endless); the planner cuts a phrase's last note short for it
+                  { label: "Lungs", value: lungs, min: 0, max: 1, onChange: setLungs, format: percent },
+                  { label: "Catch", value: catchBreath, min: 0, max: 1, onChange: setCatchBreath, format: percent },
+                ],
+              },
+              {
+                name: "Style",
+                encoders: [
+                  { label: "Natural", value: natural, min: 0, max: 1, onChange: setNatural, format: percent },
+                  { label: "Posture", value: posture, min: 0, max: 1, onChange: setPosture, format: percent },
+                  { label: "Nasal", value: nasal, min: 0, max: 1, onChange: setNasal, format: percent },
+                  bright,
+                ],
+              },
+              {
+                name: "Range",
+                encoders: [
+                  // the voice's chest-to-head change through the passaggio, and the vowel's shape following the pitch
+                  { label: "Register", value: register, min: 0, max: 1, onChange: setRegister, format: percent },
+                  { label: "Adapt", value: pitchAdapt, min: 0, max: 1, onChange: setPitchAdapt, format: percent },
+                  // the body's part in the vibrato (breath and fold tension move with the wave), and the style's vibrato character
+                  { label: "Vib pulse", value: vibratoPulse, min: 0, max: 1, onChange: setVibratoPulse, format: percent },
+                  { label: "Vib shape", value: vibratoShape, min: 0, max: 1, onChange: setVibratoShape, format: percent },
+                ],
+              },
+              {
+                name: "Ornament",
+                encoders: [
+                  // pitch ornaments the planner adds by itself, where they belong and once a phrase (a style brings its own amounts)
+                  { label: "Kobushi", value: kobushi, min: 0, max: 1, onChange: setKobushi, format: percent },
+                  { label: "Shakuri", value: shakuri, min: 0, max: 1, onChange: setShakuri, format: percent },
+                  { label: "Fall", value: fall, min: 0, max: 1, onChange: setFall, format: percent },
+                  { label: "Late vib", value: vibratoLate, min: 0, max: 1, onChange: setVibratoLate, format: percent },
+                ],
+              },
               {
                 name: "Tune",
                 encoders: [
                   { label: "Tempo", value: tempo, min: 0.5, max: 1.5, step: 0.05, onChange: (v: number) => setTempo(Math.round(v * 20) / 20), format: (v: number) => ({ value: String(Math.round(v * 100)), unit: "%" }) },
                   { label: "Key", value: key, min: -12, max: 12, step: 1, onChange: (v: number) => setKey(Math.round(v)), format: (v: number) => ({ value: (v > 0.5 ? "+" : "") + String(Math.round(v)), unit: "semitones" }) },
+                  { label: "Accent", value: accent, min: 0, max: 1, onChange: setAccent, format: percent },
+                  // stepped by index into METERS: Off, 2, 3, 4, 6
+                  { label: "Meter", value: METERS.indexOf(meter), min: 0, max: METERS.length - 1, step: 1, onChange: (v: number) => setMeter(METERS[Math.round(v)]), format: (v: number) => (METERS[Math.round(v)] ? { value: String(METERS[Math.round(v)]), unit: "beats" } : { value: "Off", unit: "" }) },
                 ],
               },
             ]),
-        {
-          name: "Tone",
-          encoders: [{ label: "Bright", value: source.brightness, min: 0, max: 1, onChange: (v) => setSource({ brightness: v }), format: (v) => ({ value: String(Math.round(v * 100)), unit: "%" }) }],
-        },
       ]}
     />
   );
@@ -153,6 +232,8 @@ function SingActions() {
   const playing = useSing((s) => s.playing);
   const tune = useSing((s) => s.tune);
   const setTune = useSing((s) => s.setTune);
+  const style = useSing((s) => s.style);
+  const setStyle = useSing((s) => s.setStyle);
   const [pending, setPending] = useState(false);
   const [recording, setRecording] = useState(false);
   const [clip, setClip] = useState<{ file: File; url: string } | null>(null);
@@ -240,6 +321,16 @@ function SingActions() {
         onChange={(id) => {
           setTune(id);
           if ((playing || pending) && !recording) sing(id);
+        }}
+      />
+      <Menu
+        label="Singing style"
+        value={style}
+        options={STYLE_OPTIONS}
+        onChange={(id) => {
+          setStyle(id);
+          // The score already scheduled has the previous singer's articulation and ornaments.
+          if ((playing || pending) && !recording) sing(tune);
         }}
       />
       {canRecord() && (

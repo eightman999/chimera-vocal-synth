@@ -1,20 +1,25 @@
 /**
- * The engine's binary gesture records (layout version 1, crates/chimera-wasm/src/lib.rs): how
+ * The engine's binary gesture records (layout version 5, crates/chimera-wasm/src/lib.rs): how
  * gestures cross into the wasm engine on the audio thread, where JSON and TextEncoder are out of
- * reach. 272 little-endian bytes per gesture; NaN marks an absent value.
+ * reach. 288 little-endian bytes per gesture; NaN marks an absent value.
  */
 import type { Gesture } from "./types.ts";
 
-export const LAYOUT_VERSION = 1;
-export const GESTURE_RECORD = 272;
+export const LAYOUT_VERSION = 5;
+export const GESTURE_RECORD = 288;
+
+/** Source patch slots, in engine_set_source order. */
+export const SOURCE_KEYS = ["f0", "glide", "pressure", "breathiness", "tension", "fry", "roughness", "vibratoDepth", "vibratoRate", "drift", "voiced", "brightness", "lungs", "lungSupport", "vibratoPulse", "natural"];
 
 /** Control keys in the engine's order: the 17 articulators, then the source channels. */
 export const CONTROL_KEYS = [
   "jaw", "tbX", "tbY", "ttX", "ttY", "ttCurl", "root", "lipAp", "lipProt", "lipWidth", "labiodental", "velum", "larynx", "epilarynx", "ventricular", "lateral", "dorsum",
-  "abduction", "closure", "breath", "f0", "vibrato",
+  "abduction", "closure", "breath", "f0", "vibrato", "register", "vibratoRate",
 ] as const;
 const KEY_INDEX: Record<string, number> = Object.fromEntries(CONTROL_KEYS.map((k, i) => [k, i]));
 const LABEL_CAP = 24;
+/** The label's byte offset in a record: after the head and the targets. */
+const LABEL_AT = 64 + 8 * CONTROL_KEYS.length;
 
 /** UTF-8 encode (no TextEncoder in the AudioWorkletGlobalScope). */
 export function utf8(s: string): number[] {
@@ -59,7 +64,7 @@ export function writeGestures(buf: ArrayBuffer, at: number, gestures: readonly G
       const k = KEY_INDEX[key];
       if (k !== undefined && value !== undefined) dv.setFloat64(o + 64 + k * 8, value, true);
     }
-    if (g.label === undefined) bytes[o + 240] = 255;
+    if (g.label === undefined) bytes[o + LABEL_AT] = 255;
     else {
       let b = utf8(g.label);
       if (b.length > LABEL_CAP) {
@@ -68,8 +73,8 @@ export function writeGestures(buf: ArrayBuffer, at: number, gestures: readonly G
         while (n > 0 && (b[n] & 0xc0) === 0x80) n--;
         b = b.slice(0, n);
       }
-      bytes[o + 240] = b.length;
-      bytes.set(b, o + 241);
+      bytes[o + LABEL_AT] = b.length;
+      bytes.set(b, o + LABEL_AT + 1);
     }
   }
   return n;

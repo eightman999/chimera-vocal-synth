@@ -4,7 +4,7 @@
 //! on the beat as a 120 ms plateau, and listening diagnoses of the renders, by language models,
 //! heard 两 as li-ang). Measured on the voice's
 //! articulators, as `chimera render notes --artic` records them.
-use chimera::anatomy::human::{ArticKey, BODY_MALE};
+use chimera::anatomy::human::{ArticKey, BODY_MALE, tongue_body_in_head};
 use chimera::phonetics::mandarin::pinyin_syllable;
 use chimera::phonetics::sing::{SongOptions, SungNote, plan_song};
 use chimera::phonetics::Syllable;
@@ -16,7 +16,7 @@ const BEAT_AT: f64 = 0.5;
 const STEP: usize = 240; // 5 ms
 
 /// The articulators of one sung one-beat syllable on the male body at 90 bpm, every 5 ms from the
-/// start; `at(key, ms after the beat)`.
+/// start (the tongue body in the head frame, see [`frame`]); `at(key, ms after the beat)`.
 struct Track {
     frames: Vec<Vec<f64>>,
     vowels: Vec<(String, f64, f64)>,
@@ -34,6 +34,21 @@ impl Track {
     }
 }
 
+/// The articulators, the tongue body where it is in the head (the jaw carries it: its articulator
+/// values are in the jaw's frame).
+fn frame(v: &HumanVoice) -> Vec<f64> {
+    let x = &v.artic.x;
+    let head = tongue_body_in_head(x.jaw, x.tb_x, x.tb_y);
+    ArticKey::ALL
+        .iter()
+        .map(|k| match k {
+            ArticKey::TbX => head.x,
+            ArticKey::TbY => head.y,
+            _ => x.get(*k),
+        })
+        .collect()
+}
+
 fn sing(syl: &Syllable) -> Track {
     let plan = plan_song(&[SungNote { midi: 50.0, beats: 1.0, syl: syl.clone() }], &SongOptions { body: "male".into(), bpm: BPM, t0: BEAT_AT, vibrato: 0.0, ..Default::default() });
     let mut v = HumanVoice::new(FS, BODY_MALE, 2);
@@ -41,10 +56,10 @@ fn sing(syl: &Syllable) -> Track {
     v.schedule(&plan.gestures);
     let n = (FS * (BEAT_AT + 0.7)) as usize;
     let mut out = vec![0f32; STEP];
-    let mut frames = vec![ArticKey::ALL.iter().map(|k| v.artic.x.get(*k)).collect()];
+    let mut frames = vec![frame(&v)];
     for _ in 0..n / STEP {
         v.render(&mut out);
-        frames.push(ArticKey::ALL.iter().map(|k| v.artic.x.get(*k)).collect());
+        frames.push(frame(&v));
     }
     Track { frames, vowels: plan.segments.iter().filter(|s| s.kind == "vowel").map(|s| (s.ipa.clone(), s.t0, s.t1)).collect() }
 }
@@ -136,7 +151,7 @@ fn triphthongs_keep_their_off_glide() {
 #[test]
 fn a_live_note_sings_the_glide_short_too() {
     use chimera::phonetics::sing::{NoteOnOptions, plan_note_on};
-    let g = plan_note_on(&py("hua4"), 50.0, &NoteOnOptions { body: "male".into(), vibrato: 0.0, tag: 10.0, legato_from: None });
+    let g = plan_note_on(&py("hua4"), 50.0, &NoteOnOptions { body: "male".into(), vibrato: 0.0, tag: 10.0, legato_from: None, ..Default::default() });
     let u = g.iter().find(|g| g.label.as_ref().is_some_and(|l| l.as_str() == "u̠")).expect("the glide u");
     assert!(u.t1 - u.t0 <= 0.06, "the live glide is {} s", u.t1 - u.t0);
 }

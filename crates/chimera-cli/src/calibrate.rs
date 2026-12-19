@@ -7,6 +7,7 @@ use crate::repo_path;
 use chimera::airway::frequency::{find_peaks, transfer_function};
 use chimera::anatomy::human::{
     ArticKey, BODY_CHILD, BODY_FEMALE, BODY_MALE, HumanArtic, HumanBody, NEUTRAL, rest_tip,
+    tongue_body_in_head, tongue_body_in_jaw,
 };
 use chimera::math::{js_max, js_min, js_round, ln, pow};
 use chimera::phonetics::inventory::consonants as inventory;
@@ -93,25 +94,44 @@ fn start_from(ipa: &str, body: &str) -> Option<(&'static str, &'static str)> {
     }
 }
 
-/// The 9 fitted coordinates (`VOWEL_KEYS` order) of the entry `ipa` in a body's table.
+/// The 9 fitted coordinates (`VOWEL_KEYS` order) of the entry `ipa` in a body's table, the tongue
+/// body in the head frame (as the fit works: see [`to_artic`]).
 fn solved_posture(table: &[(String, Json)], ipa: &str) -> Option<Vec<f64>> {
     let Json::Obj(entry) = &table.iter().find(|(k, _)| k == ipa)?.1 else { return None };
     let Json::Obj(artic) = &entry.iter().find(|(k, _)| k == "artic")?.1 else { return None };
-    ["tbX", "tbY", "jaw", "lipAp", "lipProt", "lipWidth", "root", "larynx", "ttCurl"]
+    let mut p: Vec<f64> = ["tbX", "tbY", "jaw", "lipAp", "lipProt", "lipWidth", "root", "larynx", "ttCurl"]
         .iter()
         .map(|key| match artic.iter().find(|(k, _)| k == key)?.1 {
             Json::Num(x) => Some(x),
             _ => None,
         })
-        .collect()
+        .collect::<Option<_>>()?;
+    let head = tongue_body_in_head(p[2], p[0], p[1]);
+    (p[0], p[1]) = (head.x, head.y);
+    Some(p)
 }
 
+/// A fitted posture's tongue body as the table stores it: the head-frame fit at the table's three
+/// decimals (jaw too), turned into the jaw's frame ([`tongue_body_in_jaw`]) and rounded again. The
+/// fit works in the head frame (its bounds and priors were written there), and rounding before
+/// the turn makes the stored numbers the exact conversion of the head-frame table the fit made
+/// before the jaw carried the tongue, so a refit reproduces them as it reproduced those.
+fn stored_tongue(jaw: f64, head_x: f64, head_y: f64) -> (f64, f64) {
+    let t = tongue_body_in_jaw(round3(jaw), round3(head_x), round3(head_y));
+    (round3(t.x), round3(t.y))
+}
+
+/// The posture of fitted coordinates `p` (`VOWEL_KEYS` order). The fit's tongue body `p[0]`,
+/// `p[1]` is a head-frame position (where the tongue is, whatever the jaw): it is turned into the
+/// jaw's frame the articulators use.
 fn to_artic(p: &[f64], fixed: Option<&Apical>) -> HumanArtic {
-    let (tb_x, tb_y, jaw, mut lip_ap, mut lip_prot, mut lip_width, root, larynx, mut curl) =
+    let (head_x, head_y, jaw, mut lip_ap, mut lip_prot, mut lip_width, root, larynx, mut curl) =
         (p[0], p[1], p[2], p[3], p[4], p[5], p[6], p[7], p[8]);
     if let Some(f) = fixed {
         (lip_ap, lip_prot, lip_width, curl) = (f.lip_ap, f.lip_prot, f.lip_width, f.curl);
     }
+    let tb = tongue_body_in_jaw(jaw, head_x, head_y);
+    let (tb_x, tb_y) = (tb.x, tb.y);
     let tip = rest_tip(jaw, tb_x, tb_y);
     // rhotic curl raises the tip toward the post-alveolar region
     let (mut tt_x, mut tt_y) = (tip.x - 0.4 * curl, tip.y + 2.0 * curl);
@@ -327,9 +347,10 @@ pub fn vowels(a: &[String]) -> Result<(), String> {
                 })
                 .collect();
             let nums = |xs: &mut dyn Iterator<Item = f64>| Json::Arr(xs.map(Json::Num).collect());
+            let (tb_x, tb_y) = stored_tongue(best.x[2], best.x[0], best.x[1]);
             let artic = [
-                ("tbX", a.tb_x),
-                ("tbY", a.tb_y),
+                ("tbX", tb_x),
+                ("tbY", tb_y),
                 ("jaw", a.jaw),
                 ("lipAp", a.lip_ap),
                 ("lipProt", a.lip_prot),
@@ -364,7 +385,7 @@ pub fn vowels(a: &[String]) -> Result<(), String> {
                 ]),
             ));
             println!(
-                "{} {} F={}  T={}  err%={}  tb=({},{}) jaw={} lip={}/{}/{} root={} lx={} curl={}",
+                "{} {} F={}  T={}  err%={}  tb(head)=({},{}) jaw={} lip={}/{}/{} root={} lx={} curl={}",
                 pad_end(bname, 6),
                 pad_end(vw.ipa, 2),
                 f.iter()
@@ -377,8 +398,8 @@ pub fn vowels(a: &[String]) -> Result<(), String> {
                 err.iter()
                     .map(|e| pad_start(&fixed(*e, 1), 6))
                     .collect::<String>(),
-                fixed(a.tb_x, 2),
-                fixed(a.tb_y, 2),
+                fixed(best.x[0], 2),
+                fixed(best.x[1], 2),
                 fixed(a.jaw, 2),
                 fixed(a.lip_ap, 2),
                 fixed(a.lip_prot, 2),
@@ -395,6 +416,10 @@ pub fn vowels(a: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+/// The jaw (cm) the fricatives are calibrated at: the tongue-body consonants' targets
+/// (`inventory.rs`) are in the jaw's frame for this jaw.
+pub const CONSONANT_JAW: f64 = 0.55;
+
 /// The main coordinate of each fricative set so the constriction area matches its target
 /// (adult-male target × body scale²) in an /a/-like context: bisection on the monotonic contact
 /// model. Reads the vowel table (its /ɑ/) from disk. `calibrate consonants [--out file]`
@@ -406,8 +431,13 @@ pub fn consonants(a: &[String]) -> Result<(), String> {
     let mut result: Vec<(String, Json)> = Vec::new();
     for (name, body) in BODIES {
         let mut air = HumanAirway::new(96000.0, body);
+        // /ɑ/'s tongue where /ɑ/ has it, with the jaw raised to 0.55 under it (the jaw carries the
+        // tongue, so its frame values are turned to keep it in place)
         let mut ctx = vtable[name]["ɑ"].artic.apply_to(&NEUTRAL);
-        ctx.set(ArticKey::Jaw, 0.55);
+        let head = tongue_body_in_head(ctx.jaw, ctx.tb_x, ctx.tb_y);
+        ctx.set(ArticKey::Jaw, CONSONANT_JAW);
+        let tb = tongue_body_in_jaw(CONSONANT_JAW, head.x, head.y);
+        (ctx.tb_x, ctx.tb_y) = (tb.x, tb.y);
         let mut table: Vec<(String, Json)> = Vec::new();
         for p in inventory() {
             let (Some(area), Some(key)) = (p.area, p.cal_key) else {

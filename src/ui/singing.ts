@@ -13,7 +13,7 @@ import { inPlugin, setParam } from "../audio/pluginBridge.ts";
 import { g2p, zh } from "./speech.ts";
 import { hasHan, lyricsToSyllables, type Lang, type Syllable } from "../wasm/engine.ts";
 import { planSong, planNoteOn, planNoteOff, planMelisma } from "../wasm/engine.ts";
-import { EXHALE_LABEL } from "../wasm/engine.ts";
+import { EXHALE_LABEL, STYLES, singerPreset } from "../wasm/engine.ts";
 import type { Gesture } from "../wasm/types.ts";
 import { nearestBody, type BodyMix } from "./body.ts";
 import { TUNES } from "../song/tunes.ts";
@@ -54,6 +54,40 @@ interface SingState {
   tempo: number;
   /** semitones up or down from the tune's own key (after the body's octave) */
   key: number;
+  /** phrase-long breath support, 0..1 (0: off) */
+  support: number;
+  /** how open the sung vowels are, 0..1 (0: off) */
+  openness: number;
+  /** metrical accent on the strong beats, 0..1 (0: off) */
+  accent: number;
+  /** beats in a bar, one of METERS (0: none) */
+  meter: number;
+  /** glottal return, turbulence and cycle variation, 0..1 */
+  natural: number;
+  /** singer preset, one of STYLES ("speech": original) */
+  style: string;
+  /** how much of the style's posture, 0..1 */
+  posture: number;
+  /** a faintly open soft palate on vowels, 0..1 (0: shut) */
+  nasal: number;
+  /** chest to head register as the pitch rises through the passaggio, 0..1 (0: off) */
+  register: number;
+  /** how much the vowel's shape follows the pitch, 0..1 (0: off) */
+  pitchAdapt: number;
+  /** how much air the lungs hold (0: off, endless air) */
+  lungs: number;
+  /** how much of a phrase's last note is cut for a breath (planned songs) */
+  catchBreath: number;
+  /** pitch ornaments the planner adds, each 0..1 (0: none): a turn before a note change, a scoop into a
+   *  phrase, a fall at its end, the vibrato starting late (choosing a style sets them to its own) */
+  kobushi: number;
+  shakuri: number;
+  fall: number;
+  vibratoLate: number;
+  /** the body's part in the vibrato, 0..1 (lung pressure and fold tension move with the wave; 0: none) */
+  vibratoPulse: number;
+  /** the style's vibrato character, 0..1 (depth, rate, growth through the note, quickening at the end; 0: as before) */
+  vibratoShape: number;
   /** the tune being sung, if any */
   playing: string | null;
   /** index in `syllables` of the one the tune is singing (−1: none, or the tune sings "la") */
@@ -65,26 +99,66 @@ interface SingState {
   setTune: (id: string) => void;
   setTempo: (x: number) => void;
   setKey: (semitones: number) => void;
+  setSupport: (x: number) => void;
+  setOpenness: (x: number) => void;
+  setAccent: (x: number) => void;
+  setMeter: (beats: number) => void;
+  setNatural: (x: number) => void;
+  setStyle: (style: string) => void;
+  setPosture: (x: number) => void;
+  setNasal: (x: number) => void;
+  setRegister: (x: number) => void;
+  setPitchAdapt: (x: number) => void;
+  setLungs: (x: number) => void;
+  setCatchBreath: (x: number) => void;
+  setKobushi: (x: number) => void;
+  setShakuri: (x: number) => void;
+  setFall: (x: number) => void;
+  setVibratoLate: (x: number) => void;
+  setVibratoPulse: (x: number) => void;
+  setVibratoShape: (x: number) => void;
 }
 
-const KEPT = "chimera-sing";
+/** The meters the planner knows (0: none). */
+export const METERS = [0, 2, 3, 4, 6];
+export { STYLES };
 
-/**
- * the last session's words and their language, tune, tempo and key (anything missing or odd: the
- * defaults). Not in the plugin: the project keeps its words, and every instance shares this storage.
- */
-function kept(): { lyrics: string; lang: Lang; tune: string; tempo: number; key: number } {
-  const d = { lyrics: DEFAULT_LYRICS, lang: "en" as Lang, tune: TUNES[0].id, tempo: 1, key: 0 };
+const KEPT = "chimera-sing";
+const unit = (x: unknown, d: number) => (typeof x === "number" && x >= 0 && x <= 1 ? x : d);
+
+/** Open new web sessions on Solo. Keep saved overrides, including zeros on an older singer.
+ *  The plugin gets its settings from the host project and has no singer presets. */
+function kept() {
+  const d = { lyrics: DEFAULT_LYRICS, lang: "en" as Lang, tune: TUNES[0].id, tempo: 1, key: 0, meter: 4, nasal: 0, lungs: 0, ...singerPreset(inPlugin ? "speech" : "solo") };
   if (inPlugin) return d;
   try {
     const k = JSON.parse(localStorage.getItem(KEPT) ?? "null") as Record<string, unknown> | null;
     if (!k) return d;
+    const preset = singerPreset(typeof k.style === "string" && STYLES.includes(k.style) ? k.style : d.style);
     return {
       lyrics: typeof k.lyrics === "string" ? k.lyrics : d.lyrics,
       lang: k.lang === "tr" || k.lang === "fi" ? k.lang : d.lang,
       tune: TUNES.some((t) => t.id === k.tune) ? (k.tune as string) : d.tune,
       tempo: typeof k.tempo === "number" && k.tempo >= 0.5 && k.tempo <= 1.5 ? k.tempo : d.tempo,
       key: typeof k.key === "number" && Math.abs(k.key) <= 12 ? Math.round(k.key) : d.key,
+      support: unit(k.support, preset.support),
+      openness: unit(k.openness, preset.openness),
+      accent: unit(k.accent, preset.accent),
+      meter: typeof k.meter === "number" && METERS.includes(k.meter) ? k.meter : d.meter,
+      style: preset.style,
+      natural: unit(k.natural, preset.natural),
+      posture: unit(k.posture, preset.posture),
+      nasal: unit(k.nasal, d.nasal),
+      register: unit(k.register, preset.register),
+      pitchAdapt: unit(k.pitchAdapt, preset.pitchAdapt),
+      lungs: unit(k.lungs, d.lungs),
+      catchBreath: unit(k.catchBreath, preset.catchBreath),
+      kobushi: unit(k.kobushi, preset.kobushi),
+      shakuri: unit(k.shakuri, preset.shakuri),
+      fall: unit(k.fall, preset.fall),
+      vibratoLate: unit(k.vibratoLate, preset.vibratoLate),
+      vibratoPulse: unit(k.vibratoPulse, preset.vibratoPulse),
+      vibratoShape: unit(k.vibratoShape, preset.vibratoShape),
     };
   } catch {
     return d; // no storage here (a private window): start fresh
@@ -96,14 +170,10 @@ const atLoad = kept();
 let ownWords: { lyrics: string; lang: Lang } | null = null;
 
 export const useSing = create<SingState>((set, get) => ({
-  lyrics: atLoad.lyrics,
-  lang: atLoad.lang,
+  ...atLoad,
   syllables: lyricsToSyllables(atLoad.lyrics, atLoad.lang),
   cursor: 0,
   vibrato: 35,
-  tune: atLoad.tune,
-  tempo: atLoad.tempo,
-  key: atLoad.key,
   playing: null,
   at: -1,
   setLyrics: (text) => {
@@ -155,13 +225,32 @@ export const useSing = create<SingState>((set, get) => ({
   },
   setTempo: (x) => set({ tempo: x }),
   setKey: (semitones) => set({ key: semitones }),
+  setSupport: (x) => set({ support: x }),
+  setOpenness: (x) => set({ openness: x }),
+  setAccent: (x) => set({ accent: x }),
+  setMeter: (beats) => set({ meter: beats }),
+  setNatural: (x) => set({ natural: x }),
+  // The source and the next plan change together. The player can adjust each knob afterwards.
+  setStyle: (style) => set(singerPreset(style)),
+  setPosture: (x) => set({ posture: x }),
+  setNasal: (x) => set({ nasal: x }),
+  setRegister: (x) => set({ register: x }),
+  setPitchAdapt: (x) => set({ pitchAdapt: x }),
+  setLungs: (x) => set({ lungs: x }),
+  setCatchBreath: (x) => set({ catchBreath: x }),
+  setKobushi: (x) => set({ kobushi: x }),
+  setShakuri: (x) => set({ shakuri: x }),
+  setFall: (x) => set({ fall: x }),
+  setVibratoLate: (x) => set({ vibratoLate: x }),
+  setVibratoPulse: (x) => set({ vibratoPulse: x }),
+  setVibratoShape: (x) => set({ vibratoShape: x }),
 }));
 
+const keptKeys = Object.keys(atLoad) as (keyof typeof atLoad)[];
 useSing.subscribe((s, p) => {
-  if (inPlugin) return;
-  if (s.lyrics === p.lyrics && s.lang === p.lang && s.tune === p.tune && s.tempo === p.tempo && s.key === p.key) return;
+  if (inPlugin || !keptKeys.some((key) => s[key] !== p[key])) return;
   try {
-    localStorage.setItem(KEPT, JSON.stringify({ lyrics: s.lyrics, lang: s.lang, tune: s.tune, tempo: s.tempo, key: s.key }));
+    localStorage.setItem(KEPT, JSON.stringify(Object.fromEntries(keptKeys.map((key) => [key, s[key]]))));
   } catch {
     // not kept: the session still works
   }
@@ -263,7 +352,8 @@ function startNote(syl: Syllable, midi: number, velocity: number, body: BodyMix,
     engine.release(from.tag + 1);
     from.note.t1 = t;
   }
-  const gs: Gesture[] = planNoteOn(syl, midi, { body, vibrato: useSing.getState().vibrato, tag, legatoFrom: from ? { syl: from.syl, midi: from.midi } : undefined });
+  const { openness, style, posture, nasal, register, pitchAdapt, vibratoShape } = useSing.getState();
+  const gs: Gesture[] = planNoteOn(syl, midi, { body, vibrato: useSing.getState().vibrato, openness, style, posture, nasal, register, pitchAdapt, vibratoShape, tag, legatoFrom: from ? { syl: from.syl, midi: from.midi } : undefined });
   const breath = breathFor(velocity);
   for (const g of gs) if (g.targets.breath !== undefined) g.targets = { ...g.targets, breath: g.targets.breath * breath };
   engine.scheduleGestures(gs);
@@ -271,11 +361,12 @@ function startNote(syl: Syllable, midi: number, velocity: number, body: BodyMix,
 }
 
 /** The held vowel moves to a new pitch (melisma, or back to a key still down). */
-function glide(midi: number, text: string): void {
+function glide(midi: number, text: string, body: BodyMix): void {
   const s = sounding!;
   const t = now();
   engine.release(s.tag + 1);
-  engine.scheduleGestures(planMelisma(midi, { vibrato: useSing.getState().vibrato, tag: s.tag }));
+  const { vibrato, register, style, vibratoShape } = useSing.getState();
+  engine.scheduleGestures(planMelisma(midi, { vibrato, tag: s.tag, register, body, style, vibratoShape }));
   s.note.t1 = t;
   s.midi = midi;
   s.note = addNote(midi, t, text);
@@ -325,7 +416,7 @@ export function singNoteOn(midi: number, velocity: number, body: BodyMix): void 
   const syls = st.syllables.length ? st.syllables : [AH];
   const i = st.cursor % syls.length;
   const syl = syls[i];
-  if (syl.melisma && sounding) glide(midi, syl.text);
+  if (syl.melisma && sounding) glide(midi, syl.text, body);
   // a melisma with nothing held: sing its vowel again, without the onset
   else startNote(syl.melisma ? { ...parentOf(syls, i), onset: [] } : syl, midi, velocity, body, syl.text);
   useSing.setState({ cursor: (i + 1) % syls.length });
@@ -336,7 +427,7 @@ export function singNoteOff(midi: number, body: BodyMix): void {
   const s = sounding;
   if (!s || s.midi !== midi) return;
   if (keys.length) {
-    glide(keys[keys.length - 1], "~");
+    glide(keys[keys.length - 1], "~", body);
     return;
   }
   engine.release(s.tag);
@@ -437,7 +528,7 @@ export async function playTune(id: string, body: BodyMix, ready?: () => Promise<
   if (!notes.length) return false;
   const bpm = tune.bpm * st.tempo;
   const t0 = 0.35;
-  const plan = planSong(notes, { body, bpm, t0, vibrato: st.vibrato });
+  const plan = planSong(notes, { body, bpm, t0, vibrato: st.vibrato, natural: st.natural, support: st.support, openness: st.openness, meter: st.meter, barPos: 0, accent: st.accent, style: st.style, posture: st.posture, nasal: st.nasal, register: st.register, pitchAdapt: st.pitchAdapt, catchBreath: st.catchBreath, kobushi: st.kobushi, shakuri: st.shakuri, fall: st.fall, vibratoLate: st.vibratoLate, vibratoShape: st.vibratoShape });
   hooks.onStart?.();
   const beat = 60 / bpm;
   let t = t0;

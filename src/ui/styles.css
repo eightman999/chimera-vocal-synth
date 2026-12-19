@@ -1735,6 +1735,15 @@ button.primary.large {
   visibility: hidden;
 }
 
+/* Only the sizers determine the column width. Fractional glyph advances in the
+   live number (e.g. 100 vs 000) must not move the unit beside it. */
+.enc-value-box > output {
+  contain: inline-size;
+  justify-self: stretch;
+  text-align: center;
+  white-space: nowrap;
+}
+
 .enc-unit {
   font-size: 12px;
   letter-spacing: 0.06em;

@@ -6,12 +6,11 @@
 import { fileURLToPath } from "node:url";
 import { describe, expect, test } from "bun:test";
 import { readFileSync, existsSync } from "node:fs";
-import { writeGestures, writeSteps, CONTROL_KEYS, GESTURE_RECORD, MAX_BEAT_STEPS } from "../src/wasm/wire.ts";
+import { writeGestures, writeSteps, CONTROL_KEYS, SOURCE_KEYS, LAYOUT_VERSION, GESTURE_RECORD, MAX_BEAT_STEPS } from "../src/wasm/wire.ts";
 import type { Gesture } from "../src/wasm/types.ts";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const WASM = `${ROOT}target/wasm32-unknown-unknown/release/chimera_wasm.wasm`;
-const SOURCE_KEYS = ["f0", "glide", "pressure", "breathiness", "tension", "fry", "roughness", "vibratoDepth", "vibratoRate", "drift", "voiced", "brightness"];
 
 interface Exports {
   memory: WebAssembly.Memory;
@@ -66,6 +65,19 @@ function render(x: Exports, s: { body: string; fsOut: number; samples: number; o
 }
 
 describe("wasm engine", () => {
+  test.skipIf(!existsSync(WASM))("natural reaches the folds through the worklet source slots", () => {
+    const x = instance();
+    expect((x.chimera_layout_version as F)()).toBe(LAYOUT_VERSION);
+    const sing = (natural?: number) => render(x, {
+      body: "female", samples: 16384, fsOut: 48000,
+      ops: [{ at: 0, op: "source", values: { f0: 330, ...(natural === undefined ? {} : { natural }) } }, { at: 0, op: "gate", level: 1 }],
+    });
+    const original = sing(), coupled = sing(1);
+    expect(original).toEqual(sing(0));
+    expect(coupled.every(Number.isFinite)).toBe(true);
+    expect(coupled.some((s, i) => Math.abs(s - original[i]) > 0.01)).toBe(true);
+    expect(coupled).toEqual(sing(1));
+  });
   test.skipIf(!existsSync(WASM))("renders the voice scenarios bit-identically to the native build", () => {
     const proc = Bun.spawnSync(["cargo", "run", "-q", "--release", "-p", "chimera-wasm", "--example", "render_scenarios"], { cwd: ROOT });
     expect(proc.exitCode).toBe(0);
@@ -86,9 +98,9 @@ describe("wasm engine", () => {
       expect(`${s.name}: ${diff} samples differ`).toBe(`${s.name}: 0 samples differ`);
     }
   }, 120000);
-  test("gesture records are 272 bytes", () => {
-    expect(GESTURE_RECORD).toBe(272);
-    expect(CONTROL_KEYS.length).toBe(22);
+  test("gesture records are 288 bytes", () => {
+    expect(GESTURE_RECORD).toBe(288);
+    expect(CONTROL_KEYS.length).toBe(24);
   });
 
   // #100: the worklet's path for a long beat (writeSteps → engine_set_beat) played only the first

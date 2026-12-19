@@ -5,7 +5,7 @@
 import { fileURLToPath } from "node:url";
 import { readFileSync } from "node:fs";
 import { initChimera } from "../src/wasm/chimera.ts";
-import { writeGestures, fromUtf8 } from "../src/wasm/wire.ts";
+import { writeGestures, fromUtf8, SOURCE_KEYS } from "../src/wasm/wire.ts";
 import type { Gesture } from "../src/wasm/types.ts";
 
 export const WASM_PATH = fileURLToPath(new URL("../src/wasm/chimera.wasm", import.meta.url));
@@ -46,9 +46,8 @@ export class WasmVoice {
   }
   /** Source values by name (crates/chimera-wasm engine_set_source order). */
   setSource(values: Record<string, number | boolean>): void {
-    const keys = ["f0", "glide", "pressure", "breathiness", "tension", "fry", "roughness", "vibratoDepth", "vibratoRate", "drift", "voiced", "brightness"];
     const v = new Float64Array(this.x.memory.buffer, this.x.engine_values(this.h), 32).fill(NaN);
-    for (const [k, val] of Object.entries(values)) v[keys.indexOf(k)] = typeof val === "boolean" ? (val ? 1 : 0) : val;
+    for (const [k, val] of Object.entries(values)) v[SOURCE_KEYS.indexOf(k)] = typeof val === "boolean" ? (val ? 1 : 0) : val;
     this.x.engine_set_source(this.h);
   }
   render(n: number): Float32Array {
@@ -62,9 +61,9 @@ export class WasmVoice {
   /** f0, voicing and the oral tube's areas now (resets the telemetry's RMS measurements). */
   state(): { f0: number; voicing: number; orAreas: Float64Array } {
     const p = this.x.engine_telemetry(this.h);
-    const head = new Float64Array(this.x.memory.buffer, p, 16);
+    const head = new Float64Array(this.x.memory.buffer, p, 17);
     const [nArtic, nPh, nOr] = [head[11], head[12], head[13]];
-    const orAreas = new Float64Array(this.x.memory.buffer, p + 8 * (16 + nArtic + nPh), nOr).slice();
+    const orAreas = new Float64Array(this.x.memory.buffer, p + 8 * (17 + nArtic + nPh), nOr).slice();
     return { f0: head[3], voicing: head[4], orAreas };
   }
   /** The gesture score (times on the voice clock). */

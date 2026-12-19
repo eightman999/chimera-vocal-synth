@@ -98,6 +98,10 @@ pub struct HumanAirway {
     /// first sample, the flow's slope stepped up, the release's counterpart of the seal's click: a
     /// /p/ read 6-10 dB over the speakers' below 500 Hz, its first millisecond the loudest.
     pub lip_open_rate: f64,
+    /// scale on the aspiration noise's gain (1; `VoiceSource::softness` lowers it)
+    pub aspiration_scale: f64,
+    /// Conversion from steady flow to turbulent pressure as the folds part.
+    pub(super) steady_jet_scale: f64,
     /// areas committed at the start of the current control step (slew-limit baseline)
     base: Option<[Vec<f64>; 4]>,
     base_dt: f64,
@@ -200,6 +204,8 @@ impl HumanAirway {
             seal_hi: 0.4,
             seal_ease: 0.03,
             lip_open_rate: 7.0,
+            aspiration_scale: 1.0,
+            steady_jet_scale: 1.0,
             base: None,
             base_dt: 0.0,
             noise_list: Vec::with_capacity(8),
@@ -334,7 +340,7 @@ impl HumanAirway {
         let mut list = core::mem::take(&mut self.noise_list);
         list.clear();
         // aspiration: jet from the glottis hits the epilarynx/ventricular region
-        list.push(NoiseSpec::new(self.glottis_port, self.branch_of(self.pharynx, 1), self.branch_of(self.trachea, self.trachea.n as isize - 2), g.glottis).band(3500.0, 300.0));
+        list.push(NoiseSpec::new(self.glottis_port, self.branch_of(self.pharynx, 1), self.branch_of(self.trachea, self.trachea.n as isize - 2), g.glottis * self.aspiration_scale).band(3500.0, 300.0));
         // narrowest open point in pharynx+oral (global position index p over concatenated tubes)
         let (n_ph, n_or) = (self.n_ph, self.n_or);
         let mut min_a = f64::INFINITY;
@@ -398,6 +404,13 @@ impl HumanAirway {
                         list.push(NoiseSpec::new(src as usize, tb as usize, bwd as usize, g.teeth * wt * spread).band(top, TEETH_HIGHPASS_HZ));
                     }
                 }
+            }
+        }
+        // Keep the pulsed jet on its own gain. Only these steady sources
+        // are exposed when air flows freely past the parted folds.
+        if self.steady_jet_scale != 1.0 {
+            for source in &mut list {
+                source.gain *= self.steady_jet_scale;
             }
         }
         self.net.set_noise_sources(&list);

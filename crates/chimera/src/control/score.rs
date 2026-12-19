@@ -26,9 +26,17 @@ pub enum SourceKey {
     F0,
     /// vibrato depth (cents): singers let it bloom a few hundred ms into a held note
     Vibrato,
+    /// vocal register 0..1: 0 chest (modal, the voice as it is), 1 head (falsetto-like: a longer,
+    /// more symmetric open phase, a soft closure, a smaller swing). Blended bounded, like the
+    /// velum: with no gesture it is exactly 0. See `HumanVoice::control` and `GlottisParams::register`.
+    Register,
+    /// vibrato rate multiplier on `VoiceSource::vibrato_rate` (as BREATH multiplies the pressure).
+    /// Blended bounded: with no gesture it is exactly ×1, and a fading gesture returns smoothly to
+    /// ×1. The glottis integrates the vibrato's phase, so a change of rate keeps it continuous.
+    VibratoRate,
 }
 
-pub const N_SOURCE: usize = 5;
+pub const N_SOURCE: usize = 7;
 /// Articulators then source channels.
 pub const N_CONTROL: usize = N_ARTIC + N_SOURCE;
 
@@ -39,7 +47,7 @@ pub enum ControlKey {
     Source(SourceKey),
 }
 
-pub const SOURCE_NAMES: [&str; N_SOURCE] = ["abduction", "closure", "breath", "f0", "vibrato"];
+pub const SOURCE_NAMES: [&str; N_SOURCE] = ["abduction", "closure", "breath", "f0", "vibrato", "register", "vibratoRate"];
 
 impl ControlKey {
     pub const ABDUCTION: ControlKey = ControlKey::Source(SourceKey::Abduction);
@@ -47,6 +55,8 @@ impl ControlKey {
     pub const BREATH: ControlKey = ControlKey::Source(SourceKey::Breath);
     pub const F0: ControlKey = ControlKey::Source(SourceKey::F0);
     pub const VIBRATO: ControlKey = ControlKey::Source(SourceKey::Vibrato);
+    pub const REGISTER: ControlKey = ControlKey::Source(SourceKey::Register);
+    pub const VIBRATO_RATE: ControlKey = ControlKey::Source(SourceKey::VibratoRate);
 
     #[inline]
     pub fn index(self) -> usize {
@@ -59,7 +69,7 @@ impl ControlKey {
         if i < N_ARTIC {
             ControlKey::Artic(ArticKey::ALL[i])
         } else {
-            ControlKey::Source([SourceKey::Abduction, SourceKey::Closure, SourceKey::Breath, SourceKey::F0, SourceKey::Vibrato][i - N_ARTIC])
+            ControlKey::Source([SourceKey::Abduction, SourceKey::Closure, SourceKey::Breath, SourceKey::F0, SourceKey::Vibrato, SourceKey::Register, SourceKey::VibratoRate][i - N_ARTIC])
         }
     }
     pub fn name(self) -> &'static str {

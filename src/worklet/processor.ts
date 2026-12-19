@@ -6,7 +6,7 @@
  * telemetry (~60 Hz). If the engine traps (a bug), the processor outputs silence from then on and
  * reports once; the main thread may build a new node, which restarts playback state.
  */
-import { writeGestures, writeSteps, fromUtf8, utf8, CONTROL_KEYS } from "../wasm/wire.ts";
+import { writeGestures, writeSteps, fromUtf8, utf8, CONTROL_KEYS, SOURCE_KEYS } from "../wasm/wire.ts";
 import { TELE_HEADER, TELE_LABELS, decodeTelemetry, telemetryLength } from "./telemetry.ts";
 import type { ToWorklet, FromWorklet, TelemetryMessage } from "./protocol.ts";
 import type { BodyMix, CreatureTelemetry } from "../wasm/types.ts";
@@ -23,7 +23,6 @@ type Fn = (...a: number[]) => number;
 type Exports = { memory: WebAssembly.Memory } & Record<string, Fn>;
 
 const ARTIC_KEYS = CONTROL_KEYS.slice(0, 17);
-const SOURCE_KEYS = ["f0", "glide", "pressure", "breathiness", "tension", "fry", "roughness", "vibratoDepth", "vibratoRate", "drift", "voiced", "brightness"];
 /** gestures taken from one schedule message */
 const MAX_GESTURES = 4000;
 

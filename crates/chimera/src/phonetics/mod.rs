@@ -55,6 +55,9 @@ pub struct Segment {
     /// standard 45 ms aspiration ramp regardless of `vot`
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub short_ramp: Option<bool>,
+    /// Fraction of the usual glottal opening for a voiceless oral consonant (default 1).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub abduction_scale: Option<f64>,
     /// a vowel said with the velum lowered (IPA combining tilde); None or false: oral
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub nasalized: Option<bool>,
@@ -156,6 +159,10 @@ pub struct Syllable {
     /// the vowel's segment starts on the beat and the voice after it
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub voice_lag: Option<f64>,
+    /// Alternative single onset when singing through from a preceding vowel.
+    /// A rest, a new phrase or a live key keeps the ordinary onset.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub linked_onset: Option<Box<Segment>>,
     /// in a song, the consonants before this syllable's vowel (its onset and medial glide, the
     /// voice's lag, the coda before them) take at most this share of the time from the vowel
     /// before to this one, and shorten in proportion when a fast note leaves them less: singers'

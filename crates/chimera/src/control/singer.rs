@@ -13,7 +13,8 @@ use crate::control::score::{ControlKey, Gesture};
 use crate::engine::Engine;
 use crate::phonetics::Syllable;
 use crate::phonetics::planner::EXHALE_LABEL;
-use crate::phonetics::sing::{LiveNoteOn, LiveSyllable, MelismaOptions, plan_melisma_into, plan_note_off_into, plan_note_on_into};
+use crate::phonetics::planner::{PitchAdapt, SungPosture};
+use crate::phonetics::sing::{LiveMelisma, LiveNoteOn, LiveSyllable, Passaggio, plan_melisma_into, plan_note_off_into, plan_note_on_into};
 
 /// Gestures planned on arrival start this far ahead of the voice clock (as the browser does).
 const LEAD: f64 = 0.006;
@@ -62,6 +63,19 @@ pub struct Singer {
     pub body: BodyMix,
     /// vibrato depth on held vowels (cents)
     pub vibrato: f64,
+    /// sung vowel openness 0..1 (`LiveNoteOn::openness`; 0 = the spoken vowels)
+    pub openness: f64,
+    /// sung resonance posture (`LiveNoteOn::posture`; resolve a style with `sing::style_posture`)
+    pub posture: Option<SungPosture>,
+    /// head register 0..1 (`LiveNoteOn::register`; 0 = chest voice)
+    pub register: f64,
+    /// where the register changes (`LiveNoteOn::passaggio`; resolve it with `sing::passaggio`)
+    pub passaggio: Passaggio,
+    /// the vowels adapted to the pitch (`LiveNoteOn::pitch_adapt`; resolve with `sing::pitch_adapt`)
+    pub pitch_adapt: Option<PitchAdapt>,
+    /// the vibrato's rate multiplier on held vowels (1: the voice's own; resolve a style's with
+    /// `sing::shaped_vibrato_style`, whose depth factor goes into `vibrato`)
+    pub vibrato_rate: f64,
 }
 
 impl Default for Singer {
@@ -84,6 +98,12 @@ impl Singer {
             scratch: Vec::with_capacity(SCRATCH),
             body: BodyMix::MALE,
             vibrato: 35.0,
+            openness: 0.0,
+            posture: None,
+            register: 0.0,
+            passaggio: crate::phonetics::sing::passaggio(BodyMix::MALE, ""),
+            pitch_adapt: None,
+            vibrato_rate: 1.0,
         }
     }
 
@@ -150,7 +170,7 @@ impl Singer {
             e.release(f.tag + 1.0);
         }
         self.scratch.clear();
-        let o = LiveNoteOn { body: self.body, vibrato: self.vibrato, tag, legato_from: from.map(|f| (f.syl, f.midi as f64)) };
+        let o = LiveNoteOn { body: self.body, vibrato: self.vibrato, tag, legato_from: from.map(|f| (f.syl, f.midi as f64)), openness: self.openness, posture: self.posture, register: self.register, passaggio: self.passaggio, pitch_adapt: self.pitch_adapt, vibrato_rate: self.vibrato_rate };
         plan_note_on_into(&syl, midi as f64, &o, &mut self.scratch);
         let breath = breath_for(velocity);
         for g in self.scratch.iter_mut() {
@@ -169,7 +189,7 @@ impl Singer {
         s.midi = midi;
         let tag = s.tag;
         self.scratch.clear();
-        plan_melisma_into(midi as f64, &MelismaOptions { vibrato: self.vibrato, tag }, &mut self.scratch);
+        plan_melisma_into(midi as f64, &LiveMelisma { vibrato: self.vibrato, tag, register: self.register, passaggio: self.passaggio, vibrato_rate: self.vibrato_rate }, &mut self.scratch);
         e.schedule(&self.scratch, LEAD, false);
     }
 

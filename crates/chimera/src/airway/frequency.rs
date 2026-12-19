@@ -9,6 +9,20 @@ use crate::airway::network::LinearElements;
 use crate::math::{PI, hypot, js_max, log10, sqrt};
 use crate::physics::{C_SOUND, RHO};
 
+/// A branch's series impedance at ω: `R + jωL`, plus the high-frequency loss where it is on
+/// (`AirwayNetwork::set_hf_loss`): R_h in parallel with R_h·τ adds
+/// `R_h·x²/(1 + x²) + j·R_h·x/(1 + x²)`, `x = ωτ`.
+#[inline]
+fn branch_z(el: &LinearElements, j: usize, w: f64) -> (f64, f64) {
+    let rh = el.r_hf[j];
+    if rh == 0.0 {
+        return (el.r[j], w * el.l[j]);
+    }
+    let x = w * el.hf_tau;
+    let d = 1.0 + x * x;
+    (el.r[j] + rh * x * x / d, w * el.l[j] + rh * x / d)
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct TransferResult {
     pub freqs: Vec<f64>,
@@ -127,9 +141,8 @@ pub fn transfer_function(el: &LinearElements, inject: usize, freqs: &[f64], cut:
         for q in (1..order.len()).rev() {
             let k = order[q];
             let j = parent_branch[k];
-            // Y_eq = Y / (1 + Z·Y), Z = R + jωL
-            let zr = el.r[j];
-            let zi = w * el.l[j];
+            // Y_eq = Y / (1 + Z·Y), Z = R + jωL (+ the high-frequency loss, `branch_z`)
+            let (zr, zi) = branch_z(el, j, w);
             let dr = 1.0 + zr * yr[k] - zi * yi[k];
             let di = zr * yi[k] + zi * yr[k];
             let dd = dr * dr + di * di;
@@ -154,8 +167,7 @@ pub fn transfer_function(el: &LinearElements, inject: usize, freqs: &[f64], cut:
                 let j = parent_branch[k];
                 let ir = pr[m] * er[k] - pi[m] * ei[k];
                 let ii = pr[m] * ei[k] + pi[m] * er[k];
-                let zr = el.r[j];
-                let zi = w * el.l[j];
+                let (zr, zi) = branch_z(el, j, w);
                 pr[k] = pr[m] - (zr * ir - zi * ii);
                 pi[k] = pi[m] - (zr * ii + zi * ir);
             }

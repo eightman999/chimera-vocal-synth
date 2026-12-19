@@ -6,6 +6,12 @@
 //! tongue body (circle), blade, tip, sublingual floor, lower incisors, lower lip — the lower parts
 //! are carried by the jaw (rotation about the condyle).
 //!
+//! The jaw carries the tongue: `tbX`/`tbY` are the tongue body's centre in the jaw's frame (its
+//! head position with the jaw at `NEUTRAL.jaw`), turned rigidly about the condyle with the jaw's
+//! opening beyond that ([`tongue_body_in_head`], inverse [`tongue_body_in_jaw`]). The vallecula,
+//! epiglottis tip, dorsum, blade and the resting tip follow the carried position. An explicit tip
+//! target (`ttX`/`ttY`, a consonant's place on the roof) stays in the head frame.
+//!
 //! Area function: a semipolar grid (horizontal lines in the pharynx, radial lines in the
 //! oral cavity, vertical lines at the teeth/lips) is intersected with both walls; the
 //! midsagittal distance d gives area A = α·d^β per region (lips: elliptical slit d·w·π/4).
@@ -24,10 +30,12 @@ use serde::{Deserialize, Serialize};
 pub struct HumanArtic {
     /// jaw opening at the incisors (cm)
     pub jaw: f64,
-    /// tongue body centre (cm, head frame)
+    /// tongue body centre (cm), in the jaw's frame: its head-frame position when the jaw is at
+    /// `NEUTRAL.jaw`. The jaw carries it (see [`tongue_body_in_head`], [`tongue_body_in_jaw`]).
     pub tb_x: f64,
     pub tb_y: f64,
-    /// tongue tip (cm, head frame)
+    /// tongue tip (cm, head frame: an explicit tip target reaches for a place on the roof, which
+    /// the jaw does not move; the resting tip, [`rest_tip`], is carried by the jaw)
     pub tt_x: f64,
     pub tt_y: f64,
     /// retroflex curl 0..1
@@ -449,16 +457,62 @@ pub const NEUTRAL: HumanArtic = HumanArtic {
     dorsum: 0.0,
 };
 
-/// Resting tongue-tip position (template coordinates) for a given jaw and tongue body:
-/// behind the lower incisors, carried by the jaw and dragged by the tongue body.
+/// The condyle the jaw turns about (template coordinates), and its distance to the lower incisor
+/// edge (6.95, 7.75), where the jaw opening is measured: a jaw opening `jaw` cm is a turn of
+/// −jaw / 9.84 rad.
+const CONDYLE: (f64, f64) = (-2.5, 10.5);
+const JAW_RADIUS: f64 = 9.84;
+
+/// The turn (rad, template frame) that carries the tongue body: the jaw's rotation beyond
+/// [`NEUTRAL`]'s jaw (the jaw clamped as `compute` clamps it).
+#[inline]
+pub fn tongue_carry_angle(jaw: f64) -> f64 {
+    -(clamp(jaw, -0.2, 3.0) - NEUTRAL.jaw) / JAW_RADIUS
+}
+
+/// Where the tongue body actually is, in the head frame (template coordinates), for a jaw and the
+/// tongue body's articulator values (`tbX`, `tbY`), which are in the jaw's frame: the head position
+/// the tongue body has with the jaw at `NEUTRAL.jaw`, carried rigidly by the jaw's turn about the
+/// condyle beyond it. At `NEUTRAL.jaw` it is the identity, exactly. Inverse: [`tongue_body_in_jaw`].
+pub fn tongue_body_in_head(jaw: f64, tb_x: f64, tb_y: f64) -> Vec2 {
+    let ang = tongue_carry_angle(jaw);
+    if ang == 0.0 {
+        return v(tb_x, tb_y);
+    }
+    let (s, c) = (sin(ang), cos(ang));
+    let (dx, dy) = (tb_x - CONDYLE.0, tb_y - CONDYLE.1);
+    v(CONDYLE.0 + dx * c - dy * s, CONDYLE.1 + dx * s + dy * c)
+}
+
+/// The tongue body's articulator values (jaw frame) that put it at head-frame position (`x`, `y`)
+/// (template coordinates) with this jaw: the inverse of [`tongue_body_in_head`]. A posture written
+/// as a head-frame tongue position together with a jaw converts through this.
+pub fn tongue_body_in_jaw(jaw: f64, x: f64, y: f64) -> Vec2 {
+    let ang = -tongue_carry_angle(jaw);
+    if ang == 0.0 {
+        return v(x, y);
+    }
+    let (s, c) = (sin(ang), cos(ang));
+    let (dx, dy) = (x - CONDYLE.0, y - CONDYLE.1);
+    v(CONDYLE.0 + dx * c - dy * s, CONDYLE.1 + dx * s + dy * c)
+}
+
+/// Resting tongue-tip position (template coordinates, head frame) for a given jaw and tongue body
+/// (`tbX`, `tbY`, jaw frame): behind the lower incisors, carried by the jaw and dragged by the
+/// tongue body. The drag follows where the tongue body actually is (its head-frame offset from
+/// NEUTRAL's), as it did when `tbX`/`tbY` were head-frame values: every calibrated vowel's tip
+/// (`vowelTargets.generated.json` stores it) was fitted that way, and stays where it was. With
+/// the tongue carried, a wider jaw now drags the tip a little lower than the incisors alone take
+/// it (0.35 of the tongue body's drop, about 0.2 cm at 1 cm of extra jaw).
 pub fn rest_tip(jaw: f64, tb_x: f64, tb_y: f64) -> Vec2 {
-    let (cx, cy) = (-2.5, 10.5);
+    let (cx, cy) = CONDYLE;
     let (px, py) = (6.45, 7.35);
-    let ang = -jaw / 9.84;
+    let ang = -jaw / JAW_RADIUS;
     let (dx, dy) = (px - cx, py - cy);
     let x = cx + dx * cos(ang) - dy * sin(ang);
     let y = cy + dx * sin(ang) + dy * cos(ang);
-    v(x + 0.3 * (tb_x - NEUTRAL.tb_x), y + 0.35 * (tb_y - NEUTRAL.tb_y))
+    let b = tongue_body_in_head(jaw, tb_x, tb_y);
+    v(x + 0.3 * (b.x - NEUTRAL.tb_x), y + 0.35 * (b.y - NEUTRAL.tb_y))
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -824,7 +878,10 @@ impl HumanVocalTract {
 
         // ---- tongue
         let r = self.body.tongue_radius * k;
-        let b = this.p(a.tb_x, a.tb_y);
+        // the tongue body is carried by the jaw: everything that follows it (vallecula, epiglottis
+        // tip, dorsum, blade) follows where it actually is
+        let tb = tongue_body_in_head(a.jaw, a.tb_x, a.tb_y);
+        let b = this.p(tb.x, tb.y);
         let b0 = this.p(NEUTRAL.tb_x, NEUTRAL.tb_y);
         let vallecula = add(this.p(0.75, 3.3), v(0.45 * (b.x - b0.x) + a.root * k, 0.3 * (b.y - b0.y) + 0.55 * lar));
         let epi_base = add(this.p(0.3, 2.4), v(0.0, lar));

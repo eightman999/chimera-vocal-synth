@@ -35,6 +35,10 @@ opens a new one, update this list and give the experiment's number.
      (female body). Two candidates: a wider F1 bandwidth (wall resistance: doubling
      `WALL_SOFT.resistance` raises B1 by about half but lowers F1 by 10–20 Hz, so the vowel tables
      need `chimera calibrate`), or F1 that follows pitch (singers open the jaw on high notes).
+   - The distributed-contact singing trial below found another cause in Natural.
+     Long open phases slowed the margins almost to a stop before contact.
+     Separating duration from excursion helped the mean spectrum. The
+     variation of H1−H2 and the level of individual notes still need work.
 2. **Aperiodicity.** Cost 2.9: the synth's is about twice hers. Look at jitter, shimmer, drift
    and aspiration noise in the source. She is a clean, trained voice.
    - Experiment 1 lowered the jitter: cost 1.74. Most of what is left comes from a few songs with
@@ -2848,3 +2852,275 @@ the nonsense words were can't tell to a listener who speaks English only.
 Still open: lead 10's front-teeth area (4–6 cm² at the teeth for a held /s/, where a 1–3 mm incisor gap
 gives well under 1 cm²) and lead 11's 15–25 dB too much above 10 kHz in every fricative. Before /u/ the
 recognizer still hears /s/ as /ʃ/ in [usu].
+
+## Between batches: pressure-responsive singing (2026-12-12, listening candidate)
+
+A driven area pulse repeated almost unchanged under different acoustic loads
+once phonation was established. The hypothesis was that movement of the fold
+cover under returning pressure could restore some of the missing changes of
+harmonic balance *within* a vowel. See [model and sources](../singing.md#what-moves).
+
+- In `sources/glottis.rs` the two margins of the opening have an estimated 54°
+  phase difference in chest voice. A damped mode at 1.6 times the driven
+  frequency perturbs the opening. In `airway/network.rs` voiced turbulence
+  needs flow. In `voice/human_voice.rs` the source has 6 dB of headroom at full
+  blend. The earlier, hotter output frequently reached the limiter on vowels.
+- In `phonetics/sing.rs` a tied syllable has one pressure swell. Connected
+  pitches prepare and settle. Short notes take less vibrato. A zero-depth
+  target at the beginning of the ramp prevents the first positive target
+  winning the weighted mean almost immediately.
+- Regression check at the unchanged comparison settings, before and after
+  this change on the singing branch. All 50 WAVs matched byte for byte.
+  Training 0.449 → 0.449, held out 0.602 → 0.602. No terms moved. This
+  exercises Original. The official judge has no preset selector.
+- Separate diagnostic on **Solo**, including its posture, phrasing and source
+  together. In eight English training songs (1–9 excluding 5, take a), 122
+  matched notes of at least 0.5 s ending on a single vowel passed the pitch
+  and level checks. Measure the middle 30–80% of each note with 40 ms Hann
+  windows 10 ms apart. Remove the linear and quadratic dependence on F0 in
+  cents within each note, then take the standard deviation in dB.
+
+| Median within-note variation | Original | Previous natural source | Solo | Recording |
+| --- | ---: | ---: | ---: | ---: |
+| Level | 0.15 | 0.33 | 0.47 | 0.67 |
+| H1 minus H2 | 0.13 | 0.27 | 0.59 | 0.82 |
+| Strongest 1–3 kHz partial relative to level | 0.20 | 0.65 | 0.88 | 1.23 |
+| 2–4 kHz relative to level | 0.28 | 0.90 | 1.15 | 0.99 |
+
+Solo was closer than Original to the corresponding recorded note on level
+variation in 94/122 cases and H1 minus H2 variation in 96/122. The upper band
+varied too much. The previous natural source had a smaller median absolute
+error for that band's variation (0.48 vs 0.58 dB). H1 minus H2 itself still
+had a median absolute error of 6.54 dB. The pitch and timbre of exposed vowels
+are still conspicuously synthetic. These are diagnostics on one recorded
+singer. They cannot establish a preference, a genre match or which individual
+change caused the difference.
+
+No speaker or Whisper run, no new best score and no listener verdict for
+this candidate. The speech path and the comparison settings remain on the
+original source. Next listening target is the steady colour of long vowels,
+particularly when the pitch changes little.
+
+## Between batches — contact along the folds and connected notes (listening candidate)
+
+**Hypothesis.** In the previous Solo the angle of the fold margins at
+contact depended on the open quotient. At long openings it approached π,
+so even firm closures could lose upper partials. One opening also forced
+the whole length to close together. The pressure swelled while the jaw
+and lip targets stayed fixed. See the [model and observations](../singing.md#what-moves).
+
+**Source and tract.** In `sources/glottis.rs`, keep the duration but limit
+the angular excursion before contact. Sum two half-length openings. A
+0–7% cycle delay made the upper band too weak and the short-term changes
+too large. Use 0–5.5%, approached over 80 ms, with 75% of the reference
+local return time. Compare a closure firmness offset of 0.55 and 0.72.
+The former preserved more movement across the upper partials. A separate
+two-mass prototype sustained female 660 Hz for three vowels at 5, 7.2 and
+9 cm water, but in context the eight-partial error rose from 7.51 to
+7.62 dB. It remains outside the engine.
+
+In `voice/human_voice.rs`, let the planned pressure swell move the jaw
+and lip opening by up to 0.30 and 0.51 mm in template coordinates.
+Consonant targets take precedence. The pressure change can pull pitch by
+at most 1.8%. A bounded inverse calculation over the tuning songs helped
+estimate the motion and closure parameters. Estimates varied by vowel.
+We dropped the extra tongue-root and larynx motion and kept the original
+vowel tables. In `voice/human_airway.rs` and the voice, let the steady jet
+develop as the folds part and cease voicing. The upper gain of 2.5 is an
+estimate from the shortfall on 14 sung fricatives. The Reynolds threshold
+and the separate pulsed turbulence remain unchanged.
+
+**Phrasing.** In `phonetics/sing.rs`, one asymmetric pressure swell follows
+a tied syllable. A 30 ms pitch crossfade replaces the two overlapping
+ramps on connected steps. Consecutive vowels anticipate the next shape
+by up to 26 ms. A partial catch breath permits a short overrun at the end
+of a run. In the [example](../singing.md#render-a-melody), the second
+phrase lasts 6.14 s. Time at least 25 dB below the quieter adjacent vowel
+at 「りあ」 fell from 160 to 0 ms. The comma retained 250 ms below that
+threshold. In the middle second of 「れ」 the jaw and lip control spans
+were 0.26 and 0.44 mm, previously both zero at the saved precision.
+
+**Solo diagnostic.** Same female body and score for each pair. Tune on
+English takes 1–9 excluding 5, then check 11–19 excluding 15 after fixing
+the candidate. Both groups are training songs and use the same recorded
+singer. No official holdout was used to choose parameters. For notes
+lasting at least 0.5 s ending in a single vowel, measure the middle 30–80%
+in 40 ms Hann windows, 10 ms apart. Normalize the first eight harmonics
+to their combined power, flooring relative levels at −45 dB. For motion,
+retain notes with at least 20 shared valid frames covering 80% of the
+window and remove a quadratic fit to pitch in cents within each note.
+Values below are medians. Different measures have different eligibility.
+
+| Measure | Group | Pairs | Previous Solo | Candidate | Recording |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Mean absolute error of the eight relative levels (dB) | Tune | 149 | 7.51 | 7.08 | 0 |
+| Same | Check | 88 | 8.39 | 7.98 | 0 |
+| Mean residual standard deviation of the eight levels (dB) | Tune | 126 | 0.84 | 0.96 | 1.28 |
+| Same | Check | 85 | 0.87 | 0.94 | 1.15 |
+| Residual movement over 150–250 ms (dB) | Tune | 126 | 1.01 | 1.26 | 1.71 |
+| Same | Check | 85 | 1.06 | 1.28 | 1.65 |
+| Continuous pitch step, 20–80% (ms) | Tune | 85 | 75 | 45 | 40 |
+| Same | Check | 73 | 60 | 45 | 40 |
+
+In the check group, 53 of the 73 step durations came closer. The midpoint
+could be early (median −25 ms relative to the beat, recording −5 ms).
+For 30 direct vowel changes the spectral midpoint moved from +25 to
+−5 ms, recording −15 ms. Mean absolute level error on 11 unvoiced
+fricatives fell from 7.69 to 5.19 dB. The three eligible stops got worse
+(11.64 to 15.57 dB). Some Japanese /s/ sounds were as loud as the following
+vowel. Median absolute error in within-note level variation rose from
+0.32 to 0.40 dB. Restricting movement to frame pairs within five cents
+left just eight notes in this group. Only three improved over 150–250 ms.
+The changes are audible on exposed vowels, which still sound synthetic.
+
+**Guards.** The unchanged official singer comparison runs Original.
+All 50 files were byte-identical to the previous baseline. Training
+0.449 → 0.449, held out 0.602 → 0.602. No terms moved. No TSP, Whisper,
+or listener verdict. No change to the judges, batch best or speech default.
+Median native speech load at 2× oversampling was 21.2% of one core at
+the base commit, 20.7% on the previous singing branch and 21.5% here.
+Three CLI renders of the 12.29 s Solo example took a median 2.855 s
+before and 2.859 s after, including process startup and writing the WAV.
+This comparison does not establish a preference or a professional result.
+Next listen for stops after high notes and abrupt changes in the first
+two harmonics on a sustained vowel.
+
+## Between batches — connected kana and held vowels (2026-12-14, listening candidate)
+
+The reference is the pressure-responsive singer above, with the same
+scores, bodies and presets. Keep the official settings, speech default and
+batch best unchanged. [Sources and model choices](../singing.md#what-moves).
+
+**Kana.** Once breath pressure was up, a second /s/ could match its vowel
+and a short /t/ burst could exceed it. Applying the steady jet gain before
+saturation also weakened /k/ and /p/. Reducing the extra oral gain at full
+drive increased the error against recorded English fricatives from 6.11 to
+7.62 dB in the first group and 5.19 to 5.63 in the second. Dropped both
+airway changes.
+
+The Japanese front end now offers a linked attack. At full Natural a
+word-medial /t/ between vowels uses a dental closure and an 18 ms release
+target. A fast onset and its lag share at most 40% of the preceding beat
+interval. A connected /s/ can also link across a space. Tried glottal
+openings of 0.30, 0.20, 0.175 and 0.15 in a control score. Use about
+0.15 for both (0.42 and 0.50 of the respective openings). The planner
+chooses after marking automatic breaths. Keep the regular attacks at a
+phrase start, after ん or っ, on a live key and at zero Natural. Leave
+ち, つ and し alone.
+
+- Same-pitch Solo 「わたしのうたをとおくへ」 at MIDI 55 and 64. At the
+  first た, peak 3 ms RMS above 2.5 kHz from −96 to +18 ms relative to
+  vowel RMS at +44 to +106 ms was +4.1 → −9.3 dB male and +2.7 → −14.0
+  female. Listen for a lost stop, particularly on the quieter second た.
+- In the Wasm render of 「さくら さくら」 at 112 bpm, compare the 60 ms
+  ending 20 ms before each beat to the vowel 150–350 ms after it. The
+  median difference between the second and first /s/ ratios across nine
+  presets and two adult bodies fell from 9.46 to 3.34 dB. The loudest
+  consonant relative to its vowel went from +0.26 to −5.03 dB.
+  The two Original renders matched byte for byte.
+
+**Fold contact.** Keep the ±2 limit on the independent adduction drive.
+Ease into it with a smoothstep and lengthen its response from 35 to 70 ms.
+At 35 ms the new curve increased residual harmonic movement on Japanese
+vowels to 1.64 dB. The slower response keeps the effect smaller. Use
+the previous entry's pitch fit and 150–250 ms interval. With three seconds
+per vowel, no vibrato and the central two seconds of あいうえお on the
+two Solo bodies, median movement went from 1.353 to 1.530 dB, pitch SD
+from 14.42 to 14.52 cents and level SD from 1.42 to 1.54 dB.
+
+**English Solo diagnostic.** The same two groups of eight training songs
+as above, from one singer. Both groups were inspected during development.
+This is a mixed result. Mean harmonic balance moved slightly farther from
+the recording in both groups. There is no listener verdict.
+
+| Measure | Group | Pairs | Previous | Candidate | Recording |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Residual movement over 150–250 ms (dB) | 1 | 126 | 1.257 | 1.365 | 1.709 |
+| Same | 2 | 85 | 1.280 | 1.274 | 1.651 |
+| Mean absolute error of the eight relative levels (dB) | 1 | 149 | 7.082 | 7.185 | 0 |
+| Same | 2 | 88 | 7.983 | 8.069 | 0 |
+| Unvoiced fricative level error (dB) | 1 | 14 | 6.11 | 6.11 | 0 |
+| Same | 2 | 11 | 5.19 | 5.17 | 0 |
+
+**Regression checks.** The unchanged official CSD comparison uses
+Original. All 50 WAVs and the training and held-out score sections matched
+the preceding singer exactly (0.449 and 0.602 respectively). This check
+does not rate the new sound. No TSP or Whisper run. Three alternating
+native speech benchmarks at 2× oversampling gave median loads of 25.0%
+of one core on bd269c5, 26.9% before this change and 25.9% here. At 1×
+they were 11.1%, 11.3% and 11.3%. The test suite was still running.
+Headless Chrome on desktop and phone viewports reported all three dental
+releases back from the worklet for Solo and all three ordinary stops for
+Original in 「わたしのうたをとおくへ」. Both played and stopped.
+
+## Between batches — kana contrasts, mixed voice and phrasing (2026-12-16, listening candidate)
+
+Compare with the connected-kana singer above, on identical scores and bodies.
+This changes Natural. Keep the batch best, judges and Original settings
+unchanged. See [sources and model choices](../singing.md#what-moves).
+
+**Kana.** Anticipating the lip posture of /ɯ/ darkened the end of
+alveolar frication. Hold the lips wide with no protrusion through
+/ts dz z s/ before /ɯ/, easing in and out over 25 ms. Keep the same
+tongue targets, segment boundaries and palatal sounds. In Solo, compare
+the power-weighted centroid from 1.5 to 13 kHz in the 46 ms ending
+12 ms before each vowel beat. Two adult voices, two repetitions and
+three conditions (420 ms, 208 ms, or 250 ms at a higher pitch) give
+12 pairs per contrast. Median paired gaps, in kHz, grew as follows.
+
+| Contrast | Previous | Candidate |
+| --- | ---: | ---: |
+| つ vs ちゅ | 2.116 | 3.650 |
+| ず at onset or after ん vs じゅ | 2.244 | 3.506 |
+| ず between vowels vs じゅ | 1.582 | 2.464 |
+| す vs しゅ | 1.920 | 3.180 |
+
+**Mixed voice.** Too much open time and a slow closure together made
+high notes thin. Change the register contribution to open time from
+linear to quadratic. Also let compression reduce the delay along the
+folds. Measured in 0.91 s straight Solo vowels, five vowels at each of
+MIDI 73, 76, 79 female and 65, 68, 71 male. Relative to the fundamental,
+the combined second through fourth harmonics rose by a median of 0.79 dB
+with the open-time change alone, 1.03 dB with the delay change and
+0.89 dB in the final version. The final gain held in 27 of 30 cases.
+Female う and お at 76 lost 0.46 and 1.19 dB, and あ at 79 barely moved.
+Median paired level change was +0.01 dB and the change in absolute
+pitch error was +0.03 cents.
+
+**Held vowel.** Tried independent lip aperture movement. Dropped it
+after measuring 1.521 dB of residual harmonic movement against 1.545
+before. Instead, let local contact respond in 45 ms while the delay
+along the folds follows in 80 ms. Let the closing edge soften while
+the ends are still apart. On the middle two seconds of three-second
+straight Solo vowels, MIDI 55 male and 64 female, median movement
+rose from 1.545 to 1.644 dB. Fit each of eight relative harmonic levels
+to a quadratic in pitch and compare the residuals 150–250 ms apart.
+Pitch SD went from 14.54 to 14.72 cents and level SD from 1.54 to 1.55 dB.
+
+Against the same two groups of eight English training songs used above,
+the median movement came closer to the recording in both groups. The
+median absolute error on individual notes **increased** in both.
+These are diagnostics on one singer. There is no listener verdict.
+
+| Notes | Previous | Candidate | Recording | Previous error | Candidate error |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 126 | 1.365 | 1.440 | 1.709 | 0.844 | 0.881 |
+| 85 | 1.274 | 1.302 | 1.651 | 0.792 | 0.844 |
+
+**Short notes.** A pressure swell takes too long for quick runs.
+Use bar position, local pitch contour and marked stress at the pressure
+knots. Limit the added breath multiplier to ±0.10, scale it by Natural
+and Support, and ease it out from 220 to 380 ms. Skip tied notes.
+On 16 repeated eighth-note ら at 150 bpm in Pop, average the difference
+in RMS level 40–115 ms after each beat and after the next offbeat.
+Female −0.50 → +0.61 dB, male −0.78 → +0.48 dB.
+
+**Regression.** All 50 official CSD Original renders matched byte for
+byte, with 7,220 notes compared. Training 0.449 and held-out 0.602
+were unchanged. This check cannot rate Natural. No TSP or Whisper run.
+Across three alternating runs of the native speech benchmark at 2×,
+median single-core load was 20.7% on bd269c5, 21.3% before and 21.2%
+here. At 1× it was 9.1%, 9.2% and 9.2%. In headless Chrome at 1440 and
+390 px, 「つちゅずじゅすしゅ」 twice gave six lip gestures for Solo and
+none for Original. Both returned all 24 segments from the worklet,
+sounded and stopped.

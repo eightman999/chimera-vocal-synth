@@ -7,12 +7,12 @@
 //! once it has capacity, for up to [`INLINE_SEGMENTS`] segments.
 
 use super::durations::{SegInfo, speech_durations};
-use super::inventory::{Glottal, Manner, PhonemeDef, Voicing, dental_closure, phoneme};
+use super::inventory::{Glottal, HELD_JAW, Manner, PhonemeDef, Voicing, dental_closure, phoneme};
 use super::syllables::is_english_onset;
 use super::{Intonation, Plan, PlannedSegment, Segment};
-use crate::anatomy::human::{ArticKey, ArticPatch, BodyMix, BodyName};
+use crate::anatomy::human::{ArticKey, ArticPatch, BodyMix, BodyName, tongue_body_in_head, tongue_body_in_jaw};
 use crate::control::score::{ControlKey, Gesture, Targets};
-use crate::math::{js_max, js_min, js_round};
+use crate::math::{clamp, js_max, js_min, js_round};
 use serde::{Deserialize, Serialize};
 use smallvec::SmallVec;
 use std::collections::BTreeMap;
@@ -36,6 +36,14 @@ const LET_GO_STRENGTH: f64 = 2.0;
 /// the phrase's end; on a shorter note it would start before the note has sounded and the whole
 /// note comes out quiet and breathy. Under twice that lead the phrase ends as it did before.
 const LET_GO_ROOM: f64 = 2.0 * (LET_GO_OPENING - LET_GO_OPEN_AT);
+
+/// The breath gesture's ramps (s): in before its start, out after its end (an utterance that is not
+/// `open_end`).
+pub const BREATH_RAMP_IN: f64 = 0.04;
+pub const BREATH_RAMP_OUT: f64 = 0.05;
+/// How long a sung phrase's breath lasts past its last segment's end, its ramp out included, at
+/// most (s): a phrase the folds let go of keeps it `LET_GO_BREATH` longer.
+pub const SUNG_BREATH_TAIL: f64 = LET_GO_BREATH + BREATH_RAMP_OUT;
 
 /// when a sung phrase's breath reaches full drive, after the plan start (its first segment starts at 0.06)
 const BREATH_SUNG_AT: f64 = 0.06;
@@ -200,6 +208,108 @@ pub fn vowel_artic(ipa: &str, body: BodyMix) -> Option<ArticPatch> {
     Some(ArticPatch::blend(&parts))
 }
 
+// A close vowel sung as spoken has F1 near 350 Hz and sits 8-11 dB under /a/ at 220 Hz (adult
+// male, held, limiter out of the way, level against /a/ at the same pitch). The jaw carries the
+// tongue body (`anatomy::human::tongue_body_in_head`), so opening the jaw opens the vowel: that is
+// the whole of the sung opening, no vowel is blended toward another.
+
+/// The jaw's floor (cm) in a sung vowel with openness 1. Opened to it, the tongue body carried
+/// down and held forward ([`sung_vowel_artic`]), a close vowel's F1 rises by about the near-close
+/// step and its F2 stays (adult male, transfer function, F1 / F2 against spoken): /i/ 337 -> 427
+/// (−7.4 %), /ɯ/ 341 -> 451 (−4.6 %), /u/ 378 -> 443 (+7.0 %, its own lips), /ɨ/ 330 -> 441
+/// (−9.8 %), /y/ 300 -> 398 (−13.5 %); the close-mid and open-mid vowels move under 30 Hz.
+const OPEN_JAW: f64 = 1.0;
+/// How far /ɯ/'s lips sung are moved toward /u/'s: rounder, so the open mouth is tall rather than
+/// flat.
+const OPEN_ROUND: f64 = 0.3;
+/// An open vowel sung is opened taller ("two fingers" for あ): a vowel whose spoken jaw is over
+/// `TALL_FROM` cm gets `wide` = (jaw − `TALL_FROM`) / `TALL_SPAN` (0..1, so /a/'s 1.65 cm is 1)
+/// of [`TALL_JAW`] on the jaw and [`TALL_LIPS`] on the lip aperture.
+const TALL_FROM: f64 = 1.0;
+const TALL_SPAN: f64 = 0.65;
+/// The jaw added to an open vowel sung, at `wide` 1 (/a/ 1.65 -> 2.4 cm, the lips 2.0 -> 2.4).
+/// The tongue body goes down with the jaw and not back (adult male /a/, transfer function: F1
+/// 725 -> 707, F2 1452 -> 1477, the pharynx's narrowest 2.23 -> 2.24 cm², the 2.4-3.4 kHz band
+/// against 0.3-0.8 kHz +0.5 dB); carried back as well it took F2 to 1321 (−9 %) and the pharynx
+/// to 1.36 cm², /ɑ/'s to 0.82 and /ɔ/'s (+0.75 × 0.28) 0.65 -> 0.49.
+const TALL_JAW: f64 = 0.75;
+/// The lip aperture added with [`TALL_JAW`] (cm, at `wide` 1).
+const TALL_LIPS: f64 = 0.4;
+/// The lips sung are not pulled sideways: a vowel whose lip width is over `UNSPREAD_FROM` (1 is
+/// full spread, every unrounded vowel in the table) loses up to [`UNSPREAD_WIDTH`] of it and gains
+/// up to [`UNSPREAD_PROT`] of protrusion, in proportion to how far over it is. It darkens /i/ and
+/// /e/ (F2 and F3 down; see `tests/sung_openness.rs`). Width 0.2 with protrusion 0.6 went toward
+/// /y/ (F2 −98, F3 −213 Hz on /i/).
+const UNSPREAD_FROM: f64 = 0.5;
+const UNSPREAD_WIDTH: f64 = 0.5;
+const UNSPREAD_PROT: f64 = 0.3;
+/// The share of the unspreading an open vowel (`wide` over 0.5) gets. Whole, it took /a/'s F1
+/// down 6 % and /æ/ 2.4 dB down at 220 Hz.
+const UNSPREAD_OPEN: f64 = 0.5;
+
+const LIP_KEYS: [ArticKey; 3] = [ArticKey::LipAp, ArticKey::LipProt, ArticKey::LipWidth];
+
+/// Moves `keys` of `a` `share` of the way to `toward`'s (nothing if `toward` is missing).
+fn move_toward(a: &mut ArticPatch, toward: Option<ArticPatch>, keys: &[ArticKey], share: f64) {
+    let Some(b) = toward else { return };
+    for &k in keys {
+        if let (Some(x), Some(y)) = (a.get(k), b.get(k)) {
+            a.set(k, x + share * (y - x));
+        }
+    }
+}
+
+/// A vowel's articulation as sung: `openness` 0..1 (NaN is 0) keeps every vowel's jaw at least
+/// [`OPEN_JAW`] open, opens an open vowel taller ([`TALL_JAW`], [`TALL_LIPS`]), takes the spread
+/// out of the lips ([`UNSPREAD_WIDTH`], [`UNSPREAD_PROT`]) and rounds /ɯ/'s a little
+/// ([`OPEN_ROUND`]), all in proportion. The jaw carries the tongue body down; it is held forward,
+/// where it was in the head, so the opening does not narrow the pharynx (carried back as well, /ɔ/'s
+/// pharynx went 0.65 -> 0.49 cm² and Mandarin /u̠/ closed). 0 is [`vowel_artic`].
+pub fn sung_vowel_artic(ipa: &str, body: BodyMix, openness: f64) -> Option<ArticPatch> {
+    let w = if openness.is_nan() { 0.0 } else { openness.clamp(0.0, 1.0) };
+    let mut a = vowel_artic(ipa, body)?;
+    if w > 0.0 {
+        let spoken_jaw = a.get(ArticKey::Jaw);
+        if ipa == "ɯ" {
+            move_toward(&mut a, vowel_artic("u", body), &LIP_KEYS, OPEN_ROUND * w);
+        }
+        if let Some(j) = a.get(ArticKey::Jaw) {
+            a.set(ArticKey::Jaw, js_max(j, OPEN_JAW * w));
+        }
+        // an open vowel opened taller: "two fingers" for /a/
+        let wide = spoken_jaw.map_or(0.0, |j| ((j - TALL_FROM) / TALL_SPAN).clamp(0.0, 1.0));
+        if wide > 0.0 {
+            if let Some(j) = a.get(ArticKey::Jaw) {
+                a.set(ArticKey::Jaw, j + TALL_JAW * w * wide);
+            }
+            if let Some(l) = a.get(ArticKey::LipAp) {
+                a.set(ArticKey::LipAp, l + TALL_LIPS * w * wide);
+            }
+        }
+        // the tongue body down with the jaw, held forward (its articulators are in the jaw's frame)
+        if let (Some(j0), Some(j), Some(x), Some(y)) = (spoken_jaw, a.get(ArticKey::Jaw), a.get(ArticKey::TbX), a.get(ArticKey::TbY)) {
+            if j != j0 {
+                let (was, carried) = (tongue_body_in_head(j0, x, y), tongue_body_in_head(j, x, y));
+                let t = tongue_body_in_jaw(j, was.x, carried.y);
+                a.set(ArticKey::TbX, t.x);
+                a.set(ArticKey::TbY, t.y);
+            }
+        }
+        // the lips not pulled sideways (the rounded vowels, /ɯ/ after its rounding, are left, and
+        // so are the close central and apical vowels, whose spread lips are their contrast with
+        // the rounded ones: it took /ɨ/'s F2 1376 -> 1323 Hz, past the 15 % its opening may move
+        // it, and /ʅ/'s F3 2085 -> 1873, toward /ɝ/)
+        if let (Some(lw), Some(lp), false) = (a.get(ArticKey::LipWidth), a.get(ArticKey::LipProt), matches!(ipa, "ɨ" | "ɿ" | "ʅ")) {
+            let unspread = ((lw - UNSPREAD_FROM) / UNSPREAD_FROM).clamp(0.0, 1.0) * if wide > 0.5 { UNSPREAD_OPEN } else { 1.0 };
+            if unspread > 0.0 {
+                a.set(ArticKey::LipWidth, lw - UNSPREAD_WIDTH * w * unspread);
+                a.set(ArticKey::LipProt, lp + UNSPREAD_PROT * w * unspread);
+            }
+        }
+    }
+    Some(a)
+}
+
 fn preset_vowel_artic(ipa: &str, body: BodyName) -> Option<ArticPatch> {
     let t = vowel_table();
     let v = t.get(body.as_str()).and_then(|b| b.get(ipa)).or_else(|| t.get("male").and_then(|m| m.get(ipa)))?;
@@ -258,7 +368,255 @@ pub struct PlanOptions {
     /// English speech or plain IPA Speak input: contextual aspiration and weak-vowel timing.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub english_speech: bool,
+    /// sung vowels' openness 0..1 (`sung_vowel_artic`): unset or 0, the spoken vowels
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub openness: Option<f64>,
+    /// sung vowels' resonance posture ([`SungPosture`]): unset, the vowels' own
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub posture: Option<SungPosture>,
+    /// sung vowels adapted to their pitch ([`PitchAdapt`]): unset, not
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pitch_adapt: Option<PitchAdapt>,
 }
+
+/// A sung resonance posture: the throat a style sings with, set on every vowel's target (after
+/// [`sung_vowel_artic`]), so it holds through a legato phrase, whose vowel gestures overlap
+/// across its consonants. See `sing::style_posture` for the presets and what they measure.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct SungPosture {
+    /// the larynx height the vowels are pulled toward (cm, below 0 = lowered)
+    pub larynx: f64,
+    /// 0..1: the share of the way each vowel's own larynx goes to `larynx` (1: every vowel sung
+    /// at the one height)
+    pub pull: f64,
+    /// added to each vowel's tongue root (cm, above 0 = forward, the pharynx wider)
+    pub root: f64,
+    /// the epilarynx narrowing (0..1, the singer's formant); 0 leaves it unset
+    pub epilarynx: f64,
+    /// the velum port on the vowels (cm²); 0 leaves it unset (closed)
+    pub velum: f64,
+}
+
+impl SungPosture {
+    /// The posture on one vowel's articulation (the velum is a gesture of its own: see `plan_timed`).
+    pub fn apply(&self, a: &mut ArticPatch) {
+        if let Some(l) = a.get(ArticKey::Larynx) {
+            a.set(ArticKey::Larynx, l + self.pull * (self.larynx - l));
+        }
+        if let Some(r) = a.get(ArticKey::Root) {
+            a.set(ArticKey::Root, r + self.root);
+        }
+        if self.epilarynx > 0.0 {
+            a.set(ArticKey::Epilarynx, self.epilarynx);
+        }
+    }
+}
+
+// ---- pitch adaptation: the sung vowel's shape follows the note's pitch (`PlanOptions::pitch_adapt`)
+
+/// A note's sung vowel adapted to its pitch ([`PitchAdapt::apply`]), resolved before planning (and
+/// before the audio thread): how much (`amount` 0..1), and the passaggio zone and style direction
+/// the sung part above the zone takes (see `sing::passaggio`, `sing::style_cover`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct PitchAdapt {
+    /// 0..1: how much of the adaptation (0 = none)
+    pub amount: f64,
+    /// the passaggio zone's centre (MIDI) and width (semitones), as the register's
+    pub centre: f64,
+    pub width: f64,
+    /// −1..1: above the zone, a "cover" (> 0: the larynx lower, the lips rounder, F1 down a few %)
+    /// or an "open" sound (< 0: the larynx higher, the mouth wider)
+    pub cover: f64,
+}
+
+/// F1 is kept at least this far above the note's f0 (ratio): the estimate below is rough (±30 Hz),
+/// so a little margin puts the real F1 at or above f0.
+const ADAPT_TARGET: f64 = 1.08;
+/// The opening at full adaptation: the jaw this much further open (cm, to at most
+/// [`ADAPT_JAW_MAX`]), the tongue body carried down with it (held forward, as the openness rule
+/// does) and [`ADAPT_TONGUE`] further down in the head, the lips [`ADAPT_LIPS`] taller, their
+/// protrusion cut by [`ADAPT_UNROUND`] and a rounded vowel's lips [`ADAPT_WIDEN`] of the way to
+/// unrounded width, the larynx [`ADAPT_LARYNX`] up (a shorter tract). Female /i/ at openness 1,
+/// transfer function: the jaw +1.5 alone 496 -> 601 Hz, with the tongue 0.3 down 633, the larynx up
+/// a little more; /u/ 524 -> 626 by the jaw, the lips unrounded ~700. A guess at how far a singer
+/// goes. All of it (tests/sung_register.rs), female, no style: /i/ 496 -> 644 Hz (its reach: 0.92 of
+/// f0 at 700 Hz), /u/ 524 -> 667 (0.95); with the classical posture's lowered larynx /i/ reaches only
+/// 586 (0.84 at 700). The lips are unrounded little: with protrusion halved and the width 0.4 of the
+/// way, /u/'s F2 rose to 1574 and the classical /u/ and /a/ were 40 Hz apart in F2.
+const ADAPT_JAW: f64 = 1.5;
+const ADAPT_JAW_MAX: f64 = 2.9;
+const ADAPT_TONGUE: f64 = 0.3;
+const ADAPT_LIPS: f64 = 1.0;
+const ADAPT_UNROUND: f64 = 0.3;
+const ADAPT_WIDEN: f64 = 0.15;
+const ADAPT_LARYNX: f64 = 0.3;
+/// What the opening at full adaptation is assumed to add to F1 (a share of it), for a close or
+/// mid vowel; an open vowel (its jaw already open) gets less, in proportion to how open.
+const ADAPT_F1_GAIN: f64 = 0.25;
+/// The F1 a sung vowel gets from the openness rule's jaw, estimated: this many Hz per cm of jaw
+/// opened, for the adult male (scaled by the body's /a/ F1), times how close the vowel is
+/// ([`closeness`]). Against the transfer function (openness 1, F1 spoken -> sung): male /i/ 337 ->
+/// 421 (est. 407), /u/ 378 -> 443 (474), /y/ 300 -> 398 (396), /e/ 465 -> 471 (468), /o/ 496 -> 490
+/// (496); the worst, Mandarin /u̠/ 383 -> 368 (est. 487).
+const OPEN_F1_PER_CM: f64 = 120.0;
+/// F1's share per cm the larynx is raised from the vowel's own (lowered: below 0). Female /i/ sung,
+/// transfer function: +0.6 cm 601 -> 621 Hz.
+const F1_PER_LARYNX: f64 = 0.055;
+/// The cover at full strength, at the top of the zone: the larynx lower (cm), the lips protruded
+/// and narrowed a little, the aperture smaller (a share). Male /a/ sung classical at G#4 and A4,
+/// transfer function: F1 691 -> 651 Hz (−5.8 %); pop's open sound 711 -> 718..720 (+1.0..+1.3 %: /a/'s
+/// F1 hardly rises in this tract).
+const COVER_LARYNX: f64 = 0.35;
+const COVER_ROUND: f64 = 0.25;
+const COVER_NARROW: f64 = 0.15;
+const COVER_APERTURE: f64 = 0.15;
+/// An open sound at full strength: the larynx higher (cm), the jaw and lips opened further (cm).
+const OPEN_LARYNX: f64 = 0.3;
+const OPEN_JAW_ADD: f64 = 0.3;
+const OPEN_LIPS_ADD: f64 = 0.3;
+
+/// A vowel's calibrated F1 (the table's, spoken; between presets, blended by the body's weights).
+fn table_f1(ipa: &str, body: BodyMix) -> Option<f64> {
+    let t = vowel_table();
+    let mut f = 0.0;
+    for (b, w) in body.weights() {
+        if w > 0.0 {
+            let v = t.get(b.as_str()).and_then(|m| m.get(ipa)).or_else(|| t.get("male").and_then(|m| m.get(ipa)))?;
+            f += w * *v.formants.first()?;
+        }
+    }
+    Some(f)
+}
+
+/// 0..1: how close a vowel is, from its spoken F1 against the body's /a/: a vowel whose F1 is
+/// under 0.51 of /a/'s is 1, one over 0.66 of it 0 (male: under 370 Hz 1, over 478 Hz 0).
+fn closeness(f1: f64, f1_a: f64) -> f64 {
+    ((0.66 * f1_a - f1) / (0.15 * f1_a)).clamp(0.0, 1.0)
+}
+
+/// Open the jaw of `a` to `jaw`, the tongue body carried down with it and held forward (its
+/// articulators are in the jaw's frame), as [`sung_vowel_artic`] does.
+fn open_jaw_to(a: &mut ArticPatch, jaw: f64) {
+    if let (Some(j0), Some(x), Some(y)) = (a.get(ArticKey::Jaw), a.get(ArticKey::TbX), a.get(ArticKey::TbY)) {
+        let (was, carried) = (tongue_body_in_head(j0, x, y), tongue_body_in_head(jaw, x, y));
+        let t = tongue_body_in_jaw(jaw, was.x, carried.y);
+        a.set(ArticKey::TbX, t.x);
+        a.set(ArticKey::TbY, t.y);
+    }
+    a.set(ArticKey::Jaw, jaw);
+}
+
+impl PitchAdapt {
+    /// How far into the zone a note at `midi` is (0 below, 1 above; smoothstep across it).
+    pub fn zone(&self, midi: f64) -> f64 {
+        crate::math::smoothstep(self.centre - 0.5 * self.width, self.centre + 0.5 * self.width, midi)
+    }
+
+    /// The F1 (Hz) of `ipa` as sung, estimated (no transfer function: this runs on the audio
+    /// thread): its calibrated spoken F1 and what the jaw `a` holds open beyond the spoken one
+    /// adds ([`OPEN_F1_PER_CM`]).
+    pub fn estimated_f1(ipa: &str, body: BodyMix, a: &ArticPatch) -> Option<f64> {
+        let (f1, f1_a) = (table_f1(ipa, body)?, table_f1("a", body)?);
+        let spoken = vowel_artic(ipa, body)?;
+        let opened = js_max(0.0, a.get(ArticKey::Jaw)? - spoken.get(ArticKey::Jaw)?);
+        // and the larynx a posture or a cover has moved: lower, a longer tract
+        let larynx = match (a.get(ArticKey::Larynx), spoken.get(ArticKey::Larynx)) {
+            (Some(x), Some(y)) => x - y,
+            _ => 0.0,
+        };
+        Some((f1 + OPEN_F1_PER_CM * (f1_a / 725.0) * closeness(f1, f1_a) * opened) * (1.0 + F1_PER_LARYNX * larynx))
+    }
+
+    /// The adaptation on one sung vowel at `hz` (after openness and the posture):
+    /// (a) F1 kept at or above f0: when the note comes near the vowel's F1 the mouth opens (jaw,
+    ///     lips, the tongue down and held forward, the larynx up) as far as needed and as the tract
+    ///     goes, by `amount`. Nothing when f0 is well under F1.
+    /// (b) Above the passaggio (by [`PitchAdapt::zone`]), the style's direction by `amount`: a cover
+    ///     lowers the larynx and rounds a little (F1 down a few %), an open sound the reverse.
+    pub fn apply(&self, a: &mut ArticPatch, ipa: &str, body: BodyMix, hz: f64) {
+        let amount = if self.amount.is_nan() { 0.0 } else { self.amount.clamp(0.0, 1.0) };
+        if amount <= 0.0 || !(hz > 0.0) {
+            return;
+        }
+        // (a) how far the mouth has to open for F1 to stay over f0 (0..1)
+        let need = Self::estimated_f1(ipa, body, a).map_or(0.0, |f1| {
+            let target = ADAPT_TARGET * hz;
+            if target <= f1 {
+                return 0.0;
+            }
+            let spoken_jaw = vowel_artic(ipa, body).and_then(|v| v.get(ArticKey::Jaw)).unwrap_or(0.0);
+            let wide = ((spoken_jaw - TALL_FROM) / TALL_SPAN).clamp(0.0, 1.0);
+            ((target - f1) / (ADAPT_F1_GAIN * (1.0 - 0.8 * wide) * f1)).clamp(0.0, 1.0)
+        });
+        // (b) the style's sound above the zone; a cover gives way to (a) where F1 has to rise (a
+        // soprano's top tunes F1 rather than darkens: covered there, /i/'s F1 stayed 0.81 of f0 at 700 Hz)
+        let mut c = clamp(self.cover, -1.0, 1.0) * self.zone(crate::math::hz_to_midi(hz)) * amount;
+        if c > 0.0 {
+            c *= 1.0 - need;
+        }
+        if c > 0.0 {
+            if let Some(l) = a.get(ArticKey::Larynx) {
+                a.set(ArticKey::Larynx, l - COVER_LARYNX * c);
+            }
+            if let Some(p) = a.get(ArticKey::LipProt) {
+                a.set(ArticKey::LipProt, p + COVER_ROUND * c);
+            }
+            if let Some(w) = a.get(ArticKey::LipWidth) {
+                a.set(ArticKey::LipWidth, js_max(0.0, w - COVER_NARROW * c));
+            }
+            if let Some(l) = a.get(ArticKey::LipAp) {
+                a.set(ArticKey::LipAp, l * (1.0 - COVER_APERTURE * c));
+            }
+        } else if c < 0.0 {
+            let o = -c;
+            if let Some(l) = a.get(ArticKey::Larynx) {
+                a.set(ArticKey::Larynx, l + OPEN_LARYNX * o);
+            }
+            if let Some(j) = a.get(ArticKey::Jaw) {
+                open_jaw_to(a, js_min(ADAPT_JAW_MAX, js_max(j, j + OPEN_JAW_ADD * o)));
+            }
+            if let Some(l) = a.get(ArticKey::LipAp) {
+                a.set(ArticKey::LipAp, l + OPEN_LIPS_ADD * o);
+            }
+        }
+        let o = need * amount;
+        if o <= 0.0 {
+            return;
+        }
+        if let Some(j) = a.get(ArticKey::Jaw) {
+            let to = js_max(j, js_min(ADAPT_JAW_MAX, j + ADAPT_JAW * o));
+            open_jaw_to(a, to);
+            if let (Some(x), Some(y)) = (a.get(ArticKey::TbX), a.get(ArticKey::TbY)) {
+                // and a little further down in the head, held forward
+                let h = tongue_body_in_head(to, x, y);
+                let t = tongue_body_in_jaw(to, h.x, h.y - ADAPT_TONGUE * o);
+                a.set(ArticKey::TbX, t.x);
+                a.set(ArticKey::TbY, t.y);
+            }
+        }
+        if let Some(l) = a.get(ArticKey::LipAp) {
+            a.set(ArticKey::LipAp, l + ADAPT_LIPS * o);
+        }
+        if let Some(p) = a.get(ArticKey::LipProt) {
+            a.set(ArticKey::LipProt, p * (1.0 - ADAPT_UNROUND * o));
+        }
+        if let Some(w) = a.get(ArticKey::LipWidth) {
+            // a rounded vowel's lips widen toward an unrounded vowel's; a spread one's are left
+            if w < UNSPREAD_FROM {
+                a.set(ArticKey::LipWidth, w + (UNSPREAD_FROM - w) * ADAPT_WIDEN * o);
+            }
+        }
+        if let Some(l) = a.get(ArticKey::Larynx) {
+            a.set(ArticKey::Larynx, l + ADAPT_LARYNX * o);
+        }
+    }
+}
+
+/// Strength of the posture's velum gesture: the velum blends bounded (`base + min(1, w/2)·(value −
+/// base)`), so a port set on the vowel's own gesture (strength 1) reached only half of it.
+const POSTURE_VELUM_STRENGTH: f64 = 4.0;
 
 /// JS truthiness of an optional number (`if (s.f0)`: 0 and NaN are false).
 #[inline]
@@ -298,6 +656,7 @@ pub struct TimedSegment<'a> {
     pub aspirated: Option<bool>,
     pub vot: Option<f64>,
     pub short_ramp: Option<bool>,
+    pub abduction_scale: Option<f64>,
     pub nasalized: Option<bool>,
     pub palatalized: Option<bool>,
     pub breathy: Option<bool>,
@@ -324,6 +683,7 @@ struct Seg<'a> {
     aspirated: Option<bool>,
     vot: Option<f64>,
     short_ramp: Option<bool>,
+    abduction_scale: Option<f64>,
     nasalized: Option<bool>,
     palatalized: Option<bool>,
     breathy: Option<bool>,
@@ -426,6 +786,7 @@ pub fn plan_utterance(input: &[Segment], o: &PlanOptions) -> Plan {
             aspirated,
             vot: s.vot,
             short_ramp: s.short_ramp,
+            abduction_scale: s.abduction_scale,
             nasalized: s.nasalized,
             palatalized: s.palatalized,
             breathy: s.breathy,
@@ -459,14 +820,23 @@ pub fn plan_timed<'a>(input: impl Iterator<Item = TimedSegment<'a>>, o: &PlanOpt
             };
             for (i, p) in parts.iter().enumerate() {
                 let dur = base * shares.get(i).copied().unwrap_or(1.0);
-                segs.push(Seg { ipa: p, dur, stress: s.stress, f0: s.f0, def: None, vowel: None, glide_from: i > 0, aspirated: None, vot: None, short_ramp: None, nasalized: s.nasalized, palatalized: None, breathy: s.breathy, glide: None });
+                segs.push(Seg { ipa: p, dur, stress: s.stress, f0: s.f0, def: None, vowel: None, glide_from: i > 0, aspirated: None, vot: None, short_ramp: None, abduction_scale: None, nasalized: s.nasalized, palatalized: None, breathy: s.breathy, glide: None });
             }
         } else {
-            segs.push(Seg { ipa: s.ipa, dur: s.dur, stress: s.stress, f0: s.f0, def: None, vowel: None, glide_from: false, aspirated: s.aspirated, vot: s.vot, short_ramp: s.short_ramp, nasalized: s.nasalized, palatalized: s.palatalized, breathy: s.breathy, glide: s.glide });
+            segs.push(Seg { ipa: s.ipa, dur: s.dur, stress: s.stress, f0: s.f0, def: None, vowel: None, glide_from: false, aspirated: s.aspirated, vot: s.vot, short_ramp: s.short_ramp, abduction_scale: s.abduction_scale, nasalized: s.nasalized, palatalized: s.palatalized, breathy: s.breathy, glide: s.glide });
         }
     }
     for s in segs.iter_mut() {
-        let v = vowel_artic(s.ipa, body);
+        let mut v = match o.openness {
+            Some(w) if w > 0.0 => sung_vowel_artic(s.ipa, body, w),
+            _ => vowel_artic(s.ipa, body),
+        };
+        if let (Some(a), Some(p)) = (v.as_mut(), o.posture.as_ref()) {
+            p.apply(a);
+        }
+        if let (Some(a), Some(p), Some(hz)) = (v.as_mut(), o.pitch_adapt.as_ref(), s.f0) {
+            p.apply(a, s.ipa, body, hz);
+        }
         if v.is_some() {
             s.vowel = v;
         } else {
@@ -533,6 +903,9 @@ pub fn plan_timed<'a>(input: impl Iterator<Item = TimedSegment<'a>>, o: &PlanOpt
             if s.nasalized == Some(true) {
                 // nasalized: the velum is down
                 gestures.push(Gesture::new(t0, end, NASAL_VOWEL_RAMP, NASAL_VOWEL_RAMP, 4.0, one(ArticKey::Velum, NASAL_VOWEL_PORT)).label("velum"));
+            } else if let Some(port) = o.posture.map(|p| p.velum).filter(|&p| p > 0.0) {
+                // a sung posture's faintly open velum, on the vowel only (a stop needs it shut)
+                gestures.push(Gesture::new(t0, end, NASAL_VOWEL_RAMP, NASAL_VOWEL_RAMP, POSTURE_VELUM_STRENGTH, one(ArticKey::Velum, port)).label("velum"));
             }
             if s.breathy == Some(true) {
                 // breathy: the folds part-open, as for /ɦ/
@@ -599,6 +972,7 @@ pub fn plan_timed<'a>(input: impl Iterator<Item = TimedSegment<'a>>, o: &PlanOpt
         }
         // phonation
         let k2 = 1.0; // abduction is body-scaled in the voice
+        let spread = clamp(s.abduction_scale.unwrap_or(1.0), 0.0, 1.0);
         let mut voiced_again = t1; // when the folds are back, after an aspirated release
         if def.glottal == Some(Glottal::Open) {
             // the folds close 10 ms before the span's end: with the lungs' port fixed, /h/ is 4-5 dB louder and MFA
@@ -640,11 +1014,11 @@ pub fn plan_timed<'a>(input: impl Iterator<Item = TimedSegment<'a>>, o: &PlanOpt
                     (true, _, _) => (0.25, 0.045),
                     (false, _, _) => (0.25, 0.02),
                 };
-                let g = Gesture::new(t0 + open_frac * dur, t1 + past, 0.035, ramp_out, 6.0, one(ControlKey::ABDUCTION, if aspirated { 0.36 } else { 0.22 })).label("aspiration");
+                let g = Gesture::new(t0 + open_frac * dur, t1 + past, 0.035, ramp_out, 6.0, one(ControlKey::ABDUCTION, spread * if aspirated { 0.36 } else { 0.22 })).label("aspiration");
                 voiced_again = g.end();
                 gestures.push(g);
             } else {
-                gestures.push(Gesture::new(t0 - 0.015, t1 + 0.005, 0.03, 0.03, 6.0, one(ControlKey::ABDUCTION, 0.3)).label("voiceless"));
+                gestures.push(Gesture::new(t0 - 0.015, t1 + 0.005, 0.03, 0.03, 6.0, one(ControlKey::ABDUCTION, 0.3 * spread)).label("voiceless"));
             }
         } else if def.ipa == "ð" && def.manner == Manner::Stop {
             // apart behind the closure, so it is silent and the voice follows the release by 15-20 ms
@@ -706,7 +1080,7 @@ pub fn plan_timed<'a>(input: impl Iterator<Item = TimedSegment<'a>>, o: &PlanOpt
     // on, where the last voiced stretch is long enough to keep its tone until the opening starts
     let let_go = sung && sonorant && !open_end && room >= LET_GO_ROOM;
     let breath_end = if let_go { end + LET_GO_BREATH } else { end };
-    gestures.push(Gesture::new(o.t0 + breath_at, breath_end, 0.04, if open_end { 0.07 } else { 0.05 }, 1.0, one(ControlKey::BREATH, 1.0)).label("breath"));
+    gestures.push(Gesture::new(o.t0 + breath_at, breath_end, BREATH_RAMP_IN, if open_end { 0.07 } else { BREATH_RAMP_OUT }, 1.0, one(ControlKey::BREATH, 1.0)).label("breath"));
     // ---- end of the breath group: the folds part as the breath stops, so a final obstruent is
     // released into silence instead of into an added vowel ("cat-uh"). After a spoken vowel or
     // sonorant they part once the pressure has fallen, so the voice fades out instead of ending in
@@ -849,11 +1223,17 @@ const PALATAL_RAMP: f64 = 0.04;
 /// itself does not use. A velar closes with the body's height, so only its front-back
 /// place moves (fronted); a consonant with no free body coordinate (palatals, uvulars, /w/, /ɫ/,
 /// glottals) has nothing to add.
+///
+/// /j/'s tongue is where /j/ puts it in the head, taken into the jaw's frame at the jaw a
+/// consonant is held at ([`HELD_JAW`]; /j/ holds its own, which the consonant does not take).
 fn palatal_body(def: &PhonemeDef, body: BodyMix) -> Option<ArticPatch> {
     let j = phoneme("j", body)?;
+    let (Some(x), Some(y), Some(jaw)) = (j.targets.get(ArticKey::TbX), j.targets.get(ArticKey::TbY), j.tongue_jaw) else { return None };
+    let head = tongue_body_in_head(jaw, x, y);
+    let t = tongue_body_in_jaw(HELD_JAW, head.x, head.y);
     let mut out = ArticPatch::default();
-    for k in [ArticKey::TbX, ArticKey::TbY] {
-        if let (false, Some(x)) = (def.dominant.contains(&k), j.targets.get(k)) {
+    for (k, x) in [(ArticKey::TbX, t.x), (ArticKey::TbY, t.y)] {
+        if !def.dominant.contains(&k) {
             out.set(k, x);
         }
     }
@@ -920,6 +1300,15 @@ fn pitch_ramp(dur: f64) -> f64 {
     js_min(0.06, js_max(0.008, 0.5 * dur))
 }
 
+/// Where an alveolar's tongue body is fronted to (the alveolar F2 locus), head frame (template cm).
+const ALVEOLAR_FRONTING: (f64, f64) = (3.2, 7.4);
+
+/// [`ALVEOLAR_FRONTING`] as targets for a tongue carried by a jaw at `jaw` (the jaw frame).
+pub(crate) fn alveolar_fronting(jaw: f64) -> Targets {
+    let t = tongue_body_in_jaw(jaw, ALVEOLAR_FRONTING.0, ALVEOLAR_FRONTING.1);
+    Targets::default().with(ArticKey::TbX, t.x).with(ArticKey::TbY, t.y)
+}
+
 /// Oral gestures for one consonant constriction held acoustically from `a` to `b` (closure to
 /// release): a dominant gesture on the consonant's own articulators and a weak one on the rest.
 /// Movement latencies are compensated so that contact and the acoustic release land about on a and
@@ -942,9 +1331,9 @@ pub fn oral_gestures_into(def: &PhonemeDef, tg: &ArticPatch, a: f64, b: f64, spe
             sec.set(k, v);
         }
     }
-    let is = |k: &ArticKey, a: ArticKey, b: ArticKey, c: ArticKey| *k == a || *k == b || *k == c;
-    // the dorsum is heavy: its releases are slower than tip and lip releases
-    let body_only = def.dominant.iter().all(|k| is(k, ArticKey::TbX, ArticKey::TbY, ArticKey::Root));
+    // the dorsum is heavy: its releases are slower than tip and lip releases (a tongue-body
+    // constriction that holds its jaw, which carries the tongue, is one too)
+    let body_only = def.dominant.iter().all(|k| matches!(k, ArticKey::TbX | ArticKey::TbY | ArticKey::Root | ArticKey::Jaw));
     let sp = if body_only { 1.0 + (speed - 1.0) * 0.35 } else { speed };
     // articulators need ~10–15 ms to climb out of the overshoot (contact) target, so the
     // gesture releases early and the acoustic release lands on the planned boundary:
@@ -961,7 +1350,7 @@ pub fn oral_gestures_into(def: &PhonemeDef, tg: &ArticPatch, a: f64, b: f64, spe
     // alveolars front the tongue body during the closure (the alveolar F2 locus, ~1.8 kHz)
     let alveolar = def.place == "alveolar" && tg.get(ArticKey::TbX).is_none() && matches!(def.manner, Manner::Stop | Manner::Nasal | Manner::Fricative | Manner::Affricate | Manner::Tap);
     if alveolar {
-        out.push(Gesture::new(a, b, 0.05, 0.05, 1.2, Targets::default().with(ArticKey::TbX, 3.2).with(ArticKey::TbY, 7.4)).label(label));
+        out.push(Gesture::new(a, b, 0.05, 0.05, 1.2, alveolar_fronting(HELD_JAW)).label(label));
     }
     if !sec.is_empty() {
         // a velar's front–back place follows the vowel (fronted /k/ in "key", backed in "caw"):

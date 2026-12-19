@@ -19,7 +19,7 @@ use chimera::phonetics::planner::{
 };
 use chimera::phonetics::sing::{
     LegatoFrom, NoteOnOptions, SongOptions, SungNote, midi_to_hz, plan_note_off, plan_note_on,
-    plan_song,
+    plan_song, singer_preset, STYLES,
 };
 use chimera::phonetics::songs::{DEMO_SONGS, DemoSong};
 use chimera::phonetics::mandarin::{MandarinLexicon, is_han};
@@ -420,6 +420,7 @@ pub fn song(ctx: &Ctx, a: &[String]) -> Result<(), String> {
                         vibrato: 35.0,
                         tag,
                         legato_from,
+                        ..Default::default()
                     },
                 ));
                 v.schedule(&gs);
@@ -451,8 +452,10 @@ const ARTIC_RATE: usize = 100;
 pub const TELE_HOP: usize = 768;
 /// Points kept of the 256-point glottal scope in a telemetry frame (every 8th).
 pub const TELE_SCOPE: usize = 32;
-/// `--tele` file version (see `TeleRecorder`).
-pub const TELE_VERSION: u32 = 1;
+/// `--tele` file version (see `TeleRecorder`): 2 added lungVolume after clock.
+pub const TELE_VERSION: u32 = 2;
+/// Scalars at the head of a `--tele` frame.
+pub const TELE_SCALARS: usize = 12;
 
 /// The voice's telemetry over time, for replaying a render in the app (two heads singing a duet).
 ///
@@ -460,7 +463,7 @@ pub const TELE_VERSION: u32 = 1;
 /// nArtic, nPh, nOr, nScope, then f32 bodyFemale, bodyChild (48 bytes in all); then `frames`
 /// frames of `frameLen` f32s. A frame is the wasm telemetry block's fields in its order
 /// (crates/chimera-wasm `engine_telemetry`): phLen, orLen, velumPort, f0, voicing, pLung, outRms,
-/// noiseLevel, noiseNode, gate, clock, then artic, phAreas, orAreas, pressureRms (nPh+nOr),
+/// noiseLevel, noiseNode, gate, clock, lungVolume (version 2 on), then artic, phAreas, orAreas, pressureRms (nPh+nOr),
 /// flow (nPh+nOr), glottalArea (nScope), glottalFlow (nScope); no gesture labels.
 /// Frame i is the state at sample i·hop (frame 0 before any sound); its RMS levels cover the hop
 /// before it. A last partial hop gets no frame.
@@ -483,7 +486,7 @@ impl TeleRecorder {
     }
 
     fn frame_len(&self) -> usize {
-        11 + N_ARTIC + 3 * (self.n_ph + self.n_or) + 2 * TELE_SCOPE
+        TELE_SCALARS + N_ARTIC + 3 * (self.n_ph + self.n_or) + 2 * TELE_SCOPE
     }
 
     fn snap(&mut self, v: &mut HumanVoice) -> Result<(), String> {
@@ -498,7 +501,7 @@ impl TeleRecorder {
     fn push_current(&mut self) {
         let t = &self.t;
         let d = &mut self.data;
-        d.extend([t.ph_len, t.or_len, t.velum_port, t.f0, t.voicing, t.p_lung, t.out_rms, t.noise_level, t.noise_node as f64, t.gate, t.clock].map(|x| x as f32));
+        d.extend([t.ph_len, t.or_len, t.velum_port, t.f0, t.voicing, t.p_lung, t.out_rms, t.noise_level, t.noise_node as f64, t.gate, t.clock, t.lung_volume].map(|x| x as f32));
         for arr in [&t.artic, &t.ph_areas, &t.or_areas, &t.pressure_rms, &t.flow] {
             d.extend_from_slice(arr);
         }
@@ -562,7 +565,34 @@ fn render_tracked(v: &mut HumanVoice, out: &mut [f32], artic: bool, tele: bool) 
     Ok((frames, rec))
 }
 
-/// A melody from a JSON file: `{"bpm", "lyrics", "notes": [[midi, beats], ...], "vibrato"?}`.
+/// A melody from a JSON file: `{"bpm", "lyrics", "notes": [[midi, beats], ...], "preset"?, "natural"?, "vibrato"?, "support"?, "gain"?, "openness"?, "style"?, "posture"?, "nasal"?, "meter"?, "upbeat"?, "accent"?, "kobushi"?, "shakuri"?, "fall"?, "vibratoLate"?, "register"?, "pitchAdapt"?, "lungs"?, "catchBreath"?, "vibratoPulse"?, "vibratoShape"?, "softness"?}`.
+/// `"preset"` selects the same starting controls as Sing ("solo", "opera", "sacred", "choral",
+/// "classical", "pop", "kayo", "enka", "anime", "speech"), including the style and a 4-beat
+/// meter. Explicit controls override these, including zeros. Without a preset the defaults below
+/// still apply. `"natural"` (0..1, default 0) controls the glottal return and micro-variation.
+/// `"openness"` is `SongOptions::openness`. `"style"` (none = the vowels' own throat),
+/// `"posture"` (how much of it, 0..1, 1 by default) and
+/// `"nasal"` (0..1, a faintly open velum on the vowels) are `SongOptions::style`, `posture` and
+/// `nasal`. The pitch ornaments `"kobushi"`, `"shakuri"`, `"fall"` and `"vibratoLate"` (each 0..1;
+/// left out: the style's own, `style_ornaments`; 0: none) are `SongOptions::kobushi`, `shakuri`,
+/// `fall` and `vibrato_late`. `"register"` (0..1, head voice above the passaggio) and
+/// `"pitchAdapt"` (0..1, the vowels follow the pitch) are `SongOptions::register` and `pitch_adapt`.
+/// `"meter"` (beats in a bar, 0 = none), `"upbeat"` (beats
+/// before the first bar line) and `"accent"` (0..1) give the strong beats a little more pressure
+/// (`SongOptions::meter`, `bar_pos`, `accent`); rests count as beats.
+/// `"lungs"` (0..1; 0, the default, is a bottomless breath) is `VoiceSource::lungs`: the voice
+/// spends real air and breathes in where the breath is off; `"support"` is also its
+/// `lung_support`. `"catchBreath"` (0..1, 0 by default) is `SongOptions::catch_breath`: a breath
+/// stolen from the end of a phrase that runs into the next.
+/// `"vibratoPulse"` (0..1, 0 by default) is `VoiceSource::vibrato_pulse`: the lung pressure and the
+/// folds' tension swing with the vibrato, and its extent and rate wander. `"vibratoShape"` (0..1, 0
+/// by default) is `SongOptions::vibrato_shape`: each held vowel's vibrato takes the style's depth,
+/// rate, growth and quickening (`sing::style_vibrato`), and differs a little from note to note.
+/// `"softness"` (0..1, 0 by default) is `VoiceSource::softness`: a softer, darker voice (damped
+/// upper formants, a longer open phase, a wider posterior gap, less breath noise).
+/// `"support"` is `SongOptions::support`. `"gain"` scales the voice's output (1 by default): an open
+/// vowel at this pressure is 5 dB over the output limiter's ceiling, which turns it back down and
+/// flattens what the pressure does to its level, so a render that compares dynamics wants headroom (0.5).
 /// One lyric syllable per sounding note; a note with midi <= 0 is a rest, which splits the
 /// melody into phrases planned separately on one voice.
 /// `render notes <in.json> <out> [body] [--artic tracks.json] [--tele voice.tele]`: `--artic` also
@@ -593,7 +623,35 @@ pub fn notes(ctx: &Ctx, a: &[String]) -> Result<(), String> {
     let text = std::fs::read_to_string(input).map_err(|e| format!("{input}: {e}"))?;
     let j: serde_json::Value = serde_json::from_str(&text).map_err(|e| format!("{input}: {e}"))?;
     let bpm = j["bpm"].as_f64().ok_or("bpm missing")?;
+    let preset = match j.get("preset") {
+        None => "",
+        Some(value) => {
+            let id = value.as_str().ok_or("preset must be a string")?;
+            if !STYLES.contains(&id) {
+                return Err(format!("unknown singer preset {id:?}, choose from {}", STYLES.join(", ")));
+            }
+            id
+        }
+    };
+    let defaults = singer_preset(preset);
     let vibrato = j["vibrato"].as_f64().unwrap_or(35.0);
+    let support = j["support"].as_f64().unwrap_or(defaults.support);
+    let openness = j["openness"].as_f64().unwrap_or(defaults.openness);
+    let style = j["style"].as_str().unwrap_or(preset).to_string();
+    let posture = j["posture"].as_f64().or((!preset.is_empty()).then_some(defaults.posture));
+    let nasal = j["nasal"].as_f64().unwrap_or(0.0);
+    let meter = j["meter"].as_f64().unwrap_or(if preset.is_empty() { 0.0 } else { 4.0 });
+    let upbeat = j["upbeat"].as_f64().unwrap_or(0.0);
+    let accent = j["accent"].as_f64().unwrap_or(defaults.accent);
+    let (kobushi, shakuri, fall, vibrato_late) = (j["kobushi"].as_f64(), j["shakuri"].as_f64(), j["fall"].as_f64(), j["vibratoLate"].as_f64());
+    let register = j["register"].as_f64().unwrap_or(defaults.register);
+    let pitch_adapt = j["pitchAdapt"].as_f64().unwrap_or(defaults.pitch_adapt);
+    let lungs = j["lungs"].as_f64().unwrap_or(0.0);
+    let catch_breath = j["catchBreath"].as_f64().unwrap_or(defaults.catch_breath);
+    let vibrato_pulse = j["vibratoPulse"].as_f64().unwrap_or(defaults.vibrato_pulse);
+    let vibrato_shape = j["vibratoShape"].as_f64().unwrap_or(defaults.vibrato_shape);
+    let softness = j["softness"].as_f64().unwrap_or(0.0);
+    let natural = j["natural"].as_f64().unwrap_or(defaults.natural);
     let raw: Vec<[f64; 2]> = serde_json::from_value(j["notes"].clone()).map_err(|e| format!("notes: {e}"))?;
     // "syllables" sing what a language front end wrote; otherwise the lyrics go through the front
     // ends, Latin script read as "lang" ("en", the default, or "tr")
@@ -620,16 +678,23 @@ pub fn notes(ctx: &Ctx, a: &[String]) -> Result<(), String> {
         voiced: Some(true),
         pressure: Some(9.0),
         tension: Some(0.55),
+        lungs: Some(lungs),
+        lung_support: Some(support),
+        vibrato_pulse: Some(vibrato_pulse),
+        softness: Some(softness),
+        natural: Some(natural),
         ..Default::default()
     });
+    v.output_gain *= j["gain"].as_f64().unwrap_or(1.0);
     let (mut t, mut k, mut end) = (t0, 0usize, 0.0f64);
     let mut phrase: Vec<SungNote> = Vec::new();
-    let mut start = t;
-    let flush = |phrase: &mut Vec<SungNote>, start: f64, v: &mut HumanVoice, end: &mut f64| {
+    let (mut start, mut beats, mut start_beats) = (t, 0.0f64, 0.0f64);
+    let flush = |phrase: &mut Vec<SungNote>, start: f64, start_beats: f64, v: &mut HumanVoice, end: &mut f64| {
         if phrase.is_empty() {
             return;
         }
-        let plan = plan_song(phrase, &SongOptions { body: body_name.into(), bpm, t0: start, vibrato, ..Default::default() });
+        let bar_pos = if meter > 0.0 { (start_beats - upbeat).rem_euclid(meter) } else { 0.0 };
+        let plan = plan_song(phrase, &SongOptions { body: body_name.into(), bpm, t0: start, vibrato, natural, support, openness, meter, bar_pos, accent, style: style.clone(), posture, nasal, kobushi, shakuri, fall, vibrato_late, register, pitch_adapt, catch_breath, vibrato_shape });
         v.schedule(&plan.gestures);
         *end = js_max(*end, plan.end);
         phrase.clear();
@@ -638,15 +703,17 @@ pub fn notes(ctx: &Ctx, a: &[String]) -> Result<(), String> {
         if n[0] > 0.0 {
             if phrase.is_empty() {
                 start = t;
+                start_beats = beats;
             }
             phrase.push(SungNote { midi: n[0], beats: n[1], syl: syl[k].clone() });
             k += 1;
         } else {
-            flush(&mut phrase, start, &mut v, &mut end);
+            flush(&mut phrase, start, start_beats, &mut v, &mut end);
         }
         t += n[1] * beat;
+        beats += n[1];
     }
-    flush(&mut phrase, start, &mut v, &mut end);
+    flush(&mut phrase, start, start_beats, &mut v, &mut end);
     let n = js_round(FS * (end + 0.4)) as usize;
     let mut out = vec![0f32; n];
     let (frames, rec) = if artic_out.is_some() || tele_out.is_some() {

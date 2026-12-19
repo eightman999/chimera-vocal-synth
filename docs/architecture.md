@@ -75,8 +75,10 @@ branching (nasal tract, sinuses, piriform fossae, two bronchi, vocal sacs, OEC).
   oral closure all emerge from the tract. Perturbations: jitter, shimmer, vibrato with
   drift, 1/f flutter, diplophonia/period doubling, vocal fry (low f0, short OQ, double
   pulses), falsetto (sinusoidal, incomplete closure).
-* **Two-mass vocal folds (advanced)**: Ishizaka–Flanagan with collision; self-oscillating;
-  pitch tracked by a feedback controller on the tension factor Q.
+* **Natural** uses a driven glottis with a pressure-responsive cover. Two
+  sections along the folds open and close at slightly different times. The
+  [singer](singing.md#what-moves) coordinates the pressure, pitch and mouth
+  shape. Both sources feed the same airway.
 * **Ventricular folds**: second valve above the glottis, entrains at f0/2 for growl /
   kargyraa; static narrowing for harshness. **Epilarynx** narrowing for twang/ring.
 * **Syrinx (birds)**: two independent labial oscillators (Gardner–Mindlin normal form
@@ -99,8 +101,10 @@ branching (nasal tract, sinuses, piriform fossae, two bronchi, vocal sacs, OEC).
   hard palate, alveolar ridge, upper incisors, upper lip) and moving inner wall
   (epiglottis/larynx, tongue root, tongue body circle, blade, tip, lower incisors,
   lower lip, jaw).
-* Articulators (state, all absolute head-frame so consonant constrictions are exact):
-  jaw, tongue body centre (x,y), tongue tip (x,y), tip curl (retroflex), central groove,
+* Articulators (state): jaw, tongue body centre (x,y) in the jaw's frame (the jaw carries the
+  tongue: its head position with the jaw at the neutral 0.6 cm, turned about the condyle with
+  the jaw's opening beyond that; `tongue_body_in_head` / `tongue_body_in_jaw` convert), tongue
+  tip (x,y, head frame, so a consonant's place on the roof is exact), tip curl (retroflex), central groove,
   lateral channel, tongue root, lip aperture (negative = compression), lip protrusion,
   lip width/rounding, labiodental, velum port area, larynx height, epilarynx, glottal
   abduction / closure, lung pressure, f0, effort, ventricular, trill drives, dorsum
@@ -217,15 +221,15 @@ Rayleigh–Plesset oscillators behind some creature sounds.
   the same form as the usual sagittal-distance-to-area conversions in the literature, but none
   is cited. Where the coefficients (`AreaLaw`) came from isn't recorded, except the 1.6 for the
   space ahead of the tongue tip, which came from hill-climb experiment 12.
-- **The glottal area pulse** (`sources/glottis.rs`): parametric, with no published pulse model
-  cited.
+- **The original glottal area pulse** (`sources/glottis.rs`) is parametric.
+  The [sources for Natural](singing.md#what-moves) motivate individual mechanisms.
 - **The creatures' anatomy** (seal, alligator, elephant, songbird tract): no source recorded.
 - **Aalto University's speech modelling group.** Nothing in the code, docs or history mentions
   the group or its work, so we can't say CHIMERA builds on it. Physical vocal-tract models share
   a lot of ground, so the resemblance may not point to a borrowing.
 
-The two-mass (Ishizaka–Flanagan) folds named in section 2 were designed but never built, so they
-aren't a source of the current sound.
+A separate two-mass experiment tested self-oscillating folds with feedback
+on stiffness. The engine still drives the period of both of its sources.
 
 ### Data and tools that measure the voice
 

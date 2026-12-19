@@ -148,6 +148,11 @@ pub struct LinearElements {
     pub b: Vec<usize>,
     pub l: Vec<f64>,
     pub r: Vec<f64>,
+    /// the high-frequency loss resistance of each series branch (0 when off; see
+    /// [`AirwayNetwork::set_hf_loss`]), in parallel with an inductor `r_hf·hf_tau`
+    pub r_hf: Vec<f64>,
+    /// the loss's time constant (s), 1/(2π·corner)
+    pub hf_tau: f64,
     pub open: Vec<bool>,
     pub c: Vec<f64>,
     pub wall_area: Vec<f64>,
@@ -159,6 +164,12 @@ pub struct LinearElements {
     pub rad_nodes: Vec<usize>,
     pub rad_area: Vec<f64>,
 }
+
+/// The high-frequency loss's default corner (Hz; see [`AirwayNetwork::set_hf_loss`]).
+pub const HF_CORNER_HZ: f64 = 3000.0;
+/// The share of the stability headroom the high-frequency loss may use (see
+/// `AirwayNetwork::hf_share_max`): half, a margin rather than a measured value.
+pub const HF_MARGIN: f64 = 0.5;
 
 /// Below this a state is nothing (the network's own silence is 1e-9): see `flush_tiny`.
 pub const TINY: f64 = 1e-30;
@@ -272,6 +283,10 @@ pub struct AirwayNetwork {
     /// the same order, as computing them per branch): Δ/A, and S·Δ·√A/A²·visc factor
     half_l: Vec<f64>,
     half_r: Vec<f64>,
+    /// per branch: the high-frequency loss's inductor current (a low-pass of the branch flow) and
+    /// the loss resistance it was last stepped with (see [`AirwayNetwork::set_hf_loss`])
+    hf_lp: Vec<f64>,
+    hf_r_prev: Vec<f64>,
     sqrt_a: Vec<f64>,
     flow_sum: Vec<f64>,
     /// external volume-velocity injection per node for the next step (cleared after use)
@@ -328,6 +343,22 @@ pub struct AirwayNetwork {
     noise: Vec<NoiseSource>,
     noise_next: Vec<NoiseSource>,
     rng: Rng,
+    // voiced glottal-jet vortex turbulence (0 gain when `VoiceSource::natural` == 0)
+    vt_src: usize,
+    vt_fwd: usize,
+    vt_bwd: usize,
+    vt_gain: f64,
+    vt_gain_sm: f64,
+    vt_gain_coef: f64,
+    vt_rng: Rng,
+    vt_hp1: f64,
+    vt_lp1: f64,
+    vt_lp2: f64,
+    vt_hp_coef: f64,
+    vt_lp1_coef: f64,
+    vt_lp2_coef: f64,
+    vt_env: f64,
+    vt_env_coef: f64,
     pending_fixed: Vec<usize>,
     /// closure threshold (cm²): below this a branch passes no flow
     pub closed_area: f64,
@@ -339,13 +370,21 @@ pub struct AirwayNetwork {
     pub viscous_omega: f64,
     /// scale on turbulence noise gain
     pub noise_scale: f64,
+    /// the high-frequency loss: its multiple of each series branch's viscous resistance (0 = off),
+    /// corner (Hz), time constant (s), the inductor current's low-pass coefficient, and the
+    /// stability cap's factor `HF_MARGIN/(1 − T/(2τ))`; set by [`AirwayNetwork::set_hf_loss`]
+    hf_loss: f64,
+    hf_corner_hz: f64,
+    hf_tau: f64,
+    hf_k: f64,
+    hf_cap: f64,
     /// last output sample (radiated pressure derivative)
     pub out: f64,
 }
 
 impl AirwayNetwork {
     pub fn new(fs: f64) -> Self {
-        AirwayNetwork {
+        let mut net = AirwayNetwork {
             fs,
             t: 1.0 / fs,
             inv_t: fs,
@@ -384,6 +423,8 @@ impl AirwayNetwork {
             inv_a: Vec::new(),
             half_l: Vec::new(),
             half_r: Vec::new(),
+            hf_lp: Vec::new(),
+            hf_r_prev: Vec::new(),
             sqrt_a: Vec::new(),
             flow_sum: Vec::new(),
             ext_flow: Vec::new(),
@@ -427,13 +468,98 @@ impl AirwayNetwork {
             noise: Vec::with_capacity(16),
             noise_next: Vec::with_capacity(16),
             rng: Rng::new(12345),
+            vt_src: 0,
+            vt_fwd: 0,
+            vt_bwd: 0,
+            vt_gain: 0.0,
+            vt_gain_sm: 0.0,
+            vt_gain_coef: 1.0 - exp(-1.0 / (0.004 * fs)),
+            vt_rng: Rng::new(31337),
+            vt_hp1: 0.0,
+            vt_lp1: 0.0,
+            vt_lp2: 0.0,
+            // Strouhal jet-impingement dipole spectrum: HP 900 Hz keeps F0/F1 clean; LP1 2200 Hz
+            // gives the physical -6 dB/oct dipole rolloff (cancelling +6 dB/oct lip radiation so
+            // radiated air is flat across 2-5 kHz); LP2 4800 Hz tames 5-10 kHz hiss.
+            vt_hp_coef: exp((-2.0 * PI * 900.0) / fs),
+            vt_lp1_coef: 1.0 - exp((-2.0 * PI * js_min(2200.0, 0.25 * fs)) / fs),
+            vt_lp2_coef: 1.0 - exp((-2.0 * PI * js_min(4800.0, 0.35 * fs)) / fs),
+            vt_env: 0.0,
+            vt_env_coef: 1.0 - exp(-1.0 / (0.0010 * fs)),
             pending_fixed: Vec::new(),
             closed_area: 2e-4,
             min_node_area: 0.02,
             viscous_scale: 1.0,
             viscous_omega: 2.0 * PI * 700.0,
             noise_scale: 1.0,
+            hf_loss: 0.0,
+            hf_corner_hz: HF_CORNER_HZ,
+            hf_tau: 0.0,
+            hf_k: 0.0,
+            hf_cap: 0.0,
             out: 0.0,
+        };
+        net.set_hf_loss(0.0, HF_CORNER_HZ);
+        net
+    }
+
+    /// A series loss that grows with frequency, on every series branch (ports keep their own):
+    /// a resistor `R_h = multiple × r` (`r` the branch's viscous resistance) in parallel with an
+    /// inductor `R_h·τ`, `τ = 1/(2π·corner_hz)`, in series with the branch. Its resistance is
+    /// `R_h·(ωτ)²/(1 + (ωτ)²)`: nothing well below the corner, `R_h` well above. The inductor is
+    /// taken out of the branch's own inertance, so below the corner the inertance, and with it F1
+    /// and F2, stays where it was.
+    ///
+    /// Why: the viscous resistance is evaluated at one frequency (`viscous_omega`, 700 Hz) and there
+    /// is no heat-conduction loss at all, while both boundary-layer losses grow as √f (Flanagan 1972,
+    /// *Speech Analysis, Synthesis and Perception*, ch. 3). So the upper formants rang far too
+    /// long: with the glottis closed the model's third formant of /u/ and /o/ had 12-14 Hz of
+    /// bandwidth and the peaks near 4.1 kHz 20-40 Hz, where measured closed-glottis bandwidths
+    /// (Fujimura & Lindqvist 1971, JASA 49:541; the regression of Hawks & Miller 1995, JASA
+    /// 97:1343) are about 75 Hz at 2.3 kHz and 230 Hz at 4 kHz. The human voice's multiple 12 with
+    /// a 3 kHz corner (`VoiceSource::softness` 1) was fitted to those bandwidths and chosen by ear;
+    /// it is more than the √f law alone gives (about 2.6-3.5× the 700 Hz resistance at 2-4 kHz).
+    ///
+    /// `multiple` 0 (the default) is off, and the network computes exactly what it did without it.
+    /// Called at control rate; computes no transcendental per sample.
+    pub fn set_hf_loss(&mut self, multiple: f64, corner_hz: f64) {
+        let multiple = js_max(0.0, multiple);
+        if multiple == 0.0 && self.hf_loss != 0.0 {
+            // off: the next time it comes on it starts from rest
+            self.hf_lp.fill(0.0);
+            self.hf_r_prev.fill(0.0);
+        }
+        self.hf_loss = multiple;
+        self.hf_corner_hz = corner_hz;
+        self.hf_tau = 1.0 / (2.0 * PI * corner_hz);
+        self.hf_k = 1.0 - exp(-self.t / self.hf_tau);
+        let den = 1.0 - 0.5 * self.t / self.hf_tau;
+        // at T/(2τ) ≥ 1 taking inertance out never costs stability: only the 0.5 clamp is left
+        self.hf_cap = if den > 0.0 { HF_MARGIN / den } else { f64::MAX };
+    }
+
+    /// The high-frequency loss's multiple and corner (Hz) (see [`AirwayNetwork::set_hf_loss`]).
+    pub fn hf_loss(&self) -> (f64, f64) {
+        (self.hf_loss, self.hf_corner_hz)
+    }
+
+    /// The share of a series branch's inertance `l0` the high-frequency loss may take (see
+    /// [`AirwayNetwork::set_hf_loss`]). Taking `R_h·τ` out of the inertance raises the wave speed
+    /// above the corner, and the sections are sized at up to 0.93 of the Courant limit, so a fixed
+    /// cap of half the inertance blew up (female body, multiple 20, 96 kHz: a burst 26 dB over the
+    /// envelope; tests/soft_voice.rs). With the resistance semi-implicit the leapfrog step is stable
+    /// while `Ω0² < 4 − f·(4 − 2T/τ)`, `f = R_h·τ/l0` the share removed and `Ω0²/4 = s_loc` the
+    /// branch's local Courant number squared, `T²·ρc²/(2·l0)·(1/V_a + 1/V_b)`. So
+    /// `f ≤ (1 − s_loc)/(1 − T/(2τ))`; this keeps [`HF_MARGIN`] of that headroom, and never more
+    /// than half the inertance.
+    #[inline]
+    fn hf_share_max(cap: f64, t2_rho_c2_half: f64, l0: f64, vol_a: f64, vol_b: f64) -> f64 {
+        let s_loc = (t2_rho_c2_half / l0) * (1.0 / vol_a + 1.0 / vol_b);
+        let head = cap * (1.0 - s_loc);
+        if head > 0.0 {
+            if head < 0.5 { head } else { 0.5 }
+        } else {
+            0.0
         }
     }
 
@@ -566,6 +692,8 @@ impl AirwayNetwork {
         }
         self.u = zf(b);
         self.mom = zf(b);
+        self.hf_lp = zf(b);
+        self.hf_r_prev = zf(b);
         self.l_prev = zf(b);
         let mut degree = vec![0usize; n];
         for j in 0..b {
@@ -740,10 +868,11 @@ impl AirwayNetwork {
     /// How many of the states `flush_tiny` looks after are denormal (for tests: none should be).
     pub fn denormal_states(&self) -> usize {
         let per_node = [&self.p, &self.wall_v, &self.wall_y, &self.vol_src1, &self.vol_src2];
-        let per_branch = [&self.u, &self.mom, &self.rad_ul, &self.rad_u];
+        let per_branch = [&self.u, &self.mom, &self.hf_lp, &self.rad_ul, &self.rad_u];
         let arrays = per_node.iter().chain(per_branch.iter()).map(|a| a.iter().filter(|x| is_denormal(**x)).count()).sum::<usize>();
         let noise = self.noise.iter().map(|s| [s.hp, s.lp1, s.lp2, s.level].iter().filter(|x| is_denormal(**x)).count()).sum::<usize>();
-        arrays + noise + is_denormal(self.rad_prev_total) as usize
+        let vt = [self.vt_gain_sm, self.vt_hp1, self.vt_lp1, self.vt_lp2, self.vt_env].iter().filter(|x| is_denormal(**x)).count();
+        arrays + noise + vt + is_denormal(self.rad_prev_total) as usize
     }
 
     /// Zero whatever has decayed to nothing, each on its own. The flush above waits for the whole
@@ -766,6 +895,8 @@ impl AirwayNetwork {
         for j in 0..self.n_branches {
             tiny(&mut self.u[j]);
             tiny(&mut self.mom[j]);
+            // the high-frequency loss's state decays with the branch's flow: it goes denormal with it
+            tiny(&mut self.hf_lp[j]);
         }
         for r in 0..self.rad_ul.len() {
             tiny(&mut self.rad_ul[r]);
@@ -778,6 +909,22 @@ impl AirwayNetwork {
             tiny(&mut s.lp2);
             tiny(&mut s.level);
         }
+        tiny(&mut self.vt_gain_sm);
+        tiny(&mut self.vt_hp1);
+        tiny(&mut self.vt_lp1);
+        tiny(&mut self.vt_lp2);
+        tiny(&mut self.vt_env);
+    }
+
+    /// Set the voiced glottal-jet vortex turbulence dipole (control rate; 0 = off).
+    /// Separate from the steady-jet `Re²` aspiration source so voiced phonation carries realistic
+    /// broadband epilaryngeal turbulence (1-8.5 kHz, smooth cycle-synchronous modulation) without
+    /// boosting voiceless abducted stops (/k/, /t/, /h/).
+    pub fn set_voiced_turbulence(&mut self, src: usize, fwd: usize, bwd: usize, gain: f64) {
+        self.vt_src = src;
+        self.vt_fwd = fwd;
+        self.vt_bwd = bwd;
+        self.vt_gain = js_max(0.0, gain);
     }
 
     /// Replace the set of turbulence noise sources (called at control rate). Filter states of
@@ -814,7 +961,13 @@ impl AirwayNetwork {
         }
         self.u.fill(0.0);
         self.mom.fill(0.0);
+        self.hf_lp.fill(0.0);
         self.rad_ul.fill(0.0);
+        self.vt_gain_sm = 0.0;
+        self.vt_hp1 = 0.0;
+        self.vt_lp1 = 0.0;
+        self.vt_lp2 = 0.0;
+        self.vt_env = 0.0;
     }
 
     pub fn noise_sources(&self) -> &[NoiseSource] {
@@ -916,7 +1069,7 @@ impl AirwayNetwork {
 
         // 2) turbulence noise → series pressure sources
         self.psrc.fill(0.0);
-        if !self.noise.is_empty() {
+        if !self.noise.is_empty() || self.vt_gain > 0.0 || self.vt_gain_sm > 0.0 {
             self.compute_noise();
         }
 
@@ -926,6 +1079,9 @@ impl AirwayNetwork {
         let half_rho = 0.5 * RHO;
         let enable_energy_safe = self.energy_safe;
         let symmetric = self.symmetric_kinetic;
+        let hf_on = self.hf_loss > 0.0;
+        let (hf_m, hf_tau, hf_k, hf_cap) = (self.hf_loss, self.hf_tau, self.hf_k, self.hf_cap);
+        let t2_rho_c2_half = 0.5 * t * t * RHO_C2;
         {
             // the arrays the branch loop reads, borrowed once (checked indexing costs nothing
             // measurable here, against get_unchecked)
@@ -942,6 +1098,8 @@ impl AirwayNetwork {
             let (b_a, b_b, b_kind) = (&self.b_a[..nb], &self.b_b[..nb], &self.b_kind[..nb]);
             let (u_arr, mom, l_prev, psrc) = (&mut self.u[..nb], &mut self.mom[..nb], &mut self.l_prev[..nb], &self.psrc[..nb]);
             let branch_area = &mut self.branch_area[..nb];
+            let (hf_lp, hf_r_prev) = (&mut self.hf_lp[..nb], &mut self.hf_r_prev[..nb]);
+            let vol = &self.vol[..n];
             let port_area = &mut self.port_area[..nb];
             let (port_area_step, port_len, port_half, port_slit, port_extra_r, port_kin, port_kex) = (&self.port_area_step[..nb], &self.port_len[..nb], &self.port_half[..nb], &self.port_slit[..nb], &self.port_extra_r[..nb], &self.port_kin[..nb], &self.port_kex[..nb]);
             for j in 0..nb {
@@ -952,7 +1110,10 @@ impl AirwayNetwork {
                 let mut kf: f64;
                 let mut kb: f64;
                 let a_eff: f64;
-                if b_kind[j] == KIND_SERIES {
+                // the high-frequency loss's resistance on this branch (series branches, when on)
+                let mut rh = 0.0;
+                let series = b_kind[j] == KIND_SERIES;
+                if series {
                     let aa = area[a];
                     let ab = area[b];
                     let ma = amin[a];
@@ -961,14 +1122,29 @@ impl AirwayNetwork {
                     if (if aa < ab { aa } else { ab }) < closed || a_eff < closed {
                         u_arr[j] = 0.0;
                         mom[j] = 0.0;
+                        // a closed branch holds no current in its loss either, and reopens from rest
+                        hf_lp[j] = 0.0;
+                        hf_r_prev[j] = 0.0;
                         branch_area[j] = a_eff;
                         continue;
                     }
                     let ia = inv_a[a];
                     let ib = inv_a[b];
-                    l = half_rho * (half_l[a] + half_l[b]);
+                    let l0 = half_rho * (half_l[a] + half_l[b]);
                     // viscous: R = S·l/A² · sqrt(ρμω/2) with S = perimeter of each half-section
                     r = 0.5 * visc * (half_r[a] + half_r[b]);
+                    if hf_on {
+                        // the loss's inductor rh·τ comes out of the branch's own inertance, within
+                        // the stability cap (`hf_share_max`: reduce rh, never the low-frequency inertance)
+                        rh = hf_m * r;
+                        let f_max = Self::hf_share_max(hf_cap, t2_rho_c2_half, l0, vol[a], vol[b]);
+                        if rh * hf_tau > f_max * l0 {
+                            rh = f_max * l0 / hf_tau;
+                        }
+                        l = l0 - rh * hf_tau;
+                    } else {
+                        l = l0;
+                    }
                     // Borda–Carnot: the jet leaving the narrowest point of the upstream node expands into
                     // the downstream node (sub-section minima make short constrictions lossy as they should be)
                     let ima = inv_amin[a];
@@ -1028,8 +1204,22 @@ impl AirwayNetwork {
                 }
                 let lp = l_prev[j];
                 let m0 = if enable_energy_safe && l < lp { l * u_arr[j] } else { mom[j] };
-                let c = p[a] - p[b] + psrc[j] + m0 * inv_t;
-                let bq = l * inv_t + r;
+                let mut c = p[a] - p[b] + psrc[j] + m0 * inv_t;
+                let mut bq = l * inv_t + r;
+                let hf_here = hf_on && series;
+                if hf_here {
+                    // The inductor rh·τ grows as a section narrows. Holding its current while it grows
+                    // handed a closing gap energy (a sliding closure with trapped pressure spiked), so
+                    // conserve its flux then, as the branch's own inertance does (`energy_safe`).
+                    let rp = hf_r_prev[j];
+                    if rh > rp {
+                        hf_lp[j] *= rp / rh;
+                    }
+                    hf_r_prev[j] = rh;
+                    // semi-implicit: the resistor carries u − (the inductor's current last step)
+                    c += rh * hf_lp[j];
+                    bq += rh;
+                }
                 let u = if c >= 0.0 {
                     if kf > 0.0 { (2.0 * c) / (bq + sqrt(bq * bq + 4.0 * kf * c)) } else { c / bq }
                 } else if kb > 0.0 {
@@ -1038,6 +1228,9 @@ impl AirwayNetwork {
                     c / bq
                 };
                 u_arr[j] = u;
+                if hf_here {
+                    hf_lp[j] += hf_k * (u - hf_lp[j]);
+                }
                 mom[j] = l * u;
                 l_prev[j] = l;
                 flow_sum[a] -= u;
@@ -1186,6 +1379,38 @@ impl AirwayNetwork {
                 self.psrc[s.bwd] -= v;
             }
         }
+        // Voiced glottal-jet vortex turbulence: broadband (1-8.5 kHz) dipole at the ventricular
+        // folds, smoothly modulated by the glottal flow's ~1 ms vortex-convection envelope.
+        if self.vt_gain > 0.0 || self.vt_gain_sm > 0.0 {
+            self.vt_gain_sm += self.vt_gain_coef * (self.vt_gain - self.vt_gain_sm);
+            if self.vt_gain_sm > 1e-12 {
+                let u_g = self.u[self.vt_src];
+                // A jet needs flow. Use the same Reynolds threshold as the
+                // constrictions above, then smooth the turbulent fraction over
+                // the convection time. No fixed hiss behind a closed glottis.
+                let area = self.branch_area[self.vt_src];
+                let critical_sq = 0.25 * RE_CRIT * RE_CRIT * NU * NU * PI * area;
+                let flow_sq = u_g * u_g;
+                let turbulent = if area > self.closed_area && flow_sq > critical_sq {
+                    1.0 - critical_sq / flow_sq
+                } else {
+                    0.0
+                };
+                self.vt_env += self.vt_env_coef * (turbulent - self.vt_env);
+                let w = self.vt_rng.bipolar() * 1.732;
+                // 1st-order HP (900 Hz) -> Strouhal LP1 (2200 Hz) -> LP2 (4800 Hz)
+                self.vt_hp1 += (1.0 - self.vt_hp_coef) * (w - self.vt_hp1);
+                let h1 = w - self.vt_hp1;
+                self.vt_lp1 += self.vt_lp1_coef * (h1 - self.vt_lp1);
+                self.vt_lp2 += self.vt_lp2_coef * (self.vt_lp1 - self.vt_lp2);
+                let v = self.vt_gain_sm * scale * self.vt_env * self.vt_lp2;
+                if u_g >= 0.0 {
+                    self.psrc[self.vt_fwd] += v;
+                } else {
+                    self.psrc[self.vt_bwd] -= v;
+                }
+            }
+        }
     }
 
     /// Total radiated volume velocity of radiator r.
@@ -1204,7 +1429,10 @@ impl AirwayNetwork {
         let dx = &self.dx_target;
         let mut l = vec![0.0; nb];
         let mut r = vec![0.0; nb];
+        let mut r_hf = vec![0.0; nb];
         let mut open = vec![false; nb];
+        let hf_on = self.hf_loss > 0.0;
+        let t2_rho_c2_half = 0.5 * self.t * self.t * RHO_C2;
         for j in 0..nb {
             let a = self.b_a[j];
             let b = self.b_b[j];
@@ -1217,6 +1445,18 @@ impl AirwayNetwork {
                 open[j] = true;
                 l[j] = 0.5 * RHO * (dx[a] * ia + dx[b] * ib);
                 r[j] = 0.5 * visc * (self.wall_perim[a] * dx[a] * sqrt(a_t[a]) * ia * ia * self.visc_f[a] + self.wall_perim[b] * dx[b] * sqrt(a_t[b]) * ib * ib * self.visc_f[b]);
+                if hf_on {
+                    // as in step(), with its stability cap
+                    let mut rh = self.hf_loss * r[j];
+                    let va = js_max(a_t[a], self.min_node_area) * dx[a];
+                    let vb = js_max(a_t[b], self.min_node_area) * dx[b];
+                    let f_max = Self::hf_share_max(self.hf_cap, t2_rho_c2_half, l[j], va, vb);
+                    if rh * self.hf_tau > f_max * l[j] {
+                        rh = f_max * l[j] / self.hf_tau;
+                    }
+                    l[j] -= rh * self.hf_tau;
+                    r_hf[j] = rh;
+                }
             } else {
                 let ap = self.port_area_target[j];
                 if ap < self.closed_area {
@@ -1244,6 +1484,8 @@ impl AirwayNetwork {
             b: self.b_b.clone(),
             l,
             r,
+            r_hf,
+            hf_tau: self.hf_tau,
             open,
             c,
             wall_area,
@@ -1268,6 +1510,8 @@ impl AirwayNetwork {
         self.u.fill(0.0);
         self.mom.fill(0.0);
         self.l_prev.fill(0.0);
+        self.hf_lp.fill(0.0);
+        self.hf_r_prev.fill(0.0);
         self.wall_y.fill(0.0);
         self.wall_v.fill(0.0);
         self.rad_ul.fill(0.0);

@@ -7,7 +7,7 @@
 //! object's lifetime; JavaScript must still re-create its typed-array views whenever
 //! `memory.buffer` changes (memory growth detaches them), and copy telemetry before the next call.
 //!
-//! # Gesture records (layout version 1, [`GESTURE_RECORD`] = 272 bytes, little-endian)
+//! # Gesture records (layout version 5, [`GESTURE_RECORD`] = 288 bytes, little-endian)
 //! | offset | type        | field |
 //! |-------:|-------------|-------|
 //! | 0      | f64         | t0 |
@@ -18,10 +18,12 @@
 //! | 40     | f64         | speed (NaN: absent) |
 //! | 48     | f64         | releaseHold (NaN: absent) |
 //! | 56     | f64         | tag (NaN: absent) |
-//! | 64     | 22 × f64    | targets in ControlKey order: the 17 articulators (ArticKey order), then abduction, closure, breath, f0, vibrato (NaN: absent) |
-//! | 240    | u8          | label length in bytes (255: no label) |
-//! | 241    | 24 × u8     | label, UTF-8, cut at a character boundary |
-//! | 265    | 7 × u8      | padding |
+//! | 64     | 24 × f64    | targets in ControlKey order: the 17 articulators (ArticKey order), then abduction, closure, breath, f0, vibrato, register, vibratoRate (NaN: absent) |
+//! | 256    | u8          | label length in bytes (255: no label) |
+//! | 257    | 24 × u8     | label, UTF-8, cut at a character boundary |
+//! | 281    | 7 × u8      | padding |
+//!
+//! (Version 1 was 272 bytes, without the register; versions 2 and 3 were 280, without vibratoRate.)
 //!
 //! # Beat-step records ([`STEP_RECORD`] = 48 bytes, in the same record area)
 //! | offset | type     | field |
@@ -40,9 +42,16 @@ use chimera::engine::{Engine, MAX_SCHEDULE};
 use chimera::phonetics::beatbox::{BeatStep, MAX_BEAT_STEPS};
 use chimera::voice::human_voice::{SourcePatch, TELE_LABELS, VoiceTelemetry};
 
-pub const GESTURE_RECORD: usize = 272;
+pub const GESTURE_RECORD: usize = 288;
+/// Where the label starts in a gesture record: after the targets.
+const LABEL_AT: usize = 8 * (8 + N_CONTROL);
+const _: () = assert!(LABEL_AT + 1 + Label::CAP <= GESTURE_RECORD);
 pub const STEP_RECORD: usize = 48;
-pub const LAYOUT_VERSION: u32 = 1;
+/// The binary layouts the facade mirrors (gesture and step records, the source value area, the
+/// telemetry block). 3: lungs and lungSupport in the source values, lungVolume in the telemetry.
+/// 4: the vibratoRate key (288-byte gesture records), vibratoPulse in the source values.
+/// 5: natural in the source values.
+pub const LAYOUT_VERSION: u32 = 5;
 /// Largest `engine_render` request (frames).
 pub const MAX_RENDER: usize = 4096;
 
@@ -89,8 +98,8 @@ pub fn read_gesture(b: &[u8]) -> Gesture {
     for k in 0..N_CONTROL {
         targets.0[k] = f(8 + k);
     }
-    let len = b[240];
-    let label = if len == 255 { None } else { Some(Label::from_bytes(&b[241..241 + (len as usize).min(Label::CAP)])) };
+    let len = b[LABEL_AT];
+    let label = if len == 255 { None } else { Some(Label::from_bytes(&b[LABEL_AT + 1..LABEL_AT + 1 + (len as usize).min(Label::CAP)])) };
     Gesture { t0: f(0), t1: f(1), ramp_in: f(2), ramp_out: f(3), strength: f(4), speed: opt(f(5)), release_hold: opt(f(6)), tag: opt(f(7)), targets, label }
 }
 
@@ -104,11 +113,11 @@ pub fn write_gesture(g: &Gesture, b: &mut [u8]) {
         put(8 + k, g.targets.0[k]);
     }
     match &g.label {
-        None => b[240] = 255,
+        None => b[LABEL_AT] = 255,
         Some(l) => {
             let bytes = l.as_bytes();
-            b[240] = bytes.len() as u8;
-            b[241..241 + bytes.len()].copy_from_slice(bytes);
+            b[LABEL_AT] = bytes.len() as u8;
+            b[LABEL_AT + 1..LABEL_AT + 1 + bytes.len()].copy_from_slice(bytes);
         }
     }
 }
@@ -235,7 +244,8 @@ pub unsafe extern "C" fn engine_set_artic(h: *mut Handle, tip_free: u32) {
 }
 
 /// Source values in the value area, in this order (NaN: unchanged): f0, glide, pressure,
-/// breathiness, tension, fry, roughness, vibratoDepth, vibratoRate, drift, voiced (0/1), brightness.
+/// breathiness, tension, fry, roughness, vibratoDepth, vibratoRate, drift, voiced (0/1), brightness,
+/// lungs, lungSupport, vibratoPulse, natural.
 ///
 /// # Safety
 /// `h` must be a live handle.
@@ -256,6 +266,11 @@ pub unsafe extern "C" fn engine_set_source(h: *mut Handle) {
         drift: opt(v[9]),
         voiced: opt(v[10]).map(|x| x != 0.0),
         brightness: opt(v[11]),
+        lungs: opt(v[12]),
+        lung_support: opt(v[13]),
+        vibrato_pulse: opt(v[14]),
+        softness: None,
+        natural: opt(v[15]),
     };
     h.engine.set_source(&p);
 }

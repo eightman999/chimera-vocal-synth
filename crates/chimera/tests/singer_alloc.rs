@@ -93,6 +93,42 @@ fn the_singer_does_not_allocate() {
     }
 }
 
+/// Head register and pitch adaptation (resolved before the audio thread, as the posture is) plan
+/// their register gestures and adapted vowels without allocating, across the passaggio.
+#[test]
+fn the_singer_does_not_allocate_with_register_and_pitch_adaptation() {
+    use chimera::phonetics::sing::{passaggio, pitch_adapt};
+    let lyrics = "Strengths high - - hour church, thy joy air - sixths bright. Twelfths around";
+    let syllables = syllables_from(&lyrics_to_syllables(lyrics, &EnglishG2P::new()));
+    for (body, style) in [(BodyMix::MALE, "classical"), (BodyMix::FEMALE, "pop"), (BodyMix::new(0.4, 0.3), "enka")] {
+        let mut e = Engine::new(44100.0);
+        e.set_body(body);
+        let mut s = Singer::new();
+        s.body = body;
+        s.openness = 1.0;
+        s.register = 1.0;
+        s.passaggio = passaggio(body, style);
+        s.pitch_adapt = pitch_adapt(1.0, body, style);
+        let _none = s.set_syllables(syllables.clone());
+        let mut buf = vec![0.0f32; 512];
+        e.render(&mut buf); // warm
+        let before = counts();
+        perform(&mut s, &mut e, &mut buf);
+        // and high up, where the register and the adaptation do something
+        for m in [62u8, 66, 70, 74, 79, 84] {
+            s.note_on(&mut e, m, 96.0);
+            e.render(&mut buf);
+            s.note_on(&mut e, m + 2, 96.0);
+            e.render(&mut buf);
+            s.note_off(&mut e, m);
+            s.note_off(&mut e, m + 2);
+            e.render(&mut buf);
+        }
+        let after = counts();
+        assert_eq!(after, before, "(allocations, frees) while singing with body {body:?}, {style}");
+    }
+}
+
 /// The longest syllable a live note can plan, legato from another: the planner's lists stay inline.
 #[test]
 fn the_longest_syllable_does_not_allocate() {
@@ -121,7 +157,7 @@ fn the_longest_syllable_does_not_allocate() {
 fn the_counter_sees_allocations() {
     let syl = lyrics_to_syllables("strengths", &EnglishG2P::new()).remove(0);
     let before = counts();
-    let gs = plan_note_on(&syl, 57.0, &NoteOnOptions { body: BodyMix::MALE, vibrato: 30.0, tag: 2.0, legato_from: None });
+    let gs = plan_note_on(&syl, 57.0, &NoteOnOptions { body: BodyMix::MALE, vibrato: 30.0, tag: 2.0, legato_from: None, ..Default::default() });
     assert!(!gs.is_empty());
     assert!(counts().0 > before.0);
 }

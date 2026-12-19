@@ -386,7 +386,23 @@ pub fn word_syllables(word: &str) -> Vec<Syllable> {
                         let spoken = phoneme(&first.ipa, BodyMix::MALE).map_or(0.07, |d| d.dur);
                         first.dur = Some(spoken * SUNG_CONSONANT + GEMINATE_HOLD);
                     }
-                    out.push(Syllable { text: src.clone(), onset: segs, nucleus: Segment::new(vowel), ..Default::default() });
+                    // Word-medial voiceless stops can have a much shorter
+                    // lag (Ogasawara 2011). Offer a more anterior release for
+                    // a single /t/ between vowels. Keep the long closure of
+                    // っ, a post-nasal attack and the frication of ち and つ.
+                    // With pressure already up, part the folds less for
+                    // these two onsets. /s/ also links across word spaces.
+                    let linked_onset = if last_vowel.is_some() && onset == &["t"] {
+                        Some(Box::new(Segment {
+                            aspirated: Some(true), vot: Some(0.018), short_ramp: Some(true),
+                            abduction_scale: Some(0.42), ..Segment::new("t̪")
+                        }))
+                    } else if !geminate && !after_nasal && onset == &["s"] {
+                        Some(Box::new(Segment { abduction_scale: Some(0.5), ..Segment::new("s") }))
+                    } else {
+                        None
+                    };
+                    out.push(Syllable { text: src.clone(), onset: segs, linked_onset, nucleus: Segment::new(vowel), ..Default::default() });
                     head = Some(out.len() - 1);
                     last_vowel = Some(vowel);
                     sings_vowel = true;

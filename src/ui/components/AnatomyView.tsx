@@ -10,6 +10,7 @@ import { useModel } from "../useModel.ts";
 import { cssScale } from "../useCanvas.ts";
 import { V } from "../colors.ts";
 import type { HumanArtic, HumanFrame } from "../../wasm/types.ts";
+import { tongueBodyInJaw } from "../../wasm/engine.ts";
 import type { TelemetryMessage } from "../../worklet/protocol.ts";
 
 /** What the four readouts under the chin show; a mode can pass its own. */
@@ -184,8 +185,11 @@ export function AnatomyView(props: { slots?: SlotsFn; info?: InfoFn; showFormant
     const a0 = d.artic;
     switch (d.id) {
       case "tongue": {
+        // the pointer is a head position; the jaw carries the tongue, so its values are in the
+        // jaw's frame (with the jaw open, the head position taken as is put the tongue below the pointer)
         const q = t.unP(p.x, p.y);
-        set({ tbX: q.x, tbY: q.y });
+        const b = tongueBodyInJaw(useStore.getState().artic.jaw, q.x, q.y);
+        set({ tbX: b.x, tbY: b.y });
         break;
       }
       case "tip": {

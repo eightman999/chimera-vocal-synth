@@ -163,8 +163,25 @@ fn formant_bandwidths_agree_between_fdtd_and_the_frequency_domain_model() {
 
 #[test]
 fn a_realistic_sliding_closure_with_trapped_pressure_releases_without_spikes() {
-    // closure forms over 25 ms (as articulator dynamics produce), slides 6 sections back toward the
-    // lungs while held (trapped pressure behind it), then releases over 12 ms
+    sliding_closure_with_trapped_pressure(0.0);
+}
+
+/// The same with the high-frequency loss on (`AirwayNetwork::set_hf_loss`, the soft voice's
+/// multiple): its inductor grows as the gap narrows, and holding its current then spiked.
+#[test]
+fn a_sliding_closure_stays_quiet_with_the_high_frequency_loss() {
+    let plain = sliding_closure_with_trapped_pressure(0.0);
+    let lossy = sliding_closure_with_trapped_pressure(12.0);
+    // and no louder than without it: a closed branch's loss kept its current (not zeroed) and
+    // handed it back on reopening, 14x the plain slide, still under the bound above
+    println!("held closure's peak: {lossy:e} with the loss, {plain:e} without");
+    assert!(lossy < 2.0 * plain, "the sliding closure's peak {lossy:e} with the loss, {plain:e} without");
+}
+
+/// closure forms over 25 ms (as articulator dynamics produce), slides 6 sections back toward the
+/// lungs while held (trapped pressure behind it), then releases over 12 ms. Returns the output's
+/// peak while the closure slides.
+fn sliding_closure_with_trapped_pressure(hf_loss: f64) -> f64 {
     let mut net = AirwayNetwork::new(FS);
     let n = 40;
     let t = net.add_tube(TubeSpec::new("t", n, 17.0, Area::Uniform(3.0)).wall(Some(WALL_SOFT)));
@@ -172,6 +189,7 @@ fn a_realistic_sliding_closure_with_trapped_pressure_releases_without_spikes() {
     net.add_port(lung, t.first_node(), PortSpec::new(3.0, 1.0));
     net.add_radiation(t.last_node());
     net.finalize();
+    net.set_hf_loss(hf_loss, 3000.0);
     let block = 64;
     let (mut peak_p, mut peak_out, mut peak_open_out, mut peak_slide, mut peak_release): (f64, f64, f64, f64, f64) = (0.0, 0.0, 0.0, 0.0, 0.0);
     let total = FS * 0.6;
@@ -221,12 +239,13 @@ fn a_realistic_sliding_closure_with_trapped_pressure_releases_without_spikes() {
         }
         i += 1;
     }
-    println!("peakP {peak_p:.1} (P {p:.1}), slide {peak_slide:e}, release {peak_release:e}, open {peak_open_out:e}, out {peak_out:e}");
+    println!("hf loss {hf_loss}: peakP {peak_p:.1} (P {p:.1}), slide {peak_slide:e}, release {peak_release:e}, open {peak_open_out:e}, out {peak_out:e}");
     assert!(peak_p < 2.5 * p);
     // a held, sliding closure must stay quiet (no spurious pops); the release burst is the
     // largest event and is of physical size (comparable to the breathing onset, not orders above)
     assert!(peak_slide < 0.25 * peak_release);
     assert!(peak_release < 10.0 * peak_open_out);
+    peak_slide
 }
 
 #[test]

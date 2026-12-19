@@ -1,6 +1,6 @@
 //! Port of tests/speech-quality.test.ts: running-speech guards (nasality, Klatt durations,
 //! phrases ending in silence) and contact-model continuity.
-use chimera::anatomy::human::{BODY_MALE, HumanArtic, HumanVocalTract, NEUTRAL};
+use chimera::anatomy::human::{BODY_MALE, HumanArtic, HumanVocalTract, NEUTRAL, tongue_body_in_jaw};
 use chimera::phonetics::Plan;
 use chimera::phonetics::ipa::tokenize_ipa;
 use chimera::phonetics::planner::{PlanOptions, plan_utterance};
@@ -104,7 +104,9 @@ fn the_contact_model_engages_smoothly() {
     let mut worst = 0.0f64;
     let mut y = 6.85;
     while y <= 6.95 {
-        let a = HumanArtic { tb_y: y, ..base };
+        // (the tongue body at that height in the head: its articulator values are in the jaw's frame)
+        let tb = tongue_body_in_jaw(base.jaw, base.tb_x, y);
+        let a = HumanArtic { tb_x: tb.x, tb_y: tb.y, ..base };
         let f = tract.compute_new(&a);
         tract.resample(&a, &f, &mut ph, &mut or, None, None);
         let cur: Vec<f64> = ph.iter().chain(&or).copied().collect();

@@ -7,7 +7,7 @@ import { defaultF0, PRESETS, sameBody, type BodyMix } from "./body.ts";
 import { creatureById } from "../wasm/engine.ts";
 import type { ParamDef } from "../wasm/types.ts";
 import { BEAT_PRESETS, BASS_NOTE, beatReady, parseBeat, type BeatStep } from "../wasm/engine.ts";
-import { singNoteOn, singNoteOff, stopSinging } from "./singing.ts";
+import { singNoteOn, singNoteOff, stopSinging, useSing } from "./singing.ts";
 import { stopSpeaking } from "./speech.ts";
 import { connectMidi, disconnectMidi, type MidiStatus } from "./midi.ts";
 
@@ -122,11 +122,27 @@ function updateGate(s: { hold: boolean; heldNotes: number[]; mode: Mode; keyCall
   engine.gate(s.hold || (keysBreathe && s.heldNotes.length > 0) ? 1 : 0);
 }
 
+/**
+ * Sing owns these source controls. Keep them out of Tone presets, other modes and the plugin.
+ */
+function applySingVoice() {
+  if (inPlugin) return;
+  const sing = useSing.getState();
+  const singing = useStore.getState().mode === "sing";
+  engine.setSource({
+    natural: singing ? sing.natural : 0,
+    lungs: singing ? sing.lungs : 0,
+    lungSupport: singing ? sing.support : 0,
+    vibratoPulse: singing ? sing.vibratoPulse : 0,
+  });
+}
+
 /** Everything the voice plays from, sent to an engine that knows none of it (a new one). */
 function sendState(s: State) {
   engine.setVolume(s.volume);
   if (!sameBody(s.body, PRESETS.male)) engine.setBody(s.body);
   engine.setSource(s.source);
+  applySingVoice();
   engine.setArtic(s.artic, s.tipFree);
   if (s.mode === "bestiary") engine.setCreature(s.creature, s.cparams[s.creature]);
   if (s.mode === "beatbox") {
@@ -187,6 +203,7 @@ export const useStore = create<State>((set, get) => ({
     session++;
     // notes held across the switch would keep breathing into the other voice
     set({ mode: m, heldNotes: [] });
+    applySingVoice();
     if (prev === "play" && !get().source.voiced) {
       whisperInPlay = true;
       get().setSource({ voiced: true });
@@ -452,4 +469,9 @@ engine.onRebuilt(() => {
   stopSpeaking();
   useStore.setState({ heldNotes: [] });
   sendState(useStore.getState());
+});
+
+// the singer follows the Sing store's values (and the mode, in setMode)
+useSing.subscribe((s, p) => {
+  if (s.natural !== p.natural || s.lungs !== p.lungs || s.support !== p.support || s.vibratoPulse !== p.vibratoPulse) applySingVoice();
 });

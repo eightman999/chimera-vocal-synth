@@ -5,15 +5,17 @@
  * File layout (little-endian; crates/chimera-cli/src/render.rs `TeleRecorder`): "CHTL", u32
  * version, sampleRate, hop, frames, frameLen, nArtic, nPh, nOr, nScope, f32 bodyFemale,
  * bodyChild; then `frames` × `frameLen` f32. A frame: phLen, orLen, velumPort, f0, voicing, pLung,
- * outRms, noiseLevel, noiseNode, gate, clock, then artic, phAreas, orAreas, pressureRms, flow,
+ * outRms, noiseLevel, noiseNode, gate, clock, lungVolume (version 2; a version 1 file has none and
+ * reads as full lungs), then artic, phAreas, orAreas, pressureRms, flow,
  * glottalArea, glottalFlow. Frame i is the state at sample i·hop.
  */
 import type { TelemetryMessage } from "../worklet/protocol.ts";
 import type { BodyMix } from "../wasm/types.ts";
 
-export const TELE_VERSION = 1;
+export const TELE_VERSION = 2;
 const HEADER_BYTES = 48;
-const SCALARS = 11;
+/** scalars at the head of a frame, by file version */
+const SCALARS: Record<number, number> = { 1: 11, 2: 12 };
 
 export class TeleTrack {
   readonly sampleRate: number;
@@ -25,6 +27,7 @@ export class TeleTrack {
   private readonly nArtic: number;
   private readonly nScope: number;
   private readonly len: number;
+  private readonly scalars: number;
   private readonly data: Float32Array;
 
   constructor(buf: ArrayBuffer) {
@@ -34,7 +37,8 @@ export class TeleTrack {
     const u = new DataView(buf);
     const at = (i: number) => u.getUint32(4 + 4 * i, true);
     const version = at(0);
-    if (version !== TELE_VERSION) throw new Error(`telemetry file version ${version}; this app reads ${TELE_VERSION}`);
+    if (!(version in SCALARS)) throw new Error(`telemetry file version ${version}; this app reads 1 to ${TELE_VERSION}`);
+    this.scalars = SCALARS[version];
     this.sampleRate = at(1);
     this.hop = at(2);
     this.frames = at(3);
@@ -44,7 +48,7 @@ export class TeleTrack {
     this.nOr = at(7);
     this.nScope = at(8);
     this.body = { female: u.getFloat32(40, true), child: u.getFloat32(44, true) };
-    const want = SCALARS + this.nArtic + 3 * (this.nPh + this.nOr) + 2 * this.nScope;
+    const want = this.scalars + this.nArtic + 3 * (this.nPh + this.nOr) + 2 * this.nScope;
     if (this.len !== want || this.frames < 1 || this.hop < 1 || this.sampleRate < 1) throw new Error("telemetry file header is inconsistent");
     if (buf.byteLength !== HEADER_BYTES + 4 * this.frames * this.len)
       throw new Error(`telemetry file is ${buf.byteLength} bytes; its header says ${HEADER_BYTES + 4 * this.frames * this.len}`);
@@ -71,14 +75,14 @@ export class TeleTrack {
   message(i: number, beatStep = -1): TelemetryMessage {
     const o0 = i * this.len;
     const d = this.data;
-    let o = o0 + SCALARS;
+    let o = o0 + this.scalars;
     const take = (n: number) => d.subarray(o, (o += n));
     const nT = this.nPh + this.nOr;
     const artic = take(this.nArtic), phAreas = take(this.nPh), orAreas = take(this.nOr), pressureRms = take(nT), flow = take(nT), glottalArea = take(this.nScope), glottalFlow = take(this.nScope);
     const s = (k: number) => d[o0 + k];
     return {
       type: "telemetry",
-      t: { phLen: s(0), orLen: s(1), velumPort: s(2), f0: s(3), voicing: s(4), pLung: s(5), outRms: s(6), noiseLevel: s(7), noiseNode: s(8), gate: s(9), clock: s(10), artic, phAreas, orAreas, pressureRms, flow, glottalArea, glottalFlow, active: [] },
+      t: { phLen: s(0), orLen: s(1), velumPort: s(2), f0: s(3), voicing: s(4), pLung: s(5), outRms: s(6), noiseLevel: s(7), noiseNode: s(8), gate: s(9), clock: s(10), lungVolume: this.scalars > 11 ? s(11) : 1, artic, phAreas, orAreas, pressureRms, flow, glottalArea, glottalFlow, active: [] },
       load: 0,
       body: this.body,
       nPh: this.nPh,

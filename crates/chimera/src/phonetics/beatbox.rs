@@ -17,7 +17,7 @@
 
 use super::inventory::phoneme;
 use super::planner::{oral_gestures_into, vowel_artic};
-use crate::anatomy::human::{ArticKey, ArticPatch, BodyMix};
+use crate::anatomy::human::{ArticKey, ArticPatch, BodyMix, NEUTRAL, tongue_body_in_head, tongue_body_in_jaw};
 use crate::control::score::{ControlKey, Gesture, Label, Targets};
 use crate::math::{js_max, js_min};
 use serde::{Deserialize, Serialize};
@@ -31,9 +31,14 @@ pub fn init() {
 pub fn beat_ready(body: BodyMix) -> ArticPatch {
     // with the jaw nearly closed the tongue rests a little higher than in a spoken schwa; the
     // velar hits need it there: from lower, the release peels open and loses its punch
+    // (0.1 cm above the schwa's tongue in the head, the jaw carrying it: taken into the jaw's frame)
     let schwa = vowel_artic("ə", body).unwrap_or_default();
+    let g = |k: ArticKey| schwa.get(k).unwrap_or(NEUTRAL.get(k));
+    let head = tongue_body_in_head(g(ArticKey::Jaw), g(ArticKey::TbX), g(ArticKey::TbY));
+    let jaw = 0.4;
+    let tb = tongue_body_in_jaw(jaw, head.x, head.y + 0.1);
     let mut out = schwa;
-    out.set(ArticKey::TbY, schwa.get(ArticKey::TbY).unwrap_or(6.85) + 0.1).set(ArticKey::Jaw, 0.4).set(ArticKey::LipAp, 0.25).set(ArticKey::LipProt, 0.1);
+    out.set(ArticKey::TbX, tb.x).set(ArticKey::TbY, tb.y).set(ArticKey::Jaw, jaw).set(ArticKey::LipAp, 0.25).set(ArticKey::LipProt, 0.1);
     out
 }
 
@@ -107,12 +112,30 @@ impl core::fmt::Debug for BeatSound {
 
 /// The consonant's oral gestures with `extra` targets over its own; returns where they start in `out`.
 #[allow(clippy::too_many_arguments)]
+/// `extra` replaces targets of the sound's own; a tongue body in it is a head position (template
+/// cm), as in the inventory, and the tongue is taken into the jaw's frame at the jaw the sound is
+/// held at with `extra` (a changed jaw leaves the tongue where it was in the head).
 fn oral(body: BodyMix, ipa: &str, a: f64, b: f64, speed: f64, label: &str, extra: &[(ArticKey, f64)], out: &mut Vec<Gesture>) -> usize {
     let start = out.len();
     let Some(d) = phoneme(ipa, body) else { return start };
     let mut tg = d.targets;
+    let head = match (tg.get(ArticKey::TbX), tg.get(ArticKey::TbY), d.tongue_jaw) {
+        (Some(x), Some(y), Some(jaw)) => Some((jaw, tongue_body_in_head(jaw, x, y))),
+        _ => None,
+    };
     for (k, x) in extra {
         tg.set(*k, *x);
+    }
+    if let Some((jaw, mut h)) = head {
+        let at = |k: ArticKey, x: &mut f64| {
+            if let Some(&(_, v)) = extra.iter().find(|(e, _)| *e == k) {
+                *x = v;
+            }
+        };
+        at(ArticKey::TbX, &mut h.x);
+        at(ArticKey::TbY, &mut h.y);
+        let t = tongue_body_in_jaw(tg.get(ArticKey::Jaw).unwrap_or(jaw), h.x, h.y);
+        tg.set(ArticKey::TbX, t.x).set(ArticKey::TbY, t.y);
     }
     oral_gestures_into(&d, &tg, a, b, speed, label, out);
     start
@@ -210,7 +233,8 @@ fn rimshot(body: BodyMix, o: &BeatBuild, out: &mut Vec<Gesture>) {
 fn inward_snare(body: BodyMix, o: &BeatBuild, out: &mut Vec<Gesture>) {
     let s = oral(body, "k", -0.06, 0.0, 2.0, "^K", &[(Jaw, 0.35)], out);
     snap(&mut out[s..], 4.0, 0.008);
-    let s = oral(body, "x", 0.012, 0.085, 1.4, "^K", &[(TbY, 7.35)], out);
+    // (the jaw stays where the closure had it: /x/ holds its own, 0.55, in speech)
+    let s = oral(body, "x", 0.012, 0.085, 1.4, "^K", &[(TbY, 7.35), (Jaw, 0.35)], out);
     after(&mut out[s..], 0.008);
     out.push(g(-0.05, 0.085, 0.02, 0.04, 6.0, tg(&[(ControlKey::ABDUCTION, 0.5)]), "^K", None));
     // draw the breath in behind the closure so the release rushes inward

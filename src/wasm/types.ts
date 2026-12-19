@@ -1,6 +1,6 @@
 /** Engine types as the UI sees them (the JSON shapes of the Rust engine's serde types). */
 export type ArticKey = "jaw" | "tbX" | "tbY" | "ttX" | "ttY" | "ttCurl" | "root" | "lipAp" | "lipProt" | "lipWidth" | "labiodental" | "velum" | "larynx" | "epilarynx" | "ventricular" | "lateral" | "dorsum";
-export type SourceKey = "abduction" | "closure" | "breath" | "f0" | "vibrato";
+export type SourceKey = "abduction" | "closure" | "breath" | "f0" | "vibrato" | "register" | "vibratoRate";
 export type ControlKey = ArticKey | SourceKey;
 
 export interface Gesture {
@@ -26,6 +26,7 @@ export interface Vec {
 
 export interface HumanArtic {
   jaw: number;
+  /** tongue body centre, in the jaw's frame (the jaw carries it): see `tongueBodyInHead` / `tongueBodyInJaw` */
   tbX: number;
   tbY: number;
   ttX: number;
@@ -127,6 +128,14 @@ export interface VoiceSource {
   voiced: boolean;
   /** 0 dark … 1 bright (default 0.25: as tension sets it) */
   brightness: number;
+  /** 0..1 how much air the lungs hold: 0 (default) a bottomless breath, 1 a real vital capacity that phrases spend and pauses refill */
+  lungs: number;
+  /** 0..1 how well the breath holds its pressure against the lungs' recoil (hosts pass Sing's support); only with lungs > 0 */
+  lungSupport: number;
+  /** 0..1 the body's part in the vibrato (default 0: none): the lung pressure and the folds' tension swing with it, and its extent and rate wander. Scaled by the vibrato's depth, so no vibrato is no change */
+  vibratoPulse: number;
+  /** 0..1 contribution of pressure-coupled folds and the voiced jet in Sing */
+  natural: number;
 }
 
 export interface VoiceTelemetry {
@@ -149,6 +158,8 @@ export interface VoiceTelemetry {
   gate: number;
   /** voice clock (s) for score playheads */
   clock: number;
+  /** air in the lungs, 0 (residual volume) … 1 (vital capacity); 1 while the source's lungs are 0 */
+  lungVolume: number;
   /** labels of gestures active now (most recent first) */
   active: string[];
 }
@@ -167,6 +178,8 @@ export interface Segment {
   vot?: number;
   /** tighten the glottal closing ramp on an aspirated stop with a short `vot` (Finnish unaspirated /p t̪ k/) */
   shortRamp?: boolean;
+  /** fraction of the usual glottal opening for a voiceless oral consonant */
+  abductionScale?: number;
   /** a vowel said with the velum lowered (IPA combining tilde) */
   nasalized?: boolean;
   /** a consonant with a secondary palatal gesture, the tongue body raised and fronted (IPA ʲ) */
@@ -231,6 +244,8 @@ export interface Syllable {
   closing?: number;
   /** how long after the onset's last consonant the voice starts (s); a song starts the vowel that long before its beat. Unset: the vowel's segment starts on the beat */
   voiceLag?: number;
+  /** Alternative single consonant when sung through from a preceding vowel. */
+  linkedOnset?: Segment;
   /** in a song the consonants before this syllable's vowel take at most this share of the time since the vowel before, shortening in proportion. Unset: they keep their lengths */
   onsetShare?: number;
   /** share of a sung falling/opening diphthong's held vowel spent on the off-glide (unset: 0.2) */

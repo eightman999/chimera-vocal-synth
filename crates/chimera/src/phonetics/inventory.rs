@@ -1,12 +1,19 @@
 //! Phoneme inventory (IPA) as articulatory specifications for the human model.
 //! Coordinates are template-space (cm) and apply to every body (the anatomy scales them).
+//!
+//! The tables write the tongue body (`TbX`, `TbY`) where it sits in the head, as the targets were
+//! tuned before the jaw carried the tongue. The articulators take it in the jaw's frame, so each
+//! target is converted ([`tongue_body_in_jaw`]) at the jaw it is held at: its own jaw if it sets
+//! one, else [`HELD_JAW`] (see [`PhonemeDef::tongue_jaw`]). The tongue-body constrictions that must
+//! not move with the context's jaw hold their own jaw: the fricatives and approximants as the
+//! dominant articulator (as /s ʃ ɕ ɥ/ already did), the closures part-way, as the velars did.
 //! Fricative/approximant constriction heights are refined by tools/calibrate-consonants.ts
 //! to hit target constriction areas; calibrated values override the defaults here.
 //!
 //! Real time: [`phoneme`] returns a `Copy` definition (targets inline, strings static) and
 //! allocates nothing once [`init`] has parsed the tables.
 
-use crate::anatomy::human::{ArticKey, ArticPatch, BodyMix, BodyName};
+use crate::anatomy::human::{ArticKey, ArticPatch, BodyMix, BodyName, tongue_body_in_head, tongue_body_in_jaw};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::sync::LazyLock;
@@ -86,6 +93,34 @@ pub struct PhonemeDef {
     /// glottal-only segments
     #[serde(skip_serializing_if = "Option::is_none")]
     pub glottal: Option<Glottal>,
+    /// The jaw (cm) at which `targets`' tongue body (jaw frame) is where the tables put it in the
+    /// head: the target's own jaw, or [`HELD_JAW`]. None without a tongue-body target.
+    #[serde(skip)]
+    pub tongue_jaw: Option<f64>,
+}
+
+/// The jaw (cm) a consonant that sets the tongue body and no jaw is held at in speech: about the
+/// median of the vowels' jaws around it (adult male VCV, /a ɑ i u o e ɛ ɔ/: 0.2-1.6, median 0.88).
+pub const HELD_JAW: f64 = 0.9;
+
+/// The jaw (cm) the tongue-body fricatives and approximants hold (dominant): the jaw `calibrate
+/// consonants` sets their constriction areas at (`CONSONANT_JAW` there). A context's jaw would
+/// otherwise carry the constriction away: next to /a/ (jaw 1.6) the tongue sat 0.4 cm lower and the
+/// frication was gone, next to /u/ (0.2) it closed.
+const BODY_FRIC_JAW: f64 = 0.55;
+const FJ: (ArticKey, f64) = (Jaw, BODY_FRIC_JAW);
+
+/// The tongue body of a head-frame target `p`, turned into the jaw's frame at its own jaw (else
+/// `held`), and that jaw.
+fn in_jaw_frame(mut p: ArticPatch, held: f64) -> (ArticPatch, Option<f64>) {
+    let (Some(x), Some(y)) = (p.get(TbX), p.get(TbY)) else {
+        assert!(p.get(TbX).is_none() && p.get(TbY).is_none(), "a tongue-body target sets both TbX and TbY");
+        return (p, None);
+    };
+    let jaw = p.get(Jaw).unwrap_or(held);
+    let t = tongue_body_in_jaw(jaw, x, y);
+    p.set(TbX, t.x).set(TbY, t.y);
+    (p, Some(jaw))
 }
 
 use ArticKey::*;
@@ -96,6 +131,8 @@ type Tg = &'static [(ArticKey, f64)];
 
 const TIP: [ArticKey; 2] = [TtX, TtY];
 const BODY: [ArticKey; 2] = [TbX, TbY];
+/// a tongue-body constriction that holds its jaw
+const BODY_JAW: [ArticKey; 3] = [TbX, TbY, Jaw];
 const LIPS: [ArticKey; 1] = [LipAp];
 
 /// `{ ...a, ...b }` as a patch
@@ -109,7 +146,8 @@ fn tg(a: Tg, b: Tg) -> ArticPatch {
 
 #[allow(clippy::too_many_arguments)]
 fn c(ipa: &'static str, name: &'static str, manner: Manner, voicing: Voicing, place: &'static str, targets: ArticPatch, dominant: &'static [ArticKey], dur: f64) -> PhonemeDef {
-    PhonemeDef { ipa, name, manner, voicing, place, targets, dominant, nasal: None, dur, area: None, cal_key: None, release: None, glottal: None }
+    let (targets, tongue_jaw) = in_jaw_frame(targets, HELD_JAW);
+    PhonemeDef { ipa, name, manner, voicing, place, targets, dominant, nasal: None, dur, area: None, cal_key: None, release: None, glottal: None, tongue_jaw }
 }
 
 impl PhonemeDef {
@@ -126,6 +164,16 @@ impl PhonemeDef {
         self.release = Some(r);
         self
     }
+    /// The tongue body put where the tables say in the head at jaw `jaw` instead of at its own jaw
+    /// (the jaw target stays): a closure aimed for the jaw it is held at next to an open vowel.
+    fn tongue_aimed_at(mut self, jaw: f64) -> Self {
+        let (Some(x), Some(y), Some(own)) = (self.targets.get(TbX), self.targets.get(TbY), self.tongue_jaw) else { return self };
+        let head = tongue_body_in_head(own, x, y);
+        let t = tongue_body_in_jaw(jaw, head.x, head.y);
+        self.targets.set(TbX, t.x).set(TbY, t.y);
+        self.tongue_jaw = Some(jaw);
+        self
+    }
     fn glot(mut self, g: Glottal) -> Self {
         self.glottal = Some(g);
         self
@@ -138,11 +186,20 @@ const ALV_STOP: Tg = &[(TtX, 6.25), (TtY, 9.68)];
 const DENT_STOP: Tg = &[(TtX, 6.85), (TtY, 9.0)];
 const POSTALV_STOP: Tg = &[(TtX, 5.75), (TtY, 10.0)];
 const RETRO_STOP: Tg = &[(TtX, 5.45), (TtY, 10.05), (TtCurl, 0.95)];
-const PAL_STOP: Tg = &[(TbX, 3.75), (TbY, 8.45)];
-// velar closure: aimed past contact (the contact model caps penetration) so it seals wherever the
-// vowel puts the tongue body front–back, and the jaw rises part-way (open-vowel contexts leaked)
-const VEL_STOP: Tg = &[(TbX, 2.3), (TbY, 8.35), (Jaw, 0.7)];
-const UVU_STOP: Tg = &[(TbX, 1.55), (TbY, 7.6)];
+// the tongue-body closures: aimed past contact (the contact model caps penetration) so they seal
+// wherever the vowel puts the tongue body front–back, and the jaw rises part-way, carrying the
+// tongue up (open-vowel contexts leaked: the velars first; with the tongue carried by the jaw the
+// palatals and uvulars too: held at the median 0.9 cm, next to /a/ (jaw 1.6) the palatal's target
+// sat 0.47 cm lower, past its 0.40 cm margin beyond contact)
+const CLOSURE_JAW: f64 = 0.7;
+/// The jaw the palatal and uvular closures are aimed for: the jaw they are held at next to /a/
+/// (1.0-1.1 cm, every body, with [`CLOSURE_JAW`] pulling). Aimed for their own 0.7 they sealed,
+/// but next to /a/ the child's /ɟ ɲ/ held 16-19 ms of the 40 they had, its /c/ 29 of 48 (their
+/// margin past contact is 0.3-0.4 cm, the velars' 0.64, which keep their own jaw).
+const CLOSURE_AIM_JAW: f64 = 1.05;
+const PAL_STOP: Tg = &[(TbX, 3.75), (TbY, 8.45), (Jaw, CLOSURE_JAW)];
+const VEL_STOP: Tg = &[(TbX, 2.3), (TbY, 8.35), (Jaw, CLOSURE_JAW)];
+const UVU_STOP: Tg = &[(TbX, 1.55), (TbY, 7.6), (Jaw, CLOSURE_JAW)];
 const NONE: Tg = &[];
 const ALVPAL_FRIC: Tg = &[(TtX, 5.85), (TtY, 9.5), (TbX, 3.6), (TbY, 7.75), (Jaw, 0.3), (LipProt, 0.0), (LipWidth, 0.7)];
 const ALVPAL_STOP: Tg = &[(TtX, 5.85), (TtY, 10.0), (TbX, 3.6), (TbY, 8.1), (LipProt, 0.0), (LipWidth, 0.7)];
@@ -165,21 +222,21 @@ fn base() -> Vec<PhonemeDef> {
         c("d", "voiced alveolar stop", M::Stop, Voiced, "alveolar", t(ALV_STOP), &TIP, 0.06),
         c("ʈ", "voiceless retroflex stop", M::Stop, Voiceless, "retroflex", t(RETRO_STOP), TIP_CURL, 0.075),
         c("ɖ", "voiced retroflex stop", M::Stop, Voiced, "retroflex", t(RETRO_STOP), TIP_CURL, 0.065),
-        c("c", "voiceless palatal stop", M::Stop, Voiceless, "palatal", t(PAL_STOP), &BODY, 0.08),
-        c("ɟ", "voiced palatal stop", M::Stop, Voiced, "palatal", t(PAL_STOP), &BODY, 0.07),
+        c("c", "voiceless palatal stop", M::Stop, Voiceless, "palatal", t(PAL_STOP), &BODY, 0.08).tongue_aimed_at(CLOSURE_AIM_JAW),
+        c("ɟ", "voiced palatal stop", M::Stop, Voiced, "palatal", t(PAL_STOP), &BODY, 0.07).tongue_aimed_at(CLOSURE_AIM_JAW),
         c("k", "voiceless velar stop", M::Stop, Voiceless, "velar", t(VEL_STOP), &[TbY], 0.08),
         c("g", "voiced velar stop", M::Stop, Voiced, "velar", t(VEL_STOP), &[TbY], 0.07),
-        c("q", "voiceless uvular stop", M::Stop, Voiceless, "uvular", t(UVU_STOP), &BODY, 0.085),
-        c("ɢ", "voiced uvular stop", M::Stop, Voiced, "uvular", t(UVU_STOP), &BODY, 0.075),
+        c("q", "voiceless uvular stop", M::Stop, Voiceless, "uvular", t(UVU_STOP), &BODY, 0.085).tongue_aimed_at(CLOSURE_AIM_JAW),
+        c("ɢ", "voiced uvular stop", M::Stop, Voiced, "uvular", t(UVU_STOP), &BODY, 0.075).tongue_aimed_at(CLOSURE_AIM_JAW),
         c("ʔ", "glottal stop", M::Glottal, Voiceless, "glottal", t(NONE), &[], 0.06).glot(Glottal::Stop),
         // nasals
         c("m", "bilabial nasal", M::Nasal, Voiced, "bilabial", t(BILABIAL), &LIPS, 0.075).nasal(),
         c("ɱ", "labiodental nasal", M::Nasal, Voiced, "labiodental", t(&[(Labiodental, 1.0), (LipAp, -0.1)]), &[Labiodental, LipAp], 0.075).nasal(),
         c("n", "alveolar nasal", M::Nasal, Voiced, "alveolar", t(ALV_STOP), &TIP, 0.07).nasal(),
         c("ɳ", "retroflex nasal", M::Nasal, Voiced, "retroflex", t(RETRO_STOP), TIP_CURL, 0.07).nasal(),
-        c("ɲ", "palatal nasal", M::Nasal, Voiced, "palatal", t(PAL_STOP), &BODY, 0.075).nasal(),
+        c("ɲ", "palatal nasal", M::Nasal, Voiced, "palatal", t(PAL_STOP), &BODY, 0.075).nasal().tongue_aimed_at(CLOSURE_AIM_JAW),
         c("ŋ", "velar nasal", M::Nasal, Voiced, "velar", t(VEL_STOP), &[TbY], 0.08).nasal(),
-        c("ɴ", "uvular nasal", M::Nasal, Voiced, "uvular", t(UVU_STOP), &BODY, 0.08).nasal(),
+        c("ɴ", "uvular nasal", M::Nasal, Voiced, "uvular", t(UVU_STOP), &BODY, 0.08).nasal().tongue_aimed_at(CLOSURE_AIM_JAW),
         // fricatives
         c("ɸ", "voiceless bilabial fricative", M::Fricative, Voiceless, "bilabial", t(&[(LipAp, 0.08)]), &LIPS, 0.11).cal(0.12, LipAp),
         c("β", "voiced bilabial fricative", M::Fricative, Voiced, "bilabial", t(&[(LipAp, 0.1)]), &LIPS, 0.09).cal(0.15, LipAp),
@@ -193,14 +250,14 @@ fn base() -> Vec<PhonemeDef> {
         c("ʒ", "voiced postalveolar fricative", M::Fricative, Voiced, "postalveolar", t(&[(TtX, 5.7), (TtY, 9.5), (Jaw, 0.35), (LipProt, 0.75), (LipWidth, 0.2)]), &[TtX, TtY, Jaw, LipProt, LipWidth], 0.09).cal(0.22, TtY),
         c("ʂ", "voiceless retroflex fricative", M::Fricative, Voiceless, "retroflex", t(&[(TtX, 5.45), (TtY, 9.7), (TtCurl, 0.9)]), TIP_CURL, 0.12).cal(0.15, TtY),
         c("ʐ", "voiced retroflex fricative", M::Fricative, Voiced, "retroflex", t(&[(TtX, 5.45), (TtY, 9.7), (TtCurl, 0.9)]), TIP_CURL, 0.09).cal(0.17, TtY),
-        c("ç", "voiceless palatal fricative", M::Fricative, Voiceless, "palatal", t(&[(TbX, 3.75), (TbY, 8.25)]), &BODY, 0.12).cal(0.14, TbY),
-        c("ʝ", "voiced palatal fricative", M::Fricative, Voiced, "palatal", t(&[(TbX, 3.75), (TbY, 8.25)]), &BODY, 0.09).cal(0.16, TbY),
-        c("x", "voiceless velar fricative", M::Fricative, Voiceless, "velar", t(&[(TbX, 2.3), (TbY, 7.7)]), &[TbY], 0.12).cal(0.18, TbY),
-        c("ɣ", "voiced velar fricative", M::Fricative, Voiced, "velar", t(&[(TbX, 2.3), (TbY, 7.7)]), &[TbY], 0.09).cal(0.2, TbY),
-        c("χ", "voiceless uvular fricative", M::Fricative, Voiceless, "uvular", t(&[(TbX, 1.55), (TbY, 7.6)]), &BODY, 0.12).cal(0.2, TbY),
-        c("ʁ", "voiced uvular fricative", M::Fricative, Voiced, "uvular", t(&[(TbX, 1.55), (TbY, 7.6)]), &BODY, 0.09).cal(0.22, TbY),
-        c("ħ", "voiceless pharyngeal fricative", M::Fricative, Voiceless, "pharyngeal", t(&[(Root, -0.95), (TbX, 1.3), (TbY, 6.2)]), &[Root, TbX, TbY], 0.12).cal(0.25, TbX),
-        c("ʕ", "voiced pharyngeal fricative", M::Fricative, Voiced, "pharyngeal", t(&[(Root, -0.95), (TbX, 1.3), (TbY, 6.2)]), &[Root, TbX, TbY], 0.09).cal(0.3, TbX),
+        c("ç", "voiceless palatal fricative", M::Fricative, Voiceless, "palatal", t(&[(TbX, 3.75), (TbY, 8.25), FJ]), &BODY_JAW, 0.12).cal(0.14, TbY),
+        c("ʝ", "voiced palatal fricative", M::Fricative, Voiced, "palatal", t(&[(TbX, 3.75), (TbY, 8.25), FJ]), &BODY_JAW, 0.09).cal(0.16, TbY),
+        c("x", "voiceless velar fricative", M::Fricative, Voiceless, "velar", t(&[(TbX, 2.3), (TbY, 7.7), FJ]), &[TbY, Jaw], 0.12).cal(0.18, TbY),
+        c("ɣ", "voiced velar fricative", M::Fricative, Voiced, "velar", t(&[(TbX, 2.3), (TbY, 7.7), FJ]), &[TbY, Jaw], 0.09).cal(0.2, TbY),
+        c("χ", "voiceless uvular fricative", M::Fricative, Voiceless, "uvular", t(&[(TbX, 1.55), (TbY, 7.6), FJ]), &BODY_JAW, 0.12).cal(0.2, TbY),
+        c("ʁ", "voiced uvular fricative", M::Fricative, Voiced, "uvular", t(&[(TbX, 1.55), (TbY, 7.6), FJ]), &BODY_JAW, 0.09).cal(0.22, TbY),
+        c("ħ", "voiceless pharyngeal fricative", M::Fricative, Voiceless, "pharyngeal", t(&[(Root, -0.95), (TbX, 1.3), (TbY, 6.2), FJ]), &[Root, TbX, TbY, Jaw], 0.12).cal(0.25, TbX),
+        c("ʕ", "voiced pharyngeal fricative", M::Fricative, Voiced, "pharyngeal", t(&[(Root, -0.95), (TbX, 1.3), (TbY, 6.2), FJ]), &[Root, TbX, TbY, Jaw], 0.09).cal(0.3, TbX),
         c("h", "voiceless glottal fricative", M::Glottal, Voiceless, "glottal", t(NONE), &[], 0.09).glot(Glottal::Open),
         c("ɦ", "voiced glottal fricative", M::Glottal, Voiced, "glottal", t(NONE), &[], 0.08).glot(Glottal::Breathy),
         c("ɬ", "voiceless lateral fricative", M::Fricative, Voiceless, "alveolar", tg(ALV_STOP, &[(Lateral, 0.35)]), &[TtX, TtY, Lateral], 0.12),
@@ -221,13 +278,13 @@ fn base() -> Vec<PhonemeDef> {
         c("dʐ", "voiced retroflex affricate", M::Affricate, Voiced, "retroflex", t(RETRO_STOP), TIP_CURL, 0.12).rel("ʐ"),
         c("pf", "voiceless labiodental affricate", M::Affricate, Voiceless, "labiodental", t(BILABIAL), &LIPS, 0.14).rel("f"),
         // approximants, laterals, taps, trills
-        c("w", "labial-velar approximant", M::Approximant, Voiced, "labial-velar", t(&[(LipAp, 0.28), (LipProt, 1.0), (LipWidth, 0.05), (TbX, 2.45), (TbY, 7.45)]), &[LipAp, LipProt, LipWidth, TbX, TbY], 0.06),
+        c("w", "labial-velar approximant", M::Approximant, Voiced, "labial-velar", t(&[(LipAp, 0.28), (LipProt, 1.0), (LipWidth, 0.05), (TbX, 2.45), (TbY, 7.45), FJ]), &[LipAp, LipProt, LipWidth, TbX, TbY, Jaw], 0.06),
         c("ʋ", "labiodental approximant", M::Approximant, Voiced, "labiodental", t(&[(Labiodental, 0.9), (LipAp, 0.25)]), &[Labiodental, LipAp], 0.06),
         c("ɹ", "alveolar approximant", M::Approximant, Voiced, "postalveolar", t(&[(TtX, 5.35), (TtY, 9.35), (TtCurl, 0.85), (LipProt, 0.5), (LipWidth, 0.3), (Root, -0.6), (TbX, 2.3), (TbY, 7.1)]), &[TtX, TtY, TtCurl, LipProt, LipWidth, Root], 0.065),
         c("ɻ", "retroflex approximant", M::Approximant, Voiced, "retroflex", t(&[(TtX, 5.4), (TtY, 9.55), (TtCurl, 1.0)]), TIP_CURL, 0.065),
-        c("j", "palatal approximant", M::Approximant, Voiced, "palatal", t(&[(TbX, 3.8), (TbY, 7.95), (Jaw, 0.25)]), &BODY, 0.055),
+        c("j", "palatal approximant", M::Approximant, Voiced, "palatal", t(&[(TbX, 3.8), (TbY, 7.95), (Jaw, 0.25)]), &BODY_JAW, 0.055),
         c("ɥ", "labial-palatal approximant", M::Approximant, Voiced, "labial-palatal", t(&[(TbX, 3.8), (TbY, 7.95), (Jaw, 0.25), (LipAp, 0.28), (LipProt, 1.0), (LipWidth, 0.05)]), &[TbX, TbY, Jaw, LipAp, LipProt, LipWidth], 0.055),
-        c("ɰ", "velar approximant", M::Approximant, Voiced, "velar", t(&[(TbX, 2.35), (TbY, 7.45)]), &BODY, 0.06),
+        c("ɰ", "velar approximant", M::Approximant, Voiced, "velar", t(&[(TbX, 2.35), (TbY, 7.45), FJ]), &BODY_JAW, 0.06),
         c("l", "alveolar lateral approximant", M::Lateral, Voiced, "alveolar", tg(ALV_STOP, &[(Lateral, 1.0)]), &[TtX, TtY, Lateral], 0.065),
         // Clear lateral with soft secondary tongue-body anchor (Finnish /l/): midline alveolar
         // seal with smooth (strength 2.2) dorsum stabilization so u̠→l→i ("tuli", "tulli")
@@ -235,12 +292,12 @@ fn base() -> Vec<PhonemeDef> {
         c("l̪", "clear anchored lateral approximant", M::Lateral, Voiced, "dental", tg(ALV_STOP, &[(Lateral, 1.0), (TbX, 2.35), (TbY, 6.7)]), &[TtX, TtY, Lateral], 0.075),
         c("ɫ", "velarised lateral", M::Lateral, Voiced, "alveolar", tg(ALV_STOP, &[(Lateral, 1.0), (TbX, 1.9), (TbY, 6.8)]), &[TtX, TtY, Lateral, TbX, TbY], 0.075),
         c("ɭ", "retroflex lateral", M::Lateral, Voiced, "retroflex", tg(RETRO_STOP, &[(Lateral, 1.0)]), &[TtX, TtY, TtCurl, Lateral], 0.065),
-        c("ʎ", "palatal lateral", M::Lateral, Voiced, "palatal", tg(PAL_STOP, &[(Lateral, 1.0)]), &[TbX, TbY, Lateral], 0.07),
+        c("ʎ", "palatal lateral", M::Lateral, Voiced, "palatal", tg(PAL_STOP, &[(Lateral, 1.0)]), &[TbX, TbY, Lateral], 0.07).tongue_aimed_at(CLOSURE_AIM_JAW),
         c("ɾ", "alveolar tap", M::Tap, Voiced, "alveolar", t(ALV_STOP), &TIP, 0.025),
         c("ɽ", "retroflex flap", M::Tap, Voiced, "retroflex", t(RETRO_STOP), TIP_CURL, 0.03),
         // the trill's strikes aim at contact, like /t/: short strikes aimed short of it never touched
         c("r", "alveolar trill", M::Trill, Voiced, "alveolar", t(ALV_STOP), &TIP, 0.11),
-        c("ʀ", "uvular trill", M::Trill, Voiced, "uvular", t(&[(TbX, 1.55), (TbY, 7.85)]), &BODY, 0.11),
+        c("ʀ", "uvular trill", M::Trill, Voiced, "uvular", t(&[(TbX, 1.55), (TbY, 7.85), (Jaw, CLOSURE_JAW)]), &BODY, 0.11).tongue_aimed_at(CLOSURE_AIM_JAW),
         c("ʙ", "bilabial trill", M::Trill, Voiced, "bilabial", t(&[(LipAp, 0.02)]), &LIPS, 0.12),
     ]
 }

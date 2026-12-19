@@ -25,7 +25,9 @@ fn run(e: &mut Engine, seconds: f64) {
 }
 
 fn jaw_and_tongue_moved(e: &mut Engine) {
-    e.set_artic(&artic(&[(ArticKey::Jaw, 1.2), (ArticKey::TbX, 3.4), (ArticKey::TbY, 7.6)]), Some(false));
+    // the tongue body at (3.4, 7.6) in the head with the jaw at 1.2 (its values are in the jaw's frame)
+    let tb = chimera::anatomy::human::tongue_body_in_jaw(1.2, 3.4, 7.6);
+    e.set_artic(&artic(&[(ArticKey::Jaw, 1.2), (ArticKey::TbX, tb.x), (ArticKey::TbY, tb.y)]), Some(false));
 }
 
 fn velum_lowered_then_raised(e: &mut Engine) {

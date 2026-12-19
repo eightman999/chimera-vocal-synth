@@ -13,6 +13,19 @@ import type {
 
 export type * from "./types.ts";
 
+interface SingerPreset {
+  natural: number;
+  support: number;
+  openness: number;
+  accent: number;
+  posture: number;
+  register: number;
+  pitchAdapt: number;
+  vibratoPulse: number;
+  vibratoShape: number;
+  catchBreath: number;
+}
+
 interface Catalog {
   neutral: HumanArtic;
   bodies: { male: HumanBody; female: HumanBody; child: HumanBody };
@@ -24,12 +37,21 @@ interface Catalog {
   beatSounds: BeatSound[];
   beatPresets: BeatPreset[];
   vowelTargets: Record<string, Record<string, { artic: Partial<HumanArtic>; formants: number[] }>>;
+  styles: { id: string; preset: SingerPreset; kobushi: number; shakuri: number; fall: number; vibratoLate: number }[];
   demoSongs: DemoSong[];
   vowels: VowelRef[];
   creatures: Omit<CreatureDef, "visual">[];
 }
 
 const CATALOG = call<Catalog>("catalog");
+
+/** Rust supplies both the menu order and the starting settings for each singer. */
+export const STYLES = CATALOG.styles.map((s) => s.id);
+export function singerPreset(id: string) {
+  const s = CATALOG.styles.find((x) => x.id === id) ?? CATALOG.styles[0];
+  const { preset, kobushi, shakuri, fall, vibratoLate } = s;
+  return { style: s.id, ...preset, kobushi, shakuri, fall, vibratoLate };
+}
 
 export const NEUTRAL: Readonly<HumanArtic> = CATALOG.neutral;
 export const BODY_MALE: HumanBody = CATALOG.bodies.male;
@@ -212,15 +234,47 @@ export function planPhrases(phrases: { segments: Segment[]; intonation?: "statem
   return call("planPhrases", { phrases: phrases.map((p) => ({ segments: p.segments, intonation: p.intonation, pause: p.pause })), options });
 }
 
-export function planSong(notes: SungNote[], options: { body: BodyMix; bpm: number; t0: number; vibrato: number }): Plan {
+/** the sung-vowel options, all optional (the engine's defaults are off): openness 0..1, resonance
+ *  posture preset `style` ("" is speech) and how much of it, `posture` (omitted: 1), velum `nasal` 0..1,
+ *  `register` 0..1 (chest to head as the pitch rises through the passaggio), `pitchAdapt` 0..1 (the vowel's shape follows the pitch),
+ *  `vibratoShape` 0..1 (a held vowel's vibrato takes the style's depth, rate, growth and quickening; 0: as before) */
+export interface SungShape {
+  openness?: number;
+  style?: string;
+  posture?: number;
+  nasal?: number;
+  register?: number;
+  pitchAdapt?: number;
+  vibratoShape?: number;
+}
+
+/** a phrase's own options: breath `support` 0..1, `meter` beats in a bar (0: none, else 2, 3, 4 or 6),
+ *  `barPos` where in the bar the first note starts, metrical `accent` 0..1, and the pitch ornaments, each
+ *  0..1 (omitted: the style's own): `kobushi` a quick turn before a note change, `shakuri` a scoop into a
+ *  phrase's first note, `fall` a fall at its end, `vibratoLate` the vibrato starting late in a long note */
+export interface SongShape extends SungShape {
+  natural?: number;
+  support?: number;
+  meter?: number;
+  barPos?: number;
+  accent?: number;
+  kobushi?: number;
+  shakuri?: number;
+  fall?: number;
+  vibratoLate?: number;
+  /** 0..1: end a phrase that runs into the next early enough for a breath (0.3 s at 1); the next phrase keeps its time */
+  catchBreath?: number;
+}
+
+export function planSong(notes: SungNote[], options: { body: BodyMix; bpm: number; t0: number; vibrato: number } & SongShape): Plan {
   return call("planSong", { notes, options });
 }
 
-export function planNoteOn(syl: Syllable, midi: number, options: { body: BodyMix; vibrato: number; tag: number; legatoFrom?: { syl: Syllable; midi: number } }): Gesture[] {
+export function planNoteOn(syl: Syllable, midi: number, options: { body: BodyMix; vibrato: number; tag: number; legatoFrom?: { syl: Syllable; midi: number } } & SungShape): Gesture[] {
   return call("planNoteOn", { syl, midi, options });
 }
 
-export function planMelisma(midi: number, options: { vibrato: number; tag: number }): Gesture[] {
+export function planMelisma(midi: number, options: { vibrato: number; tag: number; register?: number; body?: BodyMix; style?: string; vibratoShape?: number }): Gesture[] {
   return call("planMelisma", { midi, options });
 }
 
@@ -253,9 +307,22 @@ export function beatReady(body: BodyMix): Partial<HumanArtic> {
 
 // ------------------------------------------------------------------ anatomy
 
-/** Resting tongue-tip position (template coordinates) for a jaw and tongue body. */
+/** Resting tongue-tip position (template coordinates, head frame) for a jaw and tongue body. */
 export function restTip(jaw: number, tbX: number, tbY: number): { x: number; y: number } {
   return call("restTip", { jaw, tbX, tbY });
+}
+
+/**
+ * Where the tongue body is in the head (template coordinates) for a jaw and its articulator values
+ * `tbX`/`tbY`, which are in the jaw's frame: the jaw carries the tongue.
+ */
+export function tongueBodyInHead(jaw: number, tbX: number, tbY: number): { x: number; y: number } {
+  return call("tongueBodyInHead", { jaw, tbX, tbY });
+}
+
+/** The tongue body's `tbX`/`tbY` (jaw frame) that put it at head position (x, y) with this jaw. */
+export function tongueBodyInJaw(jaw: number, x: number, y: number): { x: number; y: number } {
+  return call("tongueBodyInJaw", { jaw, x, y });
 }
 
 /** Template ↔ body coordinates of one body (mirrors HumanVocalTract::p / un_p, for drawing and dragging). */

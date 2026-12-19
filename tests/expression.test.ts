@@ -17,12 +17,12 @@ const FS = 48000;
 function telemetry(v: WasmVoice): TelemetryMessage {
   const { x, h } = v as unknown as { x: { memory: WebAssembly.Memory; engine_telemetry: (h: number) => number }; h: number };
   const p = x.engine_telemetry(h);
-  const [phLen, orLen, velumPort, f0, voicing, pLung, outRms, noiseLevel, noiseNode, gate, clock, nArtic, nPh, nOr] = new Float64Array(x.memory.buffer, p, 16);
-  const all = new Float64Array(x.memory.buffer, p, 16 + nArtic + 3 * (nPh + nOr));
-  const o = 16 + nArtic + nPh + nOr;
+  const [phLen, orLen, velumPort, f0, voicing, pLung, outRms, noiseLevel, noiseNode, gate, clock, nArtic, nPh, nOr, , , lungVolume] = new Float64Array(x.memory.buffer, p, 17);
+  const all = new Float64Array(x.memory.buffer, p, 17 + nArtic + 3 * (nPh + nOr));
+  const o = 17 + nArtic + nPh + nOr;
   const pressureRms = Float32Array.from(all.subarray(o, o + nPh + nOr));
   const none = new Float32Array(0);
-  return { type: "telemetry", t: { artic: none, phAreas: none, orAreas: none, phLen, orLen, pressureRms, flow: none, velumPort, glottalArea: none, glottalFlow: none, f0, voicing, pLung, outRms, noiseLevel, noiseNode, gate, clock, active: [] }, load: 0, body: MALE, nPh, nOr, beatStep: -1 };
+  return { type: "telemetry", t: { artic: none, phAreas: none, orAreas: none, phLen, orLen, pressureRms, flow: none, velumPort, glottalArea: none, glottalFlow: none, f0, voicing, pLung, outRms, noiseLevel, noiseNode, gate, clock, lungVolume, active: [] }, load: 0, body: MALE, nPh, nOr, beatStep: -1 };
 }
 
 /** say a run of segments, stepping an Expression at 100 frames a second; the largest of each value by segment */

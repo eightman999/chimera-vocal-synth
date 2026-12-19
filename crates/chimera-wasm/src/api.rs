@@ -94,6 +94,8 @@ fn dispatch(st: &mut State, req: &Value) -> Res {
             Ok(Value::Null)
         }
         "restTip" => to_json(&chimera::anatomy::human::rest_tip(arg(req, "jaw")?, arg(req, "tbX")?, arg(req, "tbY")?)),
+        "tongueBodyInHead" => to_json(&chimera::anatomy::human::tongue_body_in_head(arg(req, "jaw")?, arg(req, "tbX")?, arg(req, "tbY")?)),
+        "tongueBodyInJaw" => to_json(&chimera::anatomy::human::tongue_body_in_jaw(arg(req, "jaw")?, arg(req, "x")?, arg(req, "y")?)),
         "frame" => {
             let a: HumanArtic = arg(req, "artic")?;
             let m = model(st, req)?;
@@ -195,6 +197,14 @@ fn catalog() -> Res {
         "demoSongs": songs::DEMO_SONGS,
         "vowels": vowel_data::VOWELS,
         "creatures": &chimera::creatures::CREATURES[..],
+        // the sung styles in the UI's order, each with its own ornaments (`SongOptions::kobushi`..),
+        // its passaggio shift (semitones) and its sound above it (`sing::style_register`), and its
+        // vibrato at `vibratoShape` 1 (`sing::style_vibrato`: depth and rate factors, growth, quickening)
+        "styles": sing::STYLES.iter().map(|id| {
+            let o = sing::style_ornaments(id);
+            let (shift, cover) = sing::style_register(id);
+            json!({ "id": id, "preset": sing::singer_preset(id), "kobushi": o.kobushi, "shakuri": o.shakuri, "fall": o.fall, "vibratoLate": o.vibrato_late, "passaggioShift": shift, "cover": cover, "vibrato": sing::style_vibrato(id) })
+        }).collect::<Vec<_>>(),
     }))
 }
 

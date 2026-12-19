@@ -396,6 +396,38 @@ describe("settings that belong to one tab stay in it", () => {
     delete engineStub.setArtic;
   };
 
+  test("web singers apply source and score settings together, and the source stays in Sing", async () => {
+    const { st } = await recording();
+    const sing = useSing.getState;
+    const before = sing();
+    try {
+      expect(useSing.getInitialState().style).toBe("solo");
+      st().setMode("sing");
+      for (const style of ["opera", "sacred", "choral", "classical", "pop", "kayo", "anime", "solo", "enka"]) {
+        sing().setStyle(style);
+        expect(sing().style).toBe(style);
+        expect(sing().natural).toBeGreaterThan(0);
+        expect(sing().support).toBeGreaterThan(0);
+        expect(sing().vibratoShape).toBeGreaterThan(0);
+        expect(sent.source.at(-1)?.natural).toBe(sing().natural);
+      }
+      expect(sing().kobushi).toBeGreaterThan(0);
+      sing().setNatural(0.37);
+      expect(sent.source.at(-1)?.natural).toBe(0.37);
+      st().setMode("speak");
+      expect(sent.source.at(-1)).toMatchObject({ natural: 0, lungSupport: 0, vibratoPulse: 0 });
+      st().setMode("sing");
+      expect(sent.source.at(-1)?.natural).toBe(0.37);
+      sing().setStyle("speech");
+      expect(sing()).toMatchObject({ natural: 0, support: 0, kobushi: 0, vibratoShape: 0 });
+      expect(sent.source.at(-1)?.natural).toBe(0);
+    } finally {
+      st().setMode("play");
+      useSing.setState(before);
+      done();
+    }
+  });
+
   test("Play's Whisper doesn't make Speak or Sing voiceless, and Play whispers again on return", async () => {
     const { st } = await recording();
     st().setSource({ voiced: false });

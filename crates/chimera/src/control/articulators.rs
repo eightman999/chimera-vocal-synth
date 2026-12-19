@@ -25,7 +25,9 @@ pub const ARTIC_SPECS: [ArticSpec; N_ARTIC] = [
     // vowel articulators fast enough to reach their targets in Klatt-length vowels (VocalTractLab's
     // fitted time constants are mostly 5–40 ms; second-order ω = 2π·hz here)
     spec(-0.1, 2.6, 10.0), // jaw
-    spec(1.0, 4.8, 12.0),  // tbX
+    // the tongue body is in the jaw's frame: Mandarin's /u̠/ (head frame tbX 1.2 with the jaw
+    // nearly shut, 0.05 cm) is 0.9 there
+    spec(0.8, 4.8, 12.0),  // tbX
     spec(4.8, 9.2, 12.0),  // tbY
     spec(3.5, 8.0, 13.0),  // ttX
     spec(5.0, 10.8, 13.0), // ttY
