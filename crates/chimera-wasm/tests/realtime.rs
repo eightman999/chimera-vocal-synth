@@ -60,6 +60,9 @@ fn the_audio_thread_abi_does_not_allocate() {
             write_gesture(g, &mut rec[i * GESTURE_RECORD..(i + 1) * GESTURE_RECORD]);
         }
         engine_schedule(h, plan.gestures.len(), 0.03, 1);
+        // what the worklet asks between a long plan's pieces, and the rest it counts past the room
+        assert!(engine_score_room(h) > 0);
+        engine_refuse(h, 1);
         render(400); // speech: labelled gestures in every telemetry snapshot
         let vals = std::slice::from_raw_parts_mut(engine_values(h), 32);
         vals.fill(f64::NAN);

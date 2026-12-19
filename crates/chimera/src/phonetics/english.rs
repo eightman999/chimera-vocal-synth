@@ -4,7 +4,7 @@
 
 use super::syllables::WordSource;
 use super::{Intonation, Segment};
-use serde::{Deserialize, Serialize};
+pub use super::Phrase;
 use std::collections::HashMap;
 
 fn arpa(base: &str) -> Option<&'static str> {
@@ -81,22 +81,6 @@ fn reduce_vowel(ipa: &str) -> Option<&'static str> {
     })
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Phrase {
-    pub segments: Vec<Segment>,
-    pub intonation: Intonation,
-    /// pause after the phrase (s)
-    pub pause: f64,
-    /// the words said, one per word end in `segments`
-    pub words: Vec<String>,
-}
-
-#[derive(Clone, Debug, Default)]
-pub struct EnglishG2P {
-    dict: Option<HashMap<String, String>>,
-}
-
 /// JS `\s` (and what `String.prototype.trim` removes).
 pub(crate) fn js_is_space(c: char) -> bool {
     matches!(c, '\t' | '\n' | '\u{B}' | '\u{C}' | '\r' | ' ' | '\u{A0}' | '\u{1680}' | '\u{2000}'..='\u{200A}' | '\u{2028}' | '\u{2029}' | '\u{202F}' | '\u{205F}' | '\u{3000}' | '\u{FEFF}')
@@ -104,6 +88,11 @@ pub(crate) fn js_is_space(c: char) -> bool {
 
 pub(crate) fn is_phrase_punct(c: char) -> bool {
     matches!(c, '.' | '!' | '?' | ';' | ':' | ',')
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct EnglishG2P {
+    dict: Option<HashMap<String, String>>,
 }
 
 impl EnglishG2P {
@@ -131,7 +120,7 @@ impl EnglishG2P {
     /// Text → phrases of segments.
     pub fn to_phrases(&self, text: &str) -> Vec<Phrase> {
         let mut phrases: Vec<Phrase> = Vec::new();
-        let normalized = expand_numbers(&text.replace('’', "'"));
+        let normalized = expand_numbers(&normalize_apostrophes(text));
         // split on phrase punctuation, keeping the delimiter
         let parts = split_keeping(&normalized, is_phrase_punct);
         let mut words: Vec<String> = Vec::new();
@@ -178,8 +167,8 @@ impl EnglishG2P {
 
     /// One word → segments with lexical stress. `reduce`: weak forms of function words (speech).
     pub fn word(&self, w: &str, reduce: bool) -> Vec<Segment> {
-        let lower = w.to_lowercase();
-        let clean = lower.trim_matches('\'');
+        let lower = normalize_apostrophes(w).to_lowercase();
+        let clean = lower.trim_matches(['\'', '‘']);
         let entry = homograph(clean).or_else(|| self.dict.as_ref().and_then(|d| d.get(clean)).map(String::as_str));
         if let Some(entry) = entry.filter(|e| !e.is_empty()) {
             let mut segs = arpabet_to_segments(entry);
@@ -240,6 +229,14 @@ impl EnglishG2P {
     }
 }
 
+/// Normalise curly right apostrophes (`’`, U+2019) to ASCII `'`. Shared by `EnglishG2P::word`,
+/// `EnglishG2P::to_phrases`, and `syllables::read_lyrics` so curly apostrophes (`silicon’s`,
+/// `womens’`, `don’t`) read identically across Word, Speak, and Sing without feeding `‘` (U+2018)
+/// into Sing's tokeniser (which would steal `‘nǐ’` and `в ‘доме’` from Mandarin/Russian).
+pub(crate) fn normalize_apostrophes(s: &str) -> std::borrow::Cow<'_, str> {
+    if s.contains('’') { s.replace('’', "'").into() } else { s.into() }
+}
+
 fn is_sibilant(ipa: &str) -> bool {
     matches!(ipa, "s" | "z" | "ʃ" | "ʒ" | "tʃ" | "dʒ")
 }
@@ -270,11 +267,30 @@ impl WordSource for EnglishG2P {
 
 /// `s.split(/(<class>+)/)`: the pieces between runs of delimiter characters, with the runs.
 pub(crate) fn split_keeping(s: &str, delim: fn(char) -> bool) -> Vec<String> {
+    split_keeping_impl(s, delim, false)
+}
+
+/// `split_keeping`, preserving a period between digits as a decimal point. Used by Spanish only;
+/// English's historical number expansion emits its own phrase breaks and must not share this rule.
+pub(crate) fn split_keeping_preserve_decimal(s: &str, delim: fn(char) -> bool) -> Vec<String> {
+    split_keeping_impl(s, delim, true)
+}
+
+fn split_keeping_impl(s: &str, delim: fn(char) -> bool, preserve_decimal: bool) -> Vec<String> {
     let mut out = Vec::new();
     let mut cur = String::new();
     let mut chars = s.chars().peekable();
     while let Some(c) = chars.next() {
         if !delim(c) {
+            cur.push(c);
+            continue;
+        }
+        // a period between two digits is a decimal point, not a sentence break ("2.5")
+        if preserve_decimal
+            && c == '.'
+            && cur.chars().last().is_some_and(|p| p.is_ascii_digit())
+            && chars.peek().is_some_and(|n| n.is_ascii_digit())
+        {
             cur.push(c);
             continue;
         }

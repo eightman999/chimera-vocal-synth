@@ -1,12 +1,12 @@
 /**
- * The engine's binary gesture records (layout version 5, crates/chimera-wasm/src/lib.rs): how
+ * The engine's binary gesture records (layout version 6, crates/chimera-wasm/src/lib.rs): how
  * gestures cross into the wasm engine on the audio thread, where JSON and TextEncoder are out of
- * reach. 288 little-endian bytes per gesture; NaN marks an absent value.
+ * reach. 296 little-endian bytes per gesture; NaN marks an absent value.
  */
 import type { Gesture } from "./types.ts";
 
-export const LAYOUT_VERSION = 5;
-export const GESTURE_RECORD = 288;
+export const LAYOUT_VERSION = 6;
+export const GESTURE_RECORD = 296;
 
 /** Source patch slots, in engine_set_source order. */
 export const SOURCE_KEYS = ["f0", "glide", "pressure", "breathiness", "tension", "fry", "roughness", "vibratoDepth", "vibratoRate", "drift", "voiced", "brightness", "lungs", "lungSupport", "vibratoPulse", "natural"];
@@ -20,6 +20,7 @@ const KEY_INDEX: Record<string, number> = Object.fromEntries(CONTROL_KEYS.map((k
 const LABEL_CAP = 24;
 /** The label's byte offset in a record: after the head and the targets. */
 const LABEL_AT = 64 + 8 * CONTROL_KEYS.length;
+const VIBRATO_SCALE_AT = GESTURE_RECORD - 8;
 
 /** UTF-8 encode (no TextEncoder in the AudioWorkletGlobalScope). */
 export function utf8(s: string): number[] {
@@ -49,13 +50,54 @@ export function fromUtf8(b: Uint8Array): string {
   return s;
 }
 
-/** Write gestures as records at byte offset `at` of `buf` (as many as fit in `max`). Returns the count written. */
-export function writeGestures(buf: ArrayBuffer, at: number, gestures: readonly Gesture[], max: number): number {
-  const n = Math.min(gestures.length, max);
+/** An engine instance's exports (crates/chimera-wasm), as the worklet holds them. */
+type EngineExports = { memory: WebAssembly.Memory } & Record<string, (...a: number[]) => number>;
+
+/** The records the engine's record area holds (`MAX_SCHEDULE` in `crates/chimera/src/engine.rs`). */
+export const MAX_SCHEDULE = 4000;
+
+/**
+ * Schedule a plan's next piece through the engine's record area: a record area's worth from `p.i`,
+ * no more than the score has room for; once it's full the rest is counted as dropped at once (it
+ * would be encoded only to be dropped). The plan lands `lead` after the voice clock, and only a
+ * replacing piece clears what was there. Returns the offset (the plan's time 0 on the voice clock).
+ */
+export function schedulePiece(x: EngineExports, h: number, p: { gestures: readonly Gesture[]; i: number }, lead: number, replace: boolean): number {
+  // a replacing piece has the whole score
+  const room = replace ? MAX_SCHEDULE : x.engine_score_room(h);
+  const n = writeGestures(x.memory.buffer, x.engine_records(h), p.gestures, Math.min(MAX_SCHEDULE, room), p.i);
+  const off = x.engine_schedule(h, n, lead, replace ? 1 : 0);
+  p.i += n;
+  if (p.i < p.gestures.length && x.engine_score_room(h) === 0) {
+    x.engine_refuse(h, p.gestures.length - p.i);
+    p.i = p.gestures.length;
+  }
+  return off;
+}
+
+/**
+ * Schedule a whole plan, a piece at a time (`schedulePiece`). The clock doesn't move between the
+ * calls, so every piece gets the same offset, and only the first replaces (an empty plan still
+ * does, so one call at least). The worklet sends a piece a render quantum instead. Returns the
+ * offset.
+ */
+export function scheduleRecords(x: EngineExports, h: number, gestures: readonly Gesture[], lead: number, replace: boolean): number {
+  const p = { gestures, i: 0 };
+  const off = schedulePiece(x, h, p, lead, replace);
+  while (p.i < gestures.length) schedulePiece(x, h, p, lead, false);
+  return off;
+}
+
+/**
+ * Write gestures from index `from` as records at byte offset `at` of `buf` (as many as fit in
+ * `max`). Returns the count written.
+ */
+export function writeGestures(buf: ArrayBuffer, at: number, gestures: readonly Gesture[], max: number, from = 0): number {
+  const n = Math.max(0, Math.min(gestures.length - from, max));
   const dv = new DataView(buf, at, n * GESTURE_RECORD);
   const bytes = new Uint8Array(buf, at, n * GESTURE_RECORD);
   for (let i = 0; i < n; i++) {
-    const g = gestures[i];
+    const g = gestures[from + i];
     const o = i * GESTURE_RECORD;
     const head = [g.t0, g.t1, g.rampIn, g.rampOut, g.strength, g.speed ?? NaN, g.releaseHold ?? NaN, g.tag ?? NaN];
     for (let j = 0; j < 8; j++) dv.setFloat64(o + j * 8, head[j], true);
@@ -64,6 +106,7 @@ export function writeGestures(buf: ArrayBuffer, at: number, gestures: readonly G
       const k = KEY_INDEX[key];
       if (k !== undefined && value !== undefined) dv.setFloat64(o + 64 + k * 8, value, true);
     }
+    dv.setFloat64(o + VIBRATO_SCALE_AT, g.vibratoScale ?? NaN, true);
     if (g.label === undefined) bytes[o + LABEL_AT] = 255;
     else {
       let b = utf8(g.label);

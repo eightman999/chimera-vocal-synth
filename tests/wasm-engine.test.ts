@@ -6,7 +6,7 @@
 import { fileURLToPath } from "node:url";
 import { describe, expect, test } from "bun:test";
 import { readFileSync, existsSync } from "node:fs";
-import { writeGestures, writeSteps, CONTROL_KEYS, SOURCE_KEYS, LAYOUT_VERSION, GESTURE_RECORD, MAX_BEAT_STEPS } from "../src/wasm/wire.ts";
+import { writeGestures, writeSteps, scheduleRecords, CONTROL_KEYS, SOURCE_KEYS, LAYOUT_VERSION, GESTURE_RECORD, MAX_BEAT_STEPS } from "../src/wasm/wire.ts";
 import type { Gesture } from "../src/wasm/types.ts";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
@@ -68,6 +68,7 @@ describe("wasm engine", () => {
   test.skipIf(!existsSync(WASM))("natural reaches the folds through the worklet source slots", () => {
     const x = instance();
     expect((x.chimera_layout_version as F)()).toBe(LAYOUT_VERSION);
+    expect((x.chimera_gesture_record_size as F)()).toBe(GESTURE_RECORD);
     const sing = (natural?: number) => render(x, {
       body: "female", samples: 16384, fsOut: 48000,
       ops: [{ at: 0, op: "source", values: { f0: 330, ...(natural === undefined ? {} : { natural }) } }, { at: 0, op: "gate", level: 1 }],
@@ -98,8 +99,8 @@ describe("wasm engine", () => {
       expect(`${s.name}: ${diff} samples differ`).toBe(`${s.name}: 0 samples differ`);
     }
   }, 120000);
-  test("gesture records are 288 bytes", () => {
-    expect(GESTURE_RECORD).toBe(288);
+  test("gesture records include a live vibrato scale after the label", () => {
+    expect(GESTURE_RECORD).toBe(296);
     expect(CONTROL_KEYS.length).toBe(24);
   });
 
@@ -126,5 +127,38 @@ describe("wasm engine", () => {
     expect(top).toBe(MAX_BEAT_STEPS - 1);
     // 256 sixteenths at 240 bpm: 16 s
     expect(loopedAt - firstAt).toBeCloseTo(16, 1);
+  });
+
+  // review of #239: past the score's room a plan's gestures are only dropped, so encoding and sending
+  // them was work for nothing on the audio thread, and it grew with the plan: 79,000 gestures took
+  // 20 ms (the worklet sends these pieces a render quantum apart: tests/live-control.test.ts)
+  test.skipIf(!existsSync(WASM))("a plan far past the score's room is sent a record area at a time, and stops at the room", () => {
+    const x = instance();
+    const fn = (name: string) => x[name] as F;
+    const h = fn("engine_new")(48000);
+    const room = () => fn("engine_score_room")(h);
+    expect(room()).toBe(16384);
+    // the exports, counting what reaches the engine
+    let sent = 0, calls = 0, refused = 0;
+    const counting = {
+      ...x,
+      engine_schedule: (h: number, n: number, lead: number, replace: number) => (calls++, (sent += n), fn("engine_schedule")(h, n, lead, replace)),
+      engine_refuse: (h: number, n: number) => ((refused += n), fn("engine_refuse")(h, n)),
+    } as unknown as Parameters<typeof scheduleRecords>[0];
+    const plan: Gesture[] = Array.from({ length: 5 * 16384 }, (_, i) => ({ t0: 1 + i * 1e-3, t1: 1.5 + i * 1e-3, rampIn: 0.04, rampOut: 0.05, strength: 1, targets: { breath: 0.5 } }));
+    // a score partly full takes the room left, a record area at a time, and counts the rest
+    scheduleRecords(counting, h, plan.slice(0, 100), 0.03, false);
+    sent = calls = 0;
+    scheduleRecords(counting, h, plan, 0.03, false);
+    expect([sent, calls, refused, room()]).toEqual([16384 - 100, 5, plan.length - (16384 - 100), 0]);
+    // a replacing plan has the whole score
+    sent = calls = refused = 0;
+    scheduleRecords(counting, h, plan, 0.03, true);
+    expect([sent, calls, refused, room()]).toEqual([16384, 5, plan.length - 16384, 0]);
+    // a full score takes nothing more (one call, empty, as an empty plan makes)
+    sent = calls = refused = 0;
+    scheduleRecords(counting, h, plan.slice(0, 10), 0.03, false);
+    expect([sent, calls, refused]).toEqual([0, 1, 10]);
+    fn("engine_free")(h);
   });
 });

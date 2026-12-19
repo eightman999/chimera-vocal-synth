@@ -370,7 +370,7 @@ async function say(text: string): Promise<void> {
     engine.setSource({ f0: pitch });
     // the dictionary (or, if it won't load, the letter-to-sound rules), then plan and schedule with
     // no await between the check and the schedule, so a line cut off while it loaded never starts.
-    // (speakText would load again after a failed load, and schedule a line cut off meanwhile.)
+    // (speakText would load again after a failed load.)
     await speech.g2p.load().catch(() => {});
     if (activeSpeech !== request) return;
     const phrases = speech.g2p.toPhrases(text);

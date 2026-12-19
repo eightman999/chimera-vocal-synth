@@ -6,6 +6,8 @@
  * same stand-in: a second file mocking the engine module would replace this one's mid-run.
  */
 import { describe, expect, mock, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { gunzipSync } from "node:zlib";
 import { initEngine, WasmVoice } from "./harness.ts";
 import type { Gesture } from "../src/wasm/types.ts";
 const MALE = { female: 0, child: 0 };
@@ -18,10 +20,13 @@ const FS = 48000;
 let voice = new WasmVoice(FS);
 /** what the worklet answers when a scheduled plan starts (singing.ts registers one at import) */
 let planned: (m: { type: "planned"; id: number; t0: number; end: number }) => void = () => {};
+/** what the store does when the audio is rebuilt lighter (an overloaded device) */
+let rebuilt: () => void = () => {};
 const fakeEngine = {
   latest: null,
   voiceClock: () => voice.clock,
   onPlanned: (f: typeof planned) => ((planned = f), () => {}),
+  onRebuilt: (f: () => void) => ((rebuilt = f), () => {}),
   scheduleGestures: (gs: Gesture[], lead = 0.006) => {
     voice.schedule(gs, lead);
   },
@@ -77,6 +82,29 @@ const median = (xs: number[]) => [...xs].sort((a, b) => a - b)[Math.floor(xs.len
 const cents = (f: number, midi: number) => 1200 * Math.log2(f / midiToHz(midi));
 
 describe("Sing mode, live keys", () => {
+  test("changing depth from zero keeps the singer's vibrato shape on held notes and tunes", async () => {
+    const { lyricsToSyllables, planSong, planNoteOn, planMelisma } = await import("../src/wasm/engine.ts");
+    const [syl] = lyricsToSyllables("あ");
+    const v = new WasmVoice(FS);
+    const depths = (gs: Gesture[]) => gs.flatMap((g) => g.targets.vibrato ?? []);
+    const options = (vibrato: number) => ({ body: MALE, vibrato, style: "opera", vibratoShape: 1 });
+    for (const plan of [
+      (depth: number) => planSong([{ syl, midi: 57, beats: 4 }], { ...options(depth), bpm: 80, t0: 0.1 }).gestures,
+      (depth: number) => planNoteOn(syl, 57, { ...options(depth), tag: 1 }),
+      (depth: number) => planMelisma(60, { ...options(depth), tag: 1 }),
+    ]) {
+      v.schedule(plan(0), 0.03, true);
+      for (const cents of [48, 0, 32]) {
+        v.setSungVibrato(cents);
+        const expected = depths(plan(cents));
+        const got = depths(v.score());
+        expect(expected.length).toBeGreaterThan(0);
+        expect(got.length).toBe(expected.length);
+        expected.forEach((d, i) => expect(got[i]).toBeCloseTo(d, 10));
+      }
+    }
+  });
+
   test("each key sings the next syllable at its pitch; legato, melisma and release to silence", () => {
     voice = new WasmVoice(FS);
     useSing.getState().setVibrato(0);
@@ -192,6 +220,24 @@ describe("Sing mode, live keys", () => {
     expect(sing().lyrics).toBe("typed during the song");
   });
 
+  test("changing the accent while a tune plays stops it and reads the lyrics in the new accent", async () => {
+    voice = new WasmVoice(FS);
+    const sing = useSing.getState;
+    sing().setLang("es");
+    sing().setDialect("neutro");
+    sing().setLyrics("llave");
+    expect(sing().syllables[0].onset[0].ipa).toBe("ʝ");
+    await playTune("joyful", MALE, () => Promise.resolve());
+    expect(sing().playing).toBe("joyful");
+    sing().setDialect("rioplatense");
+    expect(sing().playing).toBeNull();
+    expect(sing().syllables[0].onset[0].ipa).toBe("ʃ");
+    sing().setDialect("neutro");
+    sing().setLang("en");
+    sing().setTune("dreamy");
+    sing().setLyrics("Hello there");
+  });
+
   test("a run's hooks: no start for a run stopped while starting; a stop from anywhere is reported", async () => {
     // Video's clip lives in these: it once began recording for a start that had been cancelled
     voice = new WasmVoice(FS);
@@ -222,8 +268,17 @@ describe("Sing mode, live keys", () => {
     // #87's tunes menu left out the contributed demo songs ("Ночной ветер", Daisy Bell)
     const { DEMO_SONGS, MandarinLexicon } = await import("../src/wasm/engine.ts");
     const { TUNES } = await import("../src/song/tunes.ts");
-    // 送别 is in Han characters, read with the lexicon the page fetches (/data/mandarin.txt.gz)
-    await new MandarinLexicon().load(new URL("../public/data/mandarin.txt.gz", import.meta.url).href);
+    // 送别 is in Han characters, read with the lexicon the page fetches (/data/mandarin.txt.gz).
+    // Bun has no DecompressionStream, so serve the file already inflated as the page would receive
+    // it from a server that sends Content-Encoding: gzip. Put fetch back for the files after this one.
+    const realFetch = globalThis.fetch;
+    try {
+      const lexicon = gunzipSync(readFileSync(new URL("../public/data/mandarin.txt.gz", import.meta.url))).toString();
+      globalThis.fetch = (async () => new Response(lexicon)) as unknown as typeof fetch;
+      await new MandarinLexicon().load(new URL("../public/data/mandarin.txt.gz", import.meta.url).href);
+    } finally {
+      globalThis.fetch = realFetch;
+    }
     const melodies = TUNES.map((t) => JSON.stringify(t.phrases.flat()));
     for (const d of DEMO_SONGS) expect(melodies).toContain(JSON.stringify(d.notes.map(([m, b]) => [m, b])));
     const songs = TUNES.filter((t) => t.lyrics !== undefined);
@@ -521,6 +576,79 @@ describe("a main button pressed before the audio is up", () => {
     await Promise.all([first, second]);
     expect(st().hold).toBe(false);
     useStore.setState({ mode: "play" });
+  });
+
+  test("Speak says nothing if the tab or the body changed while the audio started or the dictionary loaded (an audio rebuilt meanwhile isn't a stop)", async () => {
+    const useStore = await store();
+    const { g2p, speakText, speakingNow } = await import("../src/ui/speech.ts");
+    const st = useStore.getState;
+    voice = new WasmVoice(FS);
+    let scheduled = 0;
+    const schedule = engineStub.schedule as typeof fakeEngine.schedule;
+    // each plan its own id, as the engine gives them
+    engineStub.schedule = (plan: { gestures: Gesture[] }) => (schedule(plan), ++scheduled);
+    const load = g2p.load;
+    const source = st().source;
+    let loaded!: () => void;
+    /** requests waiting for the dictionary now */
+    let asked = 0;
+    const loading = () => {
+      const dictionary = new Promise<void>((r) => (loaded = r));
+      g2p.load = () => (asked++, dictionary.then(() => void asked--));
+    };
+    const say = (ready?: () => Promise<void>, ipa = false) => speakText(ipa ? "həˈloʊ" : "Hello there.", { ipa, lang: "en", body: MALE, rate: 1, f0: 110 }, ready);
+
+    // the dictionary still loading when the player leaves Speak, or picks another body in it
+    for (const away of [() => st().setMode("sing"), () => st().setBody({ female: 1, child: 0 })]) {
+      useStore.setState({ started: true, mode: "speak", body: MALE });
+      loading();
+      const waiting = say();
+      await null; // past the audio (already up) and into the dictionary
+      expect(asked).toBe(1);
+      away();
+      loaded();
+      expect(await waiting).toBeNull();
+    }
+    // the audio still starting when the player leaves Speak (IPA: no dictionary to wait for after it)
+    useStore.setState({ started: false, mode: "speak", body: MALE });
+    let go!: () => void;
+    const starting = say(() => new Promise<void>((r) => (go = r)), true);
+    st().setMode("sing");
+    go();
+    expect(await starting).toBeNull();
+    expect(scheduled).toBe(0);
+
+    // left alone it speaks, once; a second press while the first waits is the one that speaks
+    useStore.setState({ started: true, mode: "speak" });
+    loading();
+    const first = say();
+    await null;
+    expect(asked).toBe(1);
+    const second = say();
+    loaded();
+    expect(await first).toBeNull();
+    expect(await second).not.toBeNull();
+    expect(scheduled).toBe(1);
+
+    // the audio rebuilt lighter while the dictionary loads (a slow device does both): the player
+    // stopped nothing, so it's said, on the new engine
+    loading();
+    const meanwhile = say();
+    await null;
+    expect(asked).toBe(1);
+    rebuilt();
+    loaded();
+    expect(await meanwhile).not.toBeNull();
+    expect(scheduled).toBe(2);
+    expect(speakingNow()).toBe(true);
+    // and a rebuild while it's said ends it, as before: the old engine's score is gone
+    rebuilt();
+    expect(speakingNow()).toBe(false);
+
+    st().setMode("play");
+    useStore.setState({ source });
+    g2p.load = load;
+    engineStub.schedule = schedule;
   });
 
   test("a failed start leaves Breathe off and the beat stopped, so the buttons offer a retry", async () => {

@@ -1,6 +1,6 @@
 //! Artifacts a listener reported in running speech (2026-11-07): a tinny ring as sounds fade, and
 //! a pop on the /p/ of "sharp" in "A cold paper walks under the sharp tree.", and a click before
-//! every /f/ and /v/ (found in experiment 18).
+//! every /f/ and /v/ (found in experiment 18; judged on /f/, see `an_f_does_not_click`).
 use chimera::anatomy::human::{BODY_FEMALE, BODY_MALE, HumanBody};
 use chimera::phonetics::Plan;
 use chimera::phonetics::english::EnglishG2P;
@@ -121,14 +121,36 @@ fn peaks_2ms(x: &[f32], t0: f64, t1: f64, re: f64) -> Vec<f64> {
     v
 }
 
+/// The largest spike in [t0, t1), in dB: each 2 ms peak (1 ms steps) over the median of the 2 ms
+/// peaks 4-12 ms away on both sides. A click stands above its own neighbours; a fricative that
+/// starts quietly after a vowel doesn't, since the vowel's pulses are on one side only.
+fn spike_db(x: &[f32], t0: f64, t1: f64) -> f64 {
+    let mut most = f64::MIN;
+    let mut t = t0;
+    while t + 0.002 <= t1 + 1e-9 {
+        let mut around: Vec<f64> = (4..=12).flat_map(|ms| [t - ms as f64 * 1e-3, t + ms as f64 * 1e-3]).map(|u| peak(x, idx(u), idx(u + 0.002))).collect();
+        around.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        most = most.max(20.0 * (peak(x, idx(t), idx(t + 0.002)) / (around[around.len() / 2] + 1e-12) + 1e-12).log10());
+        t += 0.001;
+    }
+    most
+}
+
 #[test]
 fn an_f_does_not_click() {
     // The lips nearly closed, then sprang open as the lower lip tucked under the incisors (two
     // steps in the labiodental geometry): a 2-4 ms [b]-like click about 16 ms before every /f/ and
-    // /v/, 15-20 dB above the fricative around it. Measured as the loudest 2 ms peak from 20 ms
-    // before the fricative to 10 ms into it, over the median 2 ms peak of its first 30 ms. Only
-    // where nothing else is in that window: between vowels, and the /f/ that opens a sentence (in
-    // "work faced" the /k/ release would count).
+    // /v/, 15-20 dB above the fricative around it (cede054^). Two measures over the window from
+    // 20 ms before the fricative to 10 ms into it, each failing above 6 dB:
+    // - the ratio: the loudest 2 ms peak over the median 2 ms peak of the fricative's first 30 ms;
+    // - the spike: `spike_db`, a peak over its own neighbours.
+    // On cede054^ /f/ reads +20.0 / +18.2 dB (male / female) on the ratio and +18.7 / +15.0 on the
+    // spike; a clean onset reads under +6 on both. /v/ is not judged: its voicing runs into the
+    // window, so the ratio counts the vowel's pulses (the speakers read +16.6 / +18.5 on it, lead
+    // 38), and a 112 Hz voice's pulses 9 ms apart are spikes too; the click's /v/ read +6.7 / +3.2
+    // on the spike, no clearer than voicing (issue #248). Only where nothing else is in the window:
+    // between vowels, and the /f/ that opens a sentence (in "work faced" the /k/ release would
+    // count).
     let mut g = EnglishG2P::new();
     g.load_dict("four\tF AO1 R\nhours\tAW1 ER0 Z\nof\tAH1 V\nsteady\tS T EH1 D IY0\nwork\tW ER1 K\nfaced\tF EY1 S T\nus\tAH1 S\n");
     let inputs: Vec<PhraseInput> = g
@@ -138,20 +160,20 @@ fn an_f_does_not_click() {
         .collect();
     let mut loud = vec![];
     for (body, name, f0) in VOICES {
-        for (what, plan) in [("ɑfɑ", plan_utterance(&tokenize_ipa("ˈɑfɑ"), &options(name, f0))), ("ɑvɑ", plan_utterance(&tokenize_ipa("ˈɑvɑ"), &options(name, f0))), ("four hours", plan_phrases(&inputs, &options(name, f0)))] {
+        for (what, plan) in [("ɑfɑ", plan_utterance(&tokenize_ipa("ˈɑfɑ"), &options(name, f0))), ("four hours", plan_phrases(&inputs, &options(name, f0)))] {
             let (plan, out) = render(plan, body, f0);
-            let first_only = what == "four hours";
-            for s in plan.segments.iter().filter(|s| s.ipa == "f" || s.ipa == "v").take(if first_only { 1 } else { usize::MAX }) {
+            for s in plan.segments.iter().filter(|s| s.ipa == "f").take(1) {
                 let onset = peaks_2ms(&out, s.t0 - 0.02, s.t0 + 0.01, 1.0).into_iter().fold(f64::MIN, f64::max);
                 let mut body_db = peaks_2ms(&out, s.t0, s.t0 + 0.03, 1.0);
                 body_db.sort_by(|a, b| a.partial_cmp(b).unwrap());
-                let excess = onset - body_db[body_db.len() / 2];
-                println!("{what} ({name}): /{}/ at {:.2} s: onset peak {excess:+.1} dB over the fricative", s.ipa, s.t0);
-                if excess > 6.0 {
-                    loud.push(format!("{what} ({name}) /{}/ {excess:+.1} dB", s.ipa));
+                let ratio = onset - body_db[body_db.len() / 2];
+                let spike = spike_db(&out, s.t0 - 0.02, s.t0 + 0.01);
+                println!("{what} ({name}): /f/ at {:.2} s: onset peak {ratio:+.1} dB over the fricative, spike {spike:+.1} dB", s.t0);
+                if ratio > 6.0 || spike > 6.0 {
+                    loud.push(format!("{what} ({name}) /f/ ratio {ratio:+.1} dB, spike {spike:+.1} dB"));
                 }
             }
         }
     }
-    assert!(loud.is_empty(), "f/v onsets that click: {loud:?}");
+    assert!(loud.is_empty(), "/f/ onsets that click: {loud:?}");
 }

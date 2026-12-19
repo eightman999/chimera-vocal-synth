@@ -83,6 +83,9 @@ fn default_brightness() -> f64 {
 /// its 0.8 (hill-climb log, experiment 30).
 pub const DEFAULT_SOURCE: VoiceSource = VoiceSource { f0: 110.0, glide: 0.06, pressure: 7.2, breathiness: 0.15, tension: 0.5, fry: 0.0, roughness: 0.1, vibrato_depth: 0.0, vibrato_rate: 6.0, drift: 5.0, voiced: true, brightness: 0.25, lungs: 0.0, lung_support: 0.0, vibrato_pulse: 0.0, softness: 0.0, natural: 0.0 };
 
+/// Default (and minimum) pitch glide time constant while a score controls pitch (s).
+pub const SCORE_GLIDE: f64 = 0.03;
+
 /// Vocal effort from the lung pressure (cmH₂O). The folds read 0.8 less than the lungs while the
 /// lungs' port took its share, so `(lungs − 3)/10` was this law on the same folds' pressure. The port's fix
 /// moves neither the folds' pressure nor their effort (hill-climb log, experiment 32).
@@ -313,6 +316,13 @@ pub struct HumanVoice {
     pub max_penetration: f64,
     /// pitch bend (ratio), on top of whatever sets the pitch
     pub bend: f64,
+    /// smoothed pitch bend ratio
+    pub(crate) bend_sm: f64,
+    /// pitch glide time constant while a score controls pitch (s), floored at [`SCORE_GLIDE`]
+    pub score_glide: f64,
+    /// optional pitch-bend glide time constant override (s); `None` uses [`SCORE_GLIDE`] while a
+    /// score controls pitch and `source.glide` otherwise
+    pub bend_glide: Option<f64>,
     /// slow 1/f physiological drift for breath pressure and subtle articulator life (`natural` > 0)
     breath_drift: Drift,
     tract_drift: [Drift; 3],
@@ -484,6 +494,9 @@ impl HumanVoice {
             lim_release: exp(-1.0 / (0.2 * fs_out)),
             max_penetration: 0.1,
             bend: 1.0,
+            bend_sm: 1.0,
+            score_glide: SCORE_GLIDE,
+            bend_glide: None,
             breath_drift: Drift::new(fs / (64.0 * m as f64), 0.45, 6101),
             tract_drift: [
                 Drift::new(fs / (64.0 * m as f64), 0.55, 6203),
@@ -607,6 +620,23 @@ impl HumanVoice {
             g.vibrato_depth = s.vibrato_depth;
             g.effort = effort_at(s.pressure);
         }
+    }
+
+    /// A snapped posture can open a cavity that trapped pressure even with the breath off.
+    /// Discard that pressure and its filter history before the next attack. Leave an audible
+    /// release, the voice clock, and the score alone.
+    pub fn clear_idle_acoustics(&mut self) {
+        if self.gate != 0.0 {
+            return;
+        }
+        self.airway.net.reset();
+        self.lung_flow = 0.0;
+        self.lung_acc = 0.0;
+        self.dec.clear_history();
+        self.dc_x = 0.0;
+        self.dc_y = 0.0;
+        self.lim_env = 0.0;
+        self.lim_hold = 0;
     }
 
     /// Render `out.len()` output samples.
@@ -851,17 +881,27 @@ impl HumanVoice {
             }
             self.glottis.params.register = self.register;
         }
-        // pitch glide
-        let g = js_max(0.002, if self.score_f0.is_some() { 0.03 } else { self.source.glide });
-        self.f0 *= pow(f0_target * self.bend / self.f0, 1.0 - exp(-dt / g));
-        self.glottis.params.f0 = self.f0;
+        // pitch glide: scored note pitch uses score_glide (floored at 30 ms) while unscored pitch
+        // follows source.glide; pitch bend uses bend_glide if set, else 30 ms when scored and
+        // source.glide otherwise
+        let g = if self.score_f0.is_some() { js_max(SCORE_GLIDE, self.score_glide) } else { js_max(0.002, self.source.glide) };
+        self.f0 *= pow(f0_target / self.f0, 1.0 - exp(-dt / g));
+        let gb = match self.bend_glide {
+            Some(b) => js_max(0.002, b),
+            None if self.score_f0.is_some() => SCORE_GLIDE,
+            None => js_max(0.002, self.source.glide),
+        };
+        if self.bend != 1.0 || self.bend_sm != 1.0 {
+            self.bend_sm *= pow(self.bend / self.bend_sm, 1.0 - exp(-dt / gb));
+        }
+        self.glottis.params.f0 = self.f0 * self.bend_sm;
         // Pressure stretches the vibrating folds. Use the low end of
         // Titze's 2–6 Hz/cm H₂O (1989, doi:10.1121/1.397562), bounded to
         // about 31 cents even on a bass attack. Keep the scored target
         // independent so the displacement cannot accumulate across notes.
         if nat > 0.0 && self.source.pressure > 0.0 && self.score_f0.is_some() {
             let change = self.p_lung / CM_H2O - self.source.pressure;
-            let bound = 0.018 * self.f0;
+            let bound = 0.018 * self.glottis.params.f0;
             self.glottis.params.f0 += nat * clamp(2.0 * change, -bound, bound);
         }
         // smoothed mean flow per tract node (for particle speeds)

@@ -26,10 +26,10 @@
 
 use std::borrow::Cow;
 
-use super::english::{Phrase, is_phrase_punct, split_keeping};
+use super::english::{is_phrase_punct, split_keeping};
 use super::mandarin::MandarinLexicon;
 use super::syllables::{FrontEnd, Lang, lyrics_in};
-use super::{Intonation, Segment, Syllable};
+use super::{Intonation, Phrase, Segment, Syllable};
 
 /// Spoken duration multiplier for a doubled Finnish consonant (`kk`, `tt`, `rr`, `ll`, …).
 const GEMINATE: f64 = 2.2;

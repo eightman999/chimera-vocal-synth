@@ -3124,3 +3124,31 @@ here. At 1× it was 9.1%, 9.2% and 9.2%. In headless Chrome at 1440 and
 390 px, 「つちゅずじゅすしゅ」 twice gave six lip gestures for Solo and
 none for Original. Both returned all 24 segments from the worklet,
 sounded and stopped.
+
+## Between batches: the click judge looks at /f/ only, with a spike measure beside the ratio (issue #248, 2026-12-19, judge change)
+
+`an_f_does_not_click` (experiment 19) took the loudest 2 ms peak from 20 ms before a fricative to 10 ms
+into it, over the median 2 ms peak of the fricative's first 30 ms, and failed above 6 dB, on /f/ and /v/.
+A fricative that starts quietly after a vowel puts the vowel's last pulses in that numerator, so the
+ratio also fails a /v/ whose constriction lands on time: on it the speakers read +16.6 dB (women) and
++18.5 (men), 99–100 % of tokens over 6 (lead 38). That kept the /v/ timing and /f/ front-tube changes
+out (the three entries on `hill-f-aspiration`). The owner chose option (a) of #248.
+
+- **The change.** /f/ only: the ratio as before, plus a spike measure, each 2 ms peak (1 ms steps) over
+  the median of the 2 ms peaks 4–12 ms away on both sides, the largest in the same window. Either over
+  6 dB fails. /v/ (`ɑvɑ`) is no longer judged. "Four hours" still judges its opening /f/.
+- **Why not /v/.** A 112 Hz voice puts a pulse every 9 ms, which the spike measure also sees: main's
+  male /v/ reads +6.3, while the click's /v/ read +6.7 / +3.2. Neither measure tells that click from
+  ordinary voicing. A first difference before measuring was worse: the click was a low-frequency
+  [b]-like release, and read only +2.6 to +5.4.
+
+| /f/, male / female | ratio | spike |
+|---|---|---|
+| the click (cede054^), ɑfɑ | **+20.0 / +18.2** | **+18.7 / +15.0** |
+| the click (cede054^), "Four hours" | **+14.7 / +16.8** | **+18.2 / +18.9** |
+| main 8f034ed, ɑfɑ | +2.0 / +4.3 | +3.0 / +2.3 |
+| main 8f034ed, "Four hours" | +1.6 / +0.4 | +3.8 / +1.7 |
+| /f v/ landing 14 ms sooner (probe), ɑfɑ | +2.6 / +5.1 | +2.5 / +3.6 |
+
+The test still fails cede054^, on both measures and all four renders. Nothing in the engine changed;
+the /v/ timing and /f/ geometry changes go through their own A/B.

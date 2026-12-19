@@ -56,8 +56,14 @@ port can be reviewed file against file. `chimera::engine::Engine` is the old pro
   which all reuse buffers held in their structs.
 - **Bounded state with defined overflow.** The gesture score holds at most
   `GestureScore::CAPACITY` (16 384) gestures. A gesture added past that is dropped and counted
-  (the TS score had no bound). Each `schedule` command takes at most 4 000 gestures, as the TS
-  worklet did. Pruning compacts in place and keeps insertion order, which matters because
+  (the TS score had no bound). One `schedule` takes `MAX_SCHEDULE` (4 000) gestures at most,
+  what the plugin can afford a note on its audio thread, and no more than the score's room; the
+  rest is counted as dropped at once, without being shifted. The wasm record area holds as many,
+  so the worklet sends a longer plan in pieces, the first with its message and then one a render
+  quantum, all on the first piece's offset (a piece is minutes of speech, so they're in long
+  before they play), and stops at the room (`engine_score_room`, `engine_refuse`). Whatever
+  empties the score (a stop, a replacing plan, a body change, the beat stopping) drops the pieces
+  still to come. Pruning compacts in place and keeps insertion order, which matters because
   blends sum in that order.
 - **Commands that allocate.** These are meant for when nothing is sounding, or for a host that
   builds things off the audio thread:
@@ -143,12 +149,12 @@ consumption or sums (noise sources, gestures). It retunes nothing. The checks:
     up to 4 096 frames, a command scratch area, and the telemetry block. JS re-creates its
     typed-array views whenever `memory.buffer` has changed, and copies telemetry before the
     next call.
-  - Gestures cross as fixed 256-byte little-endian records, layout version 1, specified in
-    `crates/chimera-wasm/src/lib.rs` and mirrored by `src/engine/wire.ts`:
-    - eight `f64`s: t0, t1, rampIn, rampOut, strength, speed, releaseHold, tag;
-    - 22 `f64` targets in `ControlKey` order;
-    - a u8 label length and 24 bytes of UTF-8;
-    - padding.
+  - Gestures cross as fixed 296-byte little-endian records, layout version 6. The definitions
+    in `crates/chimera-wasm/src/lib.rs` and `src/wasm/wire.ts` agree on the following fields.
+    - Eight `f64`s for t0, t1, rampIn, rampOut, strength, speed, releaseHold and tag
+    - 24 `f64` targets in `ControlKey` order
+    - A u8 label length, 24 bytes of UTF-8 and seven bytes of padding
+    - An optional `f64` vibratoScale to retain the singer's envelope during live depth edits
 
     NaN marks an absent optional or target. Labels are cut at a character boundary.
   - The worklet scope has no `TextEncoder`/`TextDecoder`, so a tiny UTF-8 helper handles

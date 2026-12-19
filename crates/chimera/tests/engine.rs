@@ -221,3 +221,49 @@ fn restating_the_source_during_a_scored_note_changes_nothing() {
     let first = plain.iter().zip(&restated).position(|(a, b)| a.to_bits() != b.to_bits());
     assert_eq!(first, None, "the same source, set again, changed the sound");
 }
+
+/// One schedule takes `MAX_SCHEDULE` gestures at most: the plugin calls it on its audio thread
+/// when a note triggers a Speak line (review of #239: a score's worth a call, four notes at once
+/// took it past a 32-sample buffer). The rest was dropped without a word; it's counted now. The
+/// worklet sends a longer plan in pieces (tests/live-control.test.ts).
+#[test]
+fn one_schedule_takes_at_most_max_schedule_and_counts_the_rest() {
+    use chimera::control::score::ControlKey;
+    use chimera::engine::MAX_SCHEDULE;
+    let mut breath = Targets::default();
+    breath.set(ControlKey::BREATH, 0.5);
+    let plan: Vec<Gesture> = (0..2 * MAX_SCHEDULE + 500).map(|i| Gesture::new(1.0 + i as f64 * 1e-3, 1.5 + i as f64 * 1e-3, 0.04, 0.05, 1.0, breath)).collect();
+    let mut e = Engine::new(48000.0);
+    e.schedule(&plan[..10], 0.03, false);
+    let off = e.schedule(&plan, 0.03, true);
+    let score = e.score().gestures();
+    // its first schedule's worth, and only it: the plan it replaced is gone
+    assert_eq!(score.len(), MAX_SCHEDULE);
+    assert_eq!(e.score().dropped, (plan.len() - MAX_SCHEDULE) as u64);
+    assert!(score.iter().zip(&plan).all(|(s, p)| s.t0 == p.t0 + off && s.t1 == p.t1 + off));
+}
+
+/// Past the score's room a schedule's gestures are dropped: it takes the room left and counts the
+/// rest, and a full score takes nothing more.
+#[test]
+fn a_plan_past_the_score_stops_at_its_room_and_counts_the_rest() {
+    use chimera::control::score::{ControlKey, GestureScore};
+    use chimera::engine::MAX_SCHEDULE;
+    let mut breath = Targets::default();
+    breath.set(ControlKey::BREATH, 0.5);
+    let plan: Vec<Gesture> = (0..MAX_SCHEDULE).map(|i| Gesture::new(1.0 + i as f64 * 1e-3, 1.5 + i as f64 * 1e-3, 0.04, 0.05, 1.0, breath)).collect();
+    let mut e = Engine::new(48000.0);
+    // a score 100 short of full
+    while e.score().room() > 100 {
+        let n = MAX_SCHEDULE.min(e.score().room() - 100);
+        e.schedule(&plan[..n], 0.03, false);
+    }
+    assert_eq!(e.score().dropped, 0);
+    let off = e.schedule(&plan, 0.03, false);
+    assert_eq!(e.score().room(), 0);
+    assert_eq!(e.score().dropped, (plan.len() - 100) as u64);
+    assert!(e.score().gestures()[GestureScore::CAPACITY - 100..].iter().zip(&plan).all(|(s, p)| s.t0 == p.t0 + off));
+    // a full score takes nothing more, and counts it
+    e.schedule(&plan[..10], 0.03, false);
+    assert_eq!(e.score().dropped, (plan.len() - 100 + 10) as u64);
+}

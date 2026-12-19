@@ -5,7 +5,7 @@
 import { create } from "zustand";
 import { inPlugin } from "../audio/pluginBridge.ts";
 import type { BodyMix } from "../wasm/types.ts";
-import { EnglishG2P, MandarinLexicon, finnishPhrases, turkishPhrases, type Lang, type Phrase } from "../wasm/engine.ts";
+import { EnglishG2P, MandarinLexicon, finnishPhrases, turkishPhrases, type DialectPreset, type Lang, type Phrase } from "../wasm/engine.ts";
 import { tokenizeIpa } from "../wasm/engine.ts";
 import { planPhrases, type Plan, type Segment } from "../wasm/engine.ts";
 import { engine } from "../audio/AudioEngine.ts";
@@ -58,6 +58,11 @@ export interface SpokenPlan {
 let current: SpokenPlan | null = null;
 /** the plan a stop cut short: its words are no longer being said */
 let cutId = -1;
+/**
+ * bumped by every stop by the player and every new request: text still waiting for audio or the
+ * dictionary then gives up (the audio rebuilt lighter isn't a stop: see `cutSpeech`)
+ */
+let speakToken = 0;
 const listeners = new Set<(p: SpokenPlan | null) => void>();
 engine.onPlanned((m) => {
   if (current && m.id === current.id) {
@@ -83,7 +88,7 @@ export function transcribe(phrases: { segments: Segment[]; intonation?: string }
   return phrases.map((p) => p.segments.map((s) => (s.stress === 1 ? "ˈ" : s.stress === 2 ? "ˌ" : "") + s.ipa + (s.wordEnd ? " " : "")).join("").trim() + (p.intonation === "question" ? "?" : "")).join(" | ");
 }
 
-export function speakPhrases(phrases: { segments: Segment[]; intonation?: "statement" | "question" | "flat"; pause?: number; words?: string[] }[], o: { body: BodyMix; rate: number; f0: number; englishSpeech?: boolean }): SpokenPlan {
+export function speakPhrases(phrases: { segments: Segment[]; intonation?: "statement" | "question" | "flat"; pause?: number; words?: string[] }[], o: { body: BodyMix; rate: number; f0: number; englishSpeech?: boolean; lang?: Lang }): SpokenPlan {
   const plan = planPhrases(phrases, { ...o, t0: 0 });
   const id = engine.schedule({ gestures: plan.gestures.map((g: Gesture) => ({ ...g, targets: { ...g.targets } })), segments: plan.segments, end: plan.end });
   current = { plan, offset: null, id, transcription: transcribe(phrases), words: wordSpans(phrases, plan) };
@@ -91,26 +96,46 @@ export function speakPhrases(phrases: { segments: Segment[]; intonation?: "state
   return current;
 }
 
-/** Say text: IPA, or words read as `lang` (English unless said). */
-export async function speakText(text: string, o: { ipa: boolean; lang?: Lang; body: BodyMix; rate: number; f0: number }): Promise<SpokenPlan | null> {
-  if (!text.trim()) return null;
+/**
+ * Say text: IPA, or words read as `lang` (English unless said), after `ready` (e.g. audio startup)
+ * resolves. Says nothing (null) if stopped meanwhile (the tab or the body changing) or asked to say
+ * something else; a rebuild of the audio done meanwhile doesn't stop it.
+ */
+export async function speakText(text: string, o: { ipa: boolean; lang?: Lang; dialect?: DialectPreset; body: BodyMix; rate: number; f0: number }, ready?: () => Promise<void>): Promise<SpokenPlan | null> {
+  const token = ++speakToken;
+  await ready?.();
+  if (token !== speakToken || !text.trim()) return null;
   let phrases: Phrase[];
   if (o.ipa) phrases = ipaToPhrases(text);
   else if (o.lang === "tr") phrases = turkishPhrases(text);
   else if (o.lang === "fi") phrases = finnishPhrases(text);
   else {
-    try {
-      await g2p.load();
-    } catch {
-      // dictionary unavailable: the letter-to-sound rules still work
+    if (o.lang !== "es") {
+      try {
+        await g2p.load();
+      } catch {
+        // dictionary unavailable: the letter-to-sound rules still work
+      }
     }
-    phrases = g2p.toPhrases(text);
+    // stopped or replaced while the dictionary loaded (the first time, a download)
+    if (token !== speakToken) return null;
+    phrases = g2p.toPhrases(text, o.lang ?? "en", o.dialect);
   }
   if (!phrases.length) return null;
-  return speakPhrases(phrases, { ...o, englishSpeech: o.ipa || (o.lang ?? "en") === "en" });
+  return speakPhrases(phrases, { ...o, englishSpeech: o.ipa || (o.lang ?? "en") === "en", lang: o.lang ?? "en" });
 }
 
+/** The player stops speech (Stop, the tab, the body): what is being said, and text still waiting. */
 export function stopSpeaking(): void {
+  speakToken++;
+  cutSpeech();
+}
+
+/**
+ * What the engine is saying ends, but text still waiting is said after all: the audio rebuilt
+ * lighter (an overloaded device) took the old engine's score, and the player stopped nothing.
+ */
+export function cutSpeech(): void {
   engine.stopSpeech();
   if (current) cutId = current.id;
 }

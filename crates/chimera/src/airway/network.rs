@@ -1507,6 +1507,8 @@ impl AirwayNetwork {
     /// Reset all acoustic state.
     pub fn reset(&mut self) {
         self.p.fill(0.0);
+        self.vol_src1.fill(0.0);
+        self.vol_src2.fill(0.0);
         self.u.fill(0.0);
         self.mom.fill(0.0);
         self.l_prev.fill(0.0);

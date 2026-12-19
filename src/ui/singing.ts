@@ -11,7 +11,7 @@ import { create } from "zustand";
 import { engine } from "../audio/AudioEngine.ts";
 import { inPlugin, setParam } from "../audio/pluginBridge.ts";
 import { g2p, zh } from "./speech.ts";
-import { hasHan, lyricsToSyllables, type Lang, type Syllable } from "../wasm/engine.ts";
+import { hasHan, lyricsToSyllables, type DialectPreset, type Lang, type Syllable } from "../wasm/engine.ts";
 import { planSong, planNoteOn, planNoteOff, planMelisma } from "../wasm/engine.ts";
 import { EXHALE_LABEL, STYLES, singerPreset } from "../wasm/engine.ts";
 import type { Gesture } from "../wasm/types.ts";
@@ -33,7 +33,7 @@ export const roll: { notes: RollNote[] } = { notes: [] };
 
 export const DEFAULT_LYRICS = "Hello there, I am a voice made of air.";
 /** the opening words in each language (choosing the other language swaps one for the other) */
-const DEFAULT_LYRICS_OF: Record<Lang, string> = { en: DEFAULT_LYRICS, tr: "Merhaba, ben havadan yapılmış bir sesim.", fi: "Hei, olen ilmasta tehty ääni." };
+const DEFAULT_LYRICS_OF: Record<Lang, string> = { en: DEFAULT_LYRICS, tr: "Merhaba, ben havadan yapılmış bir sesim.", es: "Hola, soy una voz hecha de aire.", fi: "Hei, olen ilmasta tehty ääni." };
 
 /** sung when the lyrics are empty */
 const AH: Syllable = { text: "ah", onset: [], nucleus: { ipa: "ɑ", stress: 1 }, coda: [], wordEnd: true, phraseEnd: false };
@@ -43,6 +43,7 @@ interface SingState {
   /** the language Latin-script words are read in: the lyrics here, and Speak's text (one setting
    *  for both, kept with the words; other scripts are read by their own) */
   lang: Lang;
+  dialect: DialectPreset;
   syllables: Syllable[];
   /** the syllable the next key sings */
   cursor: number;
@@ -94,6 +95,7 @@ interface SingState {
   at: number;
   setLyrics: (text: string) => void;
   setLang: (lang: Lang) => void;
+  setDialect: (dialect: DialectPreset) => void;
   setCursor: (i: number) => void;
   setVibrato: (cents: number) => void;
   setTune: (id: string) => void;
@@ -129,7 +131,7 @@ const unit = (x: unknown, d: number) => (typeof x === "number" && x >= 0 && x <=
 /** Open new web sessions on Solo. Keep saved overrides, including zeros on an older singer.
  *  The plugin gets its settings from the host project and has no singer presets. */
 function kept() {
-  const d = { lyrics: DEFAULT_LYRICS, lang: "en" as Lang, tune: TUNES[0].id, tempo: 1, key: 0, meter: 4, nasal: 0, lungs: 0, ...singerPreset(inPlugin ? "speech" : "solo") };
+  const d = { lyrics: DEFAULT_LYRICS, lang: "en" as Lang, dialect: "neutro" as DialectPreset, tune: TUNES[0].id, tempo: 1, key: 0, meter: 4, nasal: 0, lungs: 0, ...singerPreset(inPlugin ? "speech" : "solo") };
   if (inPlugin) return d;
   try {
     const k = JSON.parse(localStorage.getItem(KEPT) ?? "null") as Record<string, unknown> | null;
@@ -137,7 +139,8 @@ function kept() {
     const preset = singerPreset(typeof k.style === "string" && STYLES.includes(k.style) ? k.style : d.style);
     return {
       lyrics: typeof k.lyrics === "string" ? k.lyrics : d.lyrics,
-      lang: k.lang === "tr" || k.lang === "fi" ? k.lang : d.lang,
+      lang: k.lang === "tr" || k.lang === "es" || k.lang === "fi" ? k.lang : d.lang,
+      dialect: k.dialect === "rioplatense" || k.dialect === "castellano" ? k.dialect : d.dialect,
       tune: TUNES.some((t) => t.id === k.tune) ? (k.tune as string) : d.tune,
       tempo: typeof k.tempo === "number" && k.tempo >= 0.5 && k.tempo <= 1.5 ? k.tempo : d.tempo,
       key: typeof k.key === "number" && Math.abs(k.key) <= 12 ? Math.round(k.key) : d.key,
@@ -171,7 +174,7 @@ let ownWords: { lyrics: string; lang: Lang } | null = null;
 
 export const useSing = create<SingState>((set, get) => ({
   ...atLoad,
-  syllables: lyricsToSyllables(atLoad.lyrics, atLoad.lang),
+  syllables: lyricsToSyllables(atLoad.lyrics, atLoad.lang, atLoad.dialect),
   cursor: 0,
   vibrato: 35,
   playing: null,
@@ -184,7 +187,7 @@ export const useSing = create<SingState>((set, get) => ({
       return;
     }
     stopDemo();
-    set({ lyrics: text, syllables: lyricsToSyllables(text, get().lang), cursor: 0 });
+    set({ lyrics: text, syllables: lyricsToSyllables(text, get().lang, get().dialect), cursor: 0 });
     if (hasHan(text) && !zh.loaded) ensureDictionary();
   },
   setLang: (lang) => {
@@ -193,7 +196,12 @@ export const useSing = create<SingState>((set, get) => ({
     stopDemo();
     // the other language's opening words give way to this one's
     const lyrics = s.lyrics === DEFAULT_LYRICS_OF[s.lang] ? DEFAULT_LYRICS_OF[lang] : s.lyrics;
-    set({ lang, lyrics, syllables: lyricsToSyllables(lyrics, lang), cursor: 0 });
+    set({ lang, lyrics, syllables: lyricsToSyllables(lyrics, lang, get().dialect), cursor: 0 });
+  },
+  setDialect: (dialect) => {
+    const s = get();
+    stopDemo();
+    set({ dialect, syllables: lyricsToSyllables(s.lyrics, s.lang, dialect), cursor: 0 });
   },
   setCursor: (i) => {
     const index = Math.max(0, Math.min(i, Math.max(0, get().syllables.length - 1)));
@@ -203,6 +211,7 @@ export const useSing = create<SingState>((set, get) => ({
   setVibrato: (cents) => {
     set({ vibrato: cents });
     if (inPlugin) setParam("vibrato", cents);
+    else engine.setSungVibrato(cents);
   },
   setTune: (id) => {
     const words = TUNES.find((t) => t.id === id)?.lyrics;
@@ -270,7 +279,7 @@ export function ensureDictionary(): void {
   // a failed load leaves the rest working (letter-to-sound rules for English)
   void Promise.allSettled(needs).then(() => {
     const s = useSing.getState();
-    const syllables = lyricsToSyllables(s.lyrics, s.lang);
+    const syllables = lyricsToSyllables(s.lyrics, s.lang, s.dialect);
     useSing.setState({ syllables, cursor: Math.min(s.cursor, Math.max(0, syllables.length - 1)) });
   });
 }
@@ -514,8 +523,8 @@ export async function playTune(id: string, body: BodyMix, ready?: () => Promise<
   if (token !== demoToken) return false;
   const st = useSing.getState();
   // read again: the dictionary may have arrived since the words were typed
-  const own = lyricsToSyllables(st.lyrics, st.lang);
-  const words = own.length ? own : lyricsToSyllables(la(tune), st.lang);
+  const own = lyricsToSyllables(st.lyrics, st.lang, st.dialect);
+  const words = own.length ? own : lyricsToSyllables(la(tune), st.lang, st.dialect);
   const shift = tune.octave[nearestBody(body)] * 12 + st.key;
   // a demo song's own words, unedited: a syllable to each note as written (as `chimera render song`)
   const { notes, from } =

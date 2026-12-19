@@ -37,7 +37,7 @@ fn cdur(ipa: &str, body: BodyMix, k: f64) -> f64 {
 /// nasal codas); otherwise the phoneme's spoken length times `k`. Either is squeezed when a note is
 /// too short for it.
 fn consonants(segs: &[Segment], body: BodyMix, k: f64) -> Vec<Segment> {
-    segs.iter().map(|c| Segment { ipa: c.ipa.clone(), dur: Some(c.dur.unwrap_or_else(|| cdur(&c.ipa, body, k))), aspirated: c.aspirated, vot: c.vot, short_ramp: c.short_ramp, abduction_scale: c.abduction_scale, palatalized: c.palatalized, breathy: c.breathy, ..Default::default() }).collect()
+    segs.iter().map(|c| Segment { ipa: c.ipa.clone(), dur: Some(c.dur.unwrap_or_else(|| cdur(&c.ipa, body, k))), aspirated: c.aspirated, vot: c.vot, short_ramp: c.short_ramp, abduction_scale: c.abduction_scale, palatalized: c.palatalized, breathy: c.breathy, lateral_release: c.lateral_release, ..Default::default() }).collect()
 }
 
 /// A sung vowel (or one half of a diphthong) at the note's pitch, with the sound marks of the
@@ -186,25 +186,30 @@ fn push_sung_vibrato(a: f64, b: f64, depth: f64, late: f64, c: &VibratoCourse, o
     let full = start + ramp;
     let rout = if c.cut.is_some() { VIBRATO_FADE } else { 0.06 };
     let d = depth * c.style.depth * c.depth;
-    let vib = |x: f64| Targets::default().with(ControlKey::VIBRATO, x);
+    let vib = |t0, t1, rise, fall, amount| {
+        let targets = Targets::default().with(ControlKey::VIBRATO, d * amount);
+        let mut gesture = Gesture::new(t0, t1, rise, fall, 4.0, targets).label("vibrato");
+        gesture.vibrato_scale = Some(c.style.depth * c.depth * amount);
+        gesture
+    };
     if c.style != VibratoStyle::PLAIN {
         // The voice averages targets against a resting weight of 0.05. Ramping a lone
         // weight to 4 already gives 93% of its depth at the vowel onset (80 ms into
         // a 300 ms ramp). Crossfade from straight tone so the depth follows the ramp.
         // Ease that zero target in too, as the preceding vowel may still be vibrating.
-        out.push(Gesture::new(start, start, 0.06, ramp, 4.0, vib(0.0)).label("vibrato"));
+        out.push(vib(start, start, 0.06, ramp, 0.0));
     }
     let g = c.style.growth;
     if g > 0.0 && end > full {
         // growth: a crossfade from (1 − g) of the depth, as the bloom ends, to all of it at the end
-        out.push(Gesture::new(full, full, ramp, end - full, 4.0, vib(d * (1.0 - g))).label("vibrato"));
-        out.push(Gesture::new(end, end, end - full, rout, 4.0, vib(d)).label("vibrato"));
+        out.push(vib(full, full, ramp, end - full, 1.0 - g));
+        out.push(vib(end, end, end - full, rout, 1.0));
     } else {
-        out.push(Gesture::new(full, end, ramp, rout, 4.0, vib(d)).label("vibrato"));
+        out.push(vib(full, end, ramp, rout, 1.0));
     }
     if let Some(cut) = c.cut {
         // the wave crossfades to none over VIBRATO_FADE and stays off through the ornament
-        out.push(Gesture::new(cut, b, VIBRATO_FADE, 0.03, 4.0, vib(0.0)).label("vibrato"));
+        out.push(vib(cut, b, VIBRATO_FADE, 0.03, 0.0));
     }
     let (r, q) = (c.style.rate, c.style.quicken);
     if r != 1.0 || q > 0.0 {
@@ -1629,6 +1634,7 @@ pub struct LiveConsonant {
     pub short_ramp: Option<bool>,
     pub palatalized: Option<bool>,
     pub breathy: Option<bool>,
+    pub lateral_release: bool,
 }
 
 /// Consonants held inline.
@@ -1642,7 +1648,7 @@ impl Cluster {
     fn from_segments(segs: &[Segment]) -> Cluster {
         let mut c = Cluster::default();
         for (slot, s) in c.cs.iter_mut().zip(segs) {
-            *slot = LiveConsonant { ipa: Label::new(&s.ipa), dur: s.dur, aspirated: s.aspirated, vot: s.vot, short_ramp: s.short_ramp, palatalized: s.palatalized, breathy: s.breathy };
+            *slot = LiveConsonant { ipa: Label::new(&s.ipa), dur: s.dur, aspirated: s.aspirated, vot: s.vot, short_ramp: s.short_ramp, palatalized: s.palatalized, breathy: s.breathy, lateral_release: s.lateral_release };
             c.n += 1;
         }
         c
@@ -1723,7 +1729,7 @@ type LiveSegments<'a> = SmallVec<[TimedSegment<'a>; super::planner::INLINE_SEGME
 fn push_consonants<'a>(out: &mut LiveSegments<'a>, c: &'a Cluster, body: BodyMix, k: f64) {
     for c in c.iter() {
         let ipa = c.ipa.as_str();
-        out.push(TimedSegment { ipa, dur: c.dur.unwrap_or_else(|| cdur(ipa, body, k)), aspirated: c.aspirated, vot: c.vot, short_ramp: c.short_ramp, palatalized: c.palatalized, breathy: c.breathy, ..Default::default() });
+        out.push(TimedSegment { ipa, dur: c.dur.unwrap_or_else(|| cdur(ipa, body, k)), aspirated: c.aspirated, vot: c.vot, short_ramp: c.short_ramp, palatalized: c.palatalized, breathy: c.breathy, lateral_release: c.lateral_release, ..Default::default() });
     }
 }
 
@@ -1862,6 +1868,15 @@ pub struct NoteOnOptions {
     pub vibrato_shape: f64,
 }
 
+/// Live vowels have a single depth factor throughout the hold.
+fn keep_live_vibrato_shape(gestures: &mut [Gesture], style: VibratoStyle) {
+    if style.depth != 1.0 {
+        for g in gestures.iter_mut().filter(|g| g.targets.has(ControlKey::VIBRATO)) {
+            g.vibrato_scale = Some(style.depth);
+        }
+    }
+}
+
 /// [`plan_note_on_into`] over a [`Syllable`].
 pub fn plan_note_on(syl: &Syllable, midi: f64, o: &NoteOnOptions) -> Vec<Gesture> {
     let mut out = Vec::new();
@@ -1880,6 +1895,7 @@ pub fn plan_note_on(syl: &Syllable, midi: f64, o: &NoteOnOptions) -> Vec<Gesture
         vibrato_rate: v.rate,
     };
     plan_note_on_into(&syl.into(), midi, &live, &mut out);
+    keep_live_vibrato_shape(&mut out, v);
     out
 }
 
@@ -1906,6 +1922,7 @@ pub fn plan_melisma(midi: f64, o: &MelismaOptions) -> Vec<Gesture> {
     let v = shaped_vibrato_style(&o.style, o.vibrato_shape);
     let vibrato = if v == VibratoStyle::PLAIN { o.vibrato } else { o.vibrato * v.depth };
     plan_melisma_into(midi, &LiveMelisma { vibrato, tag: o.tag, register: o.register, passaggio: passaggio(o.body, &o.style), vibrato_rate: v.rate }, &mut out);
+    keep_live_vibrato_shape(&mut out, v);
     out
 }
 

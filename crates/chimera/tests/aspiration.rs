@@ -23,6 +23,44 @@ fn ipa_marks_set_aspiration() {
     assert_eq!(a, [Some(true), Some(false), None, Some(true)]);
 }
 
+/// A following ʰ overrides an explicit ˭: `p˭ʰˈa` is `pʰˈa` and gets main's +20 ms repay.
+#[test]
+fn aspirated_mark_clears_an_unaspirated_vot() {
+    let segs = tokenize_ipa("p˭ʰˈa");
+    assert_eq!(segs[0].aspirated, Some(true));
+    assert_eq!(segs[0].vot, None);
+    let vowel = |text: &str| {
+        let plan = plan_utterance(&tokenize_ipa(text), &PlanOptions { body: BodyMix::MALE, ..Default::default() });
+        let a = plan.segments.iter().find(|s| s.ipa == "a").unwrap();
+        a.t1 - a.t0
+    };
+    assert!((vowel("p˭ʰˈa") - vowel("pʰˈa")).abs() < 1e-9);
+}
+
+/// The +20 ms repay after a voiceless stop is main's rule outside the Spanish path: a JSON segment
+/// with `aspirated: false` and no `vot` keeps it in English, Turkish and Finnish, while Spanish
+/// alone withholds it. An explicit IPA ˭ keeps it everywhere.
+#[test]
+fn unaspirated_json_stop_repays_outside_the_spanish_path() {
+    use chimera::phonetics::syllables::Lang;
+    let pair = |aspirated, vot| vec![
+        Segment { aspirated, vot, ..Segment::new("p") },
+        Segment { stress: Some(1), ..Segment::new("a") },
+    ];
+    let vowel = |segs: &[Segment], lang: Lang| {
+        let plan = plan_utterance(segs, &PlanOptions { body: BodyMix::MALE, lang, ..Default::default() });
+        let a = plan.segments.iter().find(|s| s.ipa == "a").unwrap();
+        a.t1 - a.t0
+    };
+    let main_pair = pair(None, None);
+    for lang in [Lang::En, Lang::Tr, Lang::Fi] {
+        assert_eq!(vowel(&pair(Some(false), None), lang), vowel(&main_pair, lang), "{lang:?}");
+    }
+    // Spanish: the front end's unaspirated stop withholds the repay; explicit IPA ˭ keeps it
+    assert!((vowel(&main_pair, Lang::En) - vowel(&pair(Some(false), None), Lang::Es) - 0.02).abs() < 1e-9);
+    assert_eq!(vowel(&pair(Some(false), Some(0.0)), Lang::Es), vowel(&main_pair, Lang::En));
+}
+
 #[test]
 fn the_front_end_overrides_the_english_rule() {
     // English's rule: "pa" aspirated, "spa" not

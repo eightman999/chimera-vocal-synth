@@ -8,6 +8,7 @@
 
 use super::Segment;
 use super::inventory::Manner;
+use super::syllables::Lang;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -16,7 +17,11 @@ use std::collections::BTreeMap;
 const BETWEEN_STOPS_MIN_MS: f64 = 100.0;
 
 /// Klatt's inherent / minimum durations (ms).
-fn table(ipa: &str) -> Option<(f64, f64)> {
+fn table(ipa: &str, lang: Lang) -> Option<(f64, f64)> {
+    if ipa == "oi" {
+        // Spanish shortens its shared-IPA `oi`; Finnish and the other front ends keep 230/120.
+        return Some(if lang == Lang::Es { (180.0, 80.0) } else { (230.0, 120.0) });
+    }
     Some(match ipa {
         // vowels
         "i" => (155.0, 55.0),
@@ -47,6 +52,13 @@ fn table(ipa: &str) -> Option<(f64, f64)> {
         "aɪ" => (250.0, 150.0),
         "aʊ" => (240.0, 100.0),
         "ɔɪ" => (280.0, 150.0),
+        // Spanish falling diphthongs (shorter than their English counterparts)
+        "ai" => (180.0, 80.0),
+        "au" => (180.0, 80.0),
+        "ei" => (180.0, 80.0),
+        "eu" => (180.0, 80.0),
+        "ou" => (180.0, 80.0),
+        "ui" => (180.0, 80.0),
         "ɨ" => (110.0, 40.0),
         // Turkish vowels outside Klatt's table, by their nearest English kin: /y/ high like /i/,
         // /ø/ mid like /e/, /ɯ/ high and short like /ɪ/ (without them they fell back to 80 ms
@@ -54,8 +66,9 @@ fn table(ipa: &str) -> Option<(f64, f64)> {
         "y" => (155.0, 55.0),
         "ø" => (190.0, 70.0),
         "ɯ" => (135.0, 40.0),
-        // Finnish diphthongs (shared duration before `plan_timed` splits them 55/45 in speech)
-        "ie" | "ʊɔ" | "yœ" | "ɑ̠i" | "ɑ̠u̝" | "oi" | "ou̝" | "æ̞i" | "œi" | "u̝i" | "yi" | "æ̞y" | "œy" | "eu̝" | "iu̝" | "ey" | "iy" => (230.0, 120.0),
+        // Finnish diphthongs (shared duration before `plan_timed` splits them 55/45 in speech);
+        // `oi` was handled per language above.
+        "ie" | "ʊɔ" | "yœ" | "ɑ̠i" | "ɑ̠u̝" | "ou̝" | "æ̞i" | "œi" | "u̝i" | "yi" | "æ̞y" | "œy" | "eu̝" | "iu̝" | "ey" | "iy" => (230.0, 120.0),
         // consonants
         "p" => (85.0, 50.0),
         "t" | "t̪" => (75.0, 50.0),
@@ -96,7 +109,12 @@ const NUCLEUS_VOWEL_MIN: f64 = 0.04;
 
 /// Klatt's inherent and minimum duration (ms) of a phoneme, if the table has it.
 pub fn inherent_ms(ipa: &str) -> Option<(f64, f64)> {
-    table(ipa)
+    table(ipa, Lang::En)
+}
+
+/// Klatt's inherent and minimum duration (ms) for `lang`, if the table has it.
+pub fn inherent_ms_lang(ipa: &str, lang: Lang) -> Option<(f64, f64)> {
+    table(ipa, lang)
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -110,14 +128,26 @@ pub struct SegInfo {
     /// fallback inherent duration (s) for phonemes outside the table
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dur: Option<f64>,
+    /// the segment's aspiration as its front end decided it (None: the planner's English default)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub aspirated: Option<bool>,
+    /// voice-onset time; `Some(0.0)` marks an explicitly typed unaspirated IPA `˭` (distinct from a
+    /// front end that is merely unaspirated, e.g. Spanish `aspirated == Some(false)` with no `vot`)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vot: Option<f64>,
 }
 
 /// Durations (s) for one phrase of segments (explicit `dur` values are kept).
 pub fn klatt_durations(segs: &[Segment], info: impl Fn(&Segment) -> SegInfo) -> Vec<f64> {
-    speech_durations(segs, info, false)
+    klatt_durations_lang(segs, info, Lang::En)
 }
 
-pub(super) fn speech_durations(segs: &[Segment], info: impl Fn(&Segment) -> SegInfo, english_speech: bool) -> Vec<f64> {
+/// Durations (s), selecting language-specific entries such as shared-IPA `oi`.
+pub fn klatt_durations_lang(segs: &[Segment], info: impl Fn(&Segment) -> SegInfo, lang: Lang) -> Vec<f64> {
+    speech_durations(segs, info, false, lang)
+}
+
+pub(super) fn speech_durations(segs: &[Segment], info: impl Fn(&Segment) -> SegInfo, english_speech: bool, lang: Lang) -> Vec<f64> {
     let n = segs.len();
     let inf: Vec<SegInfo> = segs.iter().map(info).collect();
     // words: index ranges split after wordEnd
@@ -130,9 +160,13 @@ pub(super) fn speech_durations(segs: &[Segment], info: impl Fn(&Segment) -> SegI
         word[i] = word_start.len() - 1;
     }
     let mut vowels_in_word: BTreeMap<usize, usize> = BTreeMap::new();
+    // each word's last vowel: a vowel before it isn't the word's final syllable (found once, not by
+    // scanning to the word's end from every vowel, which made one long word quadratic, #244)
+    let mut last_vowel_in_word = vec![usize::MAX; word_start.len()];
     for i in 0..n {
         if inf[i].vowel {
             *vowels_in_word.entry(word[i]).or_insert(0) += 1;
+            last_vowel_in_word[word[i]] = i;
         }
     }
     let mut last_vowel: isize = -1;
@@ -150,19 +184,12 @@ pub(super) fn speech_durations(segs: &[Segment], info: impl Fn(&Segment) -> SegI
                 return d;
             }
             let fallback = inf[i].dur.unwrap_or(0.08);
-            let (inh0, min0) = table(&s.ipa).unwrap_or((1000.0 * fallback, 600.0 * fallback));
+            let (inh0, min0) = table(&s.ipa, lang).unwrap_or((1000.0 * fallback, 600.0 * fallback));
             let (inh, mut min, mut p) = (inh0, min0, 1.0f64);
             if inf[i].vowel {
                 let stress = s.stress.unwrap_or(0);
                 let final_syl = i as isize == last_vowel;
-                let mut word_final_syl = true;
-                let mut k = i + 1;
-                while k < n && word[k] == word[i] {
-                    if inf[k].vowel {
-                        word_final_syl = false;
-                    }
-                    k += 1;
-                }
+                let word_final_syl = last_vowel_in_word[word[i]] == i;
                 if final_syl {
                     p *= 1.4; // clause-final lengthening
                 } else {
@@ -202,7 +229,16 @@ pub(super) fn speech_durations(segs: &[Segment], info: impl Fn(&Segment) -> SegI
                 let mut d = min + (inh - min) * p;
                 // aspiration after a voiceless stop eats into a stressed vowel's onset: give it back
                 let pv = if i > 0 { Some(inf[i - 1]) } else { None };
-                if stress > 0 && pv.is_some_and(|pv| pv.manner == Some(Manner::Stop) && pv.voiced != Some(true)) {
+                // +20 ms repay after a voiceless stop, as main has. Spanish is its own path: a
+                // Spanish-unaspirated stop (`aspirated == Some(false)`, no `vot`) takes nothing
+                // and repays nothing, while an explicit IPA `˭` (`vot == Some(0.0)`) keeps main's
+                // +20 ms. Every other language, and any JSON segment written before this rule
+                // (English, Turkish, Finnish, Mandarin), keeps the unconditional repay.
+                if stress > 0
+                    && pv.is_some_and(|pv| pv.manner == Some(Manner::Stop)
+                        && pv.voiced != Some(true)
+                        && (lang != Lang::Es || pv.aspirated != Some(false) || pv.vot == Some(0.0)))
+                {
                     d += 20.0;
                 }
                 // Leave a short English nucleus room to voice between the preceding release

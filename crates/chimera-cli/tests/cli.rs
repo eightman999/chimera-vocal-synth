@@ -566,3 +566,100 @@ fn render_notes_tele_records_the_live_telemetry_without_changing_the_sound() {
     let a_lip = artic["frames"][96][lip].as_f64().unwrap(); // 0.96 s = 60 tele hops
     assert!((at(60, 12 + lip) as f64 - a_lip).abs() < 1e-3, "lipAp {} vs {a_lip}", at(60, 12 + lip));
 }
+
+#[test]
+fn the_cli_reads_spanish_lyrics_in_three_dialects() {
+    let castellano: serde_json::Value = serde_json::from_str(&chimera(&[
+        "syllables", "Córdoba higuera crecí", "es", "--dialect", "castellano",
+    ])).unwrap();
+    let texts: Vec<&str> = castellano.as_array().unwrap().iter().map(|s| s["text"].as_str().unwrap()).collect();
+    assert_eq!(texts, ["Cór", "do", "ba", "hi", "gue", "ra", "cre", "cí"]);
+
+    let phones: Vec<String> = castellano.as_array().unwrap().iter().map(|s| {
+        let mut out = String::new();
+        for p in s["onset"].as_array().unwrap().iter().chain(std::iter::once(&s["nucleus"])).chain(s["coda"].as_array().unwrap()) {
+            out.push_str(p["ipa"].as_str().unwrap());
+        }
+        out
+    }).collect();
+    assert!(phones.join("").contains("θ"));
+
+    let rioplatense: serde_json::Value = serde_json::from_str(&chimera(&[
+        "syllables", "lluvia mayo mismo", "es", "--dialect", "rioplatense",
+    ])).unwrap();
+    let rioplatense_text = rioplatense.to_string();
+    assert!(rioplatense_text.contains("ʃ"), "{rioplatense_text}");
+    assert!(rioplatense_text.contains("h"), "{rioplatense_text}");
+
+    let melody = tmp("melody-es.json");
+    let j = serde_json::json!({
+        "bpm": 120,
+        "lang": "es",
+        "dialect": "castellano",
+        "lyrics": "Córdoba higuera crecí",
+        "notes": [[60,1],[62,1],[64,1],[65,1],[64,1],[62,1],[60,1],[62,1]],
+    });
+    std::fs::write(&melody, j.to_string()).unwrap();
+    let stem = tmp("notes-es");
+    let stdout = chimera(&["render", "notes", &melody, &stem, "male"]);
+    assert!(stdout.contains("8 notes"), "{stdout}");
+    assert!(std::fs::read(format!("{stem}.wav")).unwrap().starts_with(b"RIFF"));
+
+    let stem = tmp("speak-es");
+    let stdout = chimera(&["render", "spanish", &stem, "La guerra en la tierra del país.", "male", "--dialect", "castellano"]);
+    assert!(stdout.contains("wrote"), "{stdout}");
+    assert!(std::fs::read(format!("{stem}.wav")).unwrap().starts_with(b"RIFF"));
+}
+
+/// Precomputed syllables already carry their sounds, so `lang` and `dialect` are lyrics-only.
+/// Main read neither; a file with `"lang": "ko"` (or null) renders there and must render here.
+#[test]
+fn render_notes_reads_lang_and_dialect_only_for_lyrics() {
+    let syllables = serde_json::json!([{ "text": "na", "onset": [{ "ipa": "n" }], "nucleus": { "ipa": "a" }, "coda": [] }]);
+    for (name, lang) in [("ko", serde_json::json!("ko")), ("null", serde_json::Value::Null)] {
+        let melody = tmp(&format!("melody-syllables-{name}.json"));
+        let j = serde_json::json!({
+            "bpm": 120, "t0": 0, "lang": lang, "dialect": "us",
+            "notes": [[60, 1]], "syllables": syllables,
+        });
+        std::fs::write(&melody, j.to_string()).unwrap();
+        let stdout = chimera(&["render", "notes", &melody, &tmp(&format!("notes-syllables-{name}")), "male"]);
+        assert!(stdout.contains("1 notes"), "{name}: {stdout}");
+    }
+
+    // an English notes file may carry "dialect": "us"; it renders as on main
+    let melody = tmp("melody-en-dialect.json");
+    std::fs::write(&melody, r#"{"bpm": 120, "t0": 0, "lang": "en", "dialect": "us", "lyrics": "hello", "notes": [[60, 1], [62, 1]]}"#).unwrap();
+    let stdout = chimera(&["render", "notes", &melody, &tmp("notes-en-dialect"), "male"]);
+    assert!(stdout.contains("2 notes"), "{stdout}");
+}
+
+/// The lyrics are the first positional and may themselves be "--dialect": only the option
+/// arguments are scanned for the flag, as on main, where no scan exists.
+#[test]
+fn syllables_flag_scan_skips_the_lyrics_argument() {
+    let syl: serde_json::Value = serde_json::from_str(&chimera(&["syllables", "--dialect", "en"])).unwrap();
+    let texts: Vec<&str> = syl.as_array().unwrap().iter().map(|s| s["text"].as_str().unwrap()).collect();
+    assert_eq!(texts[0], "dialect");
+
+    // a dialect is Spanish: with no language positional the flag may come right after the lyrics
+    let with_flag: serde_json::Value =
+        serde_json::from_str(&chimera(&["syllables", "caza", "--dialect", "castellano"])).unwrap();
+    let with_lang: serde_json::Value =
+        serde_json::from_str(&chimera(&["syllables", "caza", "es", "--dialect", "castellano"])).unwrap();
+    assert_eq!(with_flag, with_lang);
+    assert!(with_flag.to_string().contains("θ"), "{with_flag}");
+    let neutro: serde_json::Value = serde_json::from_str(&chimera(&["syllables", "caza", "es"])).unwrap();
+    assert!(!neutro.to_string().contains("θ"), "{neutro}");
+
+    // a dialect applies only to Spanish; en/tr/fi ignore the flag (and its value), it is not an error
+    let en_with_junk: serde_json::Value =
+        serde_json::from_str(&chimera(&["syllables", "caza", "en", "--dialect", "junk"])).unwrap();
+    let en_plain: serde_json::Value = serde_json::from_str(&chimera(&["syllables", "caza", "en"])).unwrap();
+    assert_eq!(en_with_junk, en_plain);
+    let fi_plain: serde_json::Value = serde_json::from_str(&chimera(&["syllables", "caza", "fi"])).unwrap();
+    let fi_flag: serde_json::Value = serde_json::from_str(&chimera(&["syllables", "caza", "fi", "--dialect", "castellano"])).unwrap();
+    assert_eq!(fi_flag, fi_plain);
+    let en_trailing: serde_json::Value = serde_json::from_str(&chimera(&["syllables", "caza", "en", "--dialect"])).unwrap();
+    assert_eq!(en_trailing, en_plain);
+}

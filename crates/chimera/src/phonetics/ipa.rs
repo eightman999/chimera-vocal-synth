@@ -193,6 +193,9 @@ fn tokenize(input: &str, gaps: &mut Gaps) -> Vec<Segment> {
         if ch == 'ʰ' || ch == '˭' {
             if let Some(last) = out.last_mut() {
                 last.aspirated = Some(ch == 'ʰ');
+                // explicit IPA ˭ marks an unaspirated stop that still gets main's +20 ms vowel
+                // compensation; a following ʰ overrides it (p˭ʰˈa is pʰˈa), so `vot` is cleared.
+                last.vot = if ch == '˭' { Some(0.0) } else { None };
             }
             i += 1;
             continue;

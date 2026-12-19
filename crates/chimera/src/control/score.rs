@@ -232,11 +232,14 @@ pub struct Gesture {
     /// open-ended gestures (a sung note held until its key is released) end via release(tag)
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tag: Option<f64>,
+    /// Multiplier on a live vibrato depth edit. Keep it even when the initial depth is zero.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vibrato_scale: Option<f64>,
 }
 
 impl Gesture {
     pub fn new(t0: f64, t1: f64, ramp_in: f64, ramp_out: f64, strength: f64, targets: Targets) -> Gesture {
-        Gesture { t0, t1, ramp_in, ramp_out, strength, targets, speed: None, release_hold: None, label: None, tag: None }
+        Gesture { t0, t1, ramp_in, ramp_out, strength, targets, speed: None, release_hold: None, label: None, tag: None, vibrato_scale: None }
     }
     pub fn label(mut self, l: &str) -> Self {
         self.label = Some(Label::new(l));
@@ -300,7 +303,7 @@ pub struct GestureScore {
     gestures: Vec<Gesture>,
     /// end time of the latest gesture (s)
     pub end: f64,
-    /// gestures refused because the score was full
+    /// gestures refused: the score was full, or they were past what one schedule takes
     pub dropped: u64,
 }
 
@@ -333,6 +336,17 @@ impl GestureScore {
         }
     }
 
+    /// Gestures `add` takes before it drops.
+    pub fn room(&self) -> usize {
+        Self::CAPACITY - self.gestures.len()
+    }
+
+    /// Count `n` gestures as dropped without looking at them: a plan's rest, past the room or past
+    /// what one schedule takes.
+    pub fn refuse(&mut self, n: usize) {
+        self.dropped += n as u64;
+    }
+
     pub fn clear(&mut self) {
         self.gestures.clear();
         self.end = 0.0;
@@ -362,6 +376,13 @@ impl GestureScore {
             end = js_max(end, g.end());
         }
         self.end = end;
+    }
+
+    /// Change the base depth (cents) without flattening the singer's attack, growth or fade.
+    pub fn set_vibrato(&mut self, cents: f64) {
+        for g in self.gestures.iter_mut().filter(|g| g.targets.has(ControlKey::VIBRATO)) {
+            g.targets.set(ControlKey::VIBRATO, cents * g.vibrato_scale.unwrap_or(1.0));
+        }
     }
 
     /// Drop gestures that have fully finished before time t.
