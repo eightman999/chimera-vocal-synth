@@ -12,6 +12,10 @@ use crate::anatomy::human::{ArticKey, N_ARTIC};
 use crate::math::{PI, acos, cos, js_max, js_min};
 use serde::{Deserialize, Serialize};
 
+/// The fixed zero side of a sung vibrato crossfade. The label travels with the gesture through
+/// the worklet, where a depth edit must distinguish this from a note initially set to zero.
+pub(crate) const STRAIGHT_TONE_LABEL: &str = "straight tone";
+
 /// Non-articulator control channels a gesture may drive.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[repr(u8)]
@@ -365,10 +369,12 @@ impl GestureScore {
         self.end = end;
     }
 
-    /// Give every vibrato gesture already scheduled a new depth (cents): the plans bake it in.
+    /// Change the scheduled vibrato depth (cents), leaving straight attacks at zero.
     pub fn set_vibrato(&mut self, cents: f64) {
         for g in self.gestures.iter_mut().filter(|g| g.targets.has(ControlKey::VIBRATO)) {
-            g.targets.set(ControlKey::VIBRATO, cents);
+            if g.label_str() != STRAIGHT_TONE_LABEL {
+                g.targets.set(ControlKey::VIBRATO, cents);
+            }
         }
     }
 

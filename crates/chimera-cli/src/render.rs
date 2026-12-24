@@ -588,7 +588,7 @@ fn render_tracked(v: &mut HumanVoice, out: &mut [f32], artic: bool, tele: bool) 
     Ok((frames, rec))
 }
 
-/// A melody from a JSON file: `{"bpm", "lyrics", "notes": [[midi, beats], ...], "vibrato"?}`.
+/// A melody from a JSON file: `{"bpm", "lyrics", "notes": [[midi, beats], ...], "vibrato"?, "vibratoBloom"?}`.
 /// One lyric syllable per sounding note; a note with midi <= 0 is a rest, which splits the
 /// melody into phrases planned separately on one voice.
 /// `render notes <in.json> <out> [body] [--artic tracks.json] [--tele voice.tele]`: `--artic` also
@@ -620,6 +620,10 @@ pub fn notes(ctx: &Ctx, a: &[String]) -> Result<(), String> {
     let j: serde_json::Value = serde_json::from_str(&text).map_err(|e| format!("{input}: {e}"))?;
     let bpm = j["bpm"].as_f64().ok_or("bpm missing")?;
     let vibrato = j["vibrato"].as_f64().unwrap_or(35.0);
+    let vibrato_bloom = match j.get("vibratoBloom") {
+        None => false,
+        Some(v) => v.as_bool().ok_or("vibratoBloom must be a boolean")?,
+    };
     let raw: Vec<[f64; 2]> = serde_json::from_value(j["notes"].clone()).map_err(|e| format!("notes: {e}"))?;
     // "syllables" sing what a language front end wrote; otherwise the lyrics go through the front
     // ends, Latin script read as "lang" ("en", the default, "tr" or "es"), with "dialect" for Spanish
@@ -666,7 +670,7 @@ pub fn notes(ctx: &Ctx, a: &[String]) -> Result<(), String> {
         if phrase.is_empty() {
             return;
         }
-        let plan = plan_song(phrase, &SongOptions { body: body_name.into(), bpm, t0: start, vibrato, ..Default::default() });
+        let plan = plan_song(phrase, &SongOptions { body: body_name.into(), bpm, t0: start, vibrato, vibrato_bloom });
         v.schedule(&plan.gestures);
         *end = js_max(*end, plan.end);
         phrase.clear();

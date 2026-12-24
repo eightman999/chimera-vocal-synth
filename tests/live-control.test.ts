@@ -6,7 +6,7 @@
  * keyboards/channels end only when the last one lets go. (Tagged releases: crates/chimera/tests/live_control.rs.)
  */
 import { describe, expect, test } from "bun:test";
-import { wasmModule } from "./harness.ts";
+import { initEngine, wasmModule } from "./harness.ts";
 import { fromUtf8 } from "../src/wasm/wire.ts";
 
 describe("worklet ordering", () => {
@@ -26,7 +26,7 @@ describe("worklet ordering", () => {
     const block = () => p.process([], [[new Float32Array(128)]]);
     // the processor's engine, for inspection
     const { x, h } = p as unknown as { x: Record<string, (...a: number[]) => number> & { memory: WebAssembly.Memory }; h: number };
-    const score = (): { t0: number }[] => {
+    const score = (): { t0: number; targets: { vibrato?: number } }[] => {
       x.engine_score_json(h);
       return JSON.parse(fromUtf8(new Uint8Array(x.memory.buffer, x.chimera_result_ptr(), x.chimera_result_len())));
     };
@@ -101,7 +101,25 @@ describe("worklet ordering", () => {
     send({ type: "schedule", gestures: long.map((g) => ({ ...g, targets: { breath: 1, vibrato: 20 } })), segments: [], end: 11, id: 33, replace: true });
     send({ type: "sungVibrato", cents: 80 });
     sizes();
-    expect(new Set((score() as unknown as { targets: { vibrato: number } }[]).map((g) => g.targets.vibrato))).toEqual(new Set([80]));
+    expect(new Set(score().map((g) => g.targets.vibrato))).toEqual(new Set([80]));
+
+    // A tied vowel has one rise. Put it beyond the first piece so a depth edit from zero
+    // has to survive both the wire format and the delayed scheduling of the rest.
+    await initEngine();
+    const { lyricsToSyllables, planSong } = await import("../src/wasm/engine.ts");
+    const [syl] = lyricsToSyllables("あ");
+    const note = { syl, midi: 57, beats: 0.25 };
+    const tied = [note, { ...note, syl: { ...syl, melisma: true } }];
+    const opts = { body: MALE, bpm: 60, t0: 0.3, vibrato: 0 };
+    const depths = (gs: { targets: { vibrato?: number } }[]) => gs.flatMap((g) => g.targets.vibrato ?? []);
+    expect(depths(planSong(tied, opts).gestures)).toEqual([]); // two short notes by default
+    const bloom = { ...opts, vibratoBloom: true };
+    expect(depths(planSong([note], bloom).gestures)).toEqual([]);
+    const plan = planSong(tied, bloom);
+    send({ type: "schedule", gestures: [...big, ...plan.gestures], segments: [], end: 6, id: 34, replace: true });
+    send({ type: "sungVibrato", cents: 60 });
+    sizes();
+    expect(depths(score())).toEqual([0, 60]);
     expect(posted.filter((m) => m.type === "error")).toEqual([]);
   });
 });

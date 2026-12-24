@@ -6,7 +6,7 @@
 //!  - A closing rhyme (`Syllable::closing`, Mandarin's) ends in one movement: its off-glide or its
 //!    nasal coda is where the vowel ends up at the end of the note, not a part held after it.
 //!  - A melisma ("-") carries the vowel onto further notes; the coda waits for the last of them.
-//!  - Vibrato blooms a quarter of a second into a held vowel.
+//!  - With `vibrato_bloom`, a held vowel starts straight and vibrato grows into the note.
 //!
 //! Live playing uses open-ended notes: a key press sings the onset and starts a vowel that lasts
 //! until the key is released (tagged gestures, ended with GestureScore.release), and the release
@@ -20,7 +20,7 @@ use super::inventory::phoneme;
 use crate::anatomy::human::{ArticKey, BodyMix};
 use super::planner::{EXHALE_LABEL, PlanOptions, TimedSegment, held_vowel, offglide, onglide, plan_timed, plan_utterance, vowel_artic};
 use super::{Bend, Edge, Intonation, Plan, PlannedSegment, Segment, Syllable};
-use crate::control::score::{ControlKey, Gesture, Label, Targets};
+use crate::control::score::{ControlKey, Gesture, Label, STRAIGHT_TONE_LABEL, Targets};
 use crate::math::{js_max, js_min};
 use serde::{Deserialize, Serialize};
 use smallvec::SmallVec;
@@ -142,6 +142,30 @@ pub struct SongOptions {
     pub t0: f64,
     /// vibrato depth (cents) on held vowels
     pub vibrato: f64,
+    /// Start held vowels straight and fade in the depth after 220 ms. Off by default.
+    #[serde(default)]
+    pub vibrato_bloom: bool,
+}
+
+fn song_vibrato(a: f64, b: f64, next: Option<f64>, o: &SongOptions, out: &mut Vec<Gesture>) {
+    let mut wave = vibrato_gesture(a, b, o.vibrato, None);
+    if o.vibrato_bloom {
+        // A lone target ramps its weight against a resting weight of only 0.05,
+        // so it already gives 93% of the depth at the beat. Crossfade from zero
+        // instead, using the old 220 ms arrival as the start of the rise.
+        let start = wave.t0;
+        wave.ramp_in = js_min(wave.ramp_in, 0.5 * (b - start));
+        wave.t0 += wave.ramp_in;
+        let straight = Targets::default().with(ControlKey::VIBRATO, 0.0);
+        out.push(Gesture::new(a, start, wave.ramp_out, wave.ramp_in, wave.strength, straight).label(STRAIGHT_TONE_LABEL));
+        // On adjoining vowels, finish the release by the next attack. Leave
+        // room for the rise even on a vowel just over the 300 ms cutoff.
+        if let Some(t) = next {
+            wave.ramp_out = js_min(wave.ramp_out, b - wave.t0);
+            wave.t1 = js_min(b, t - wave.ramp_out);
+        }
+    }
+    out.push(wave);
 }
 
 /// A bend's blending strength against the note's own pitch (6): it wins while it lasts.
@@ -338,7 +362,14 @@ pub fn plan_song(notes: &[SungNote], o: &SongOptions) -> Plan {
                 }
             }
             segs.extend(coda);
-            vowel_spans.push((starts[k], starts[k] + vdur));
+            // A same-pitch continuation holds one vowel, including across two short notes.
+            if o.vibrato_bloom && k > i && melisma(&n.syl) && n.midi == notes[k - 1].midi
+                && let Some((_, end)) = vowel_spans.last_mut()
+            {
+                *end = starts[k] + vdur;
+            } else {
+                vowel_spans.push((starts[k], starts[k] + vdur));
+            }
             // bends shape their syllable's first note (a melisma continues at the written pitches)
             if !n.syl.pitch.is_empty() && !melisma(&n.syl) {
                 bend_spans.push((k, starts[k], starts[k] + vdur));
@@ -399,9 +430,11 @@ pub fn plan_song(notes: &[SungNote], o: &SongOptions) -> Plan {
                 gestures.push(Gesture::new(t - 0.03, t + held, 0.02, release, 40.0, hold).label("coda held"));
                 gestures.push(Gesture::new(t - 0.03, t + velum, 0.02, 0.05, 4.0, Targets::default().with(ArticKey::Velum, 0.45)).label("velum"));
             }
-            for (a, b) in vowel_spans {
+            let mut spans = vowel_spans.into_iter().peekable();
+            while let Some((a, b)) = spans.next() {
                 if b - a > 0.3 {
-                    gestures.push(vibrato_gesture(a, b, o.vibrato, None));
+                    let next = spans.peek().map(|&(t, _)| t);
+                    song_vibrato(a, b, next, o, &mut gestures);
                 }
             }
             end = js_max(end, plan.end);

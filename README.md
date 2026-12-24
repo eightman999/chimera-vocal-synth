@@ -104,6 +104,11 @@ bun tools/spectrogram.ts in.wav out.png
 bun tools/musicxml-to-notes.ts score.mxl P1 --out p1.json   # a score's part → `render notes` melody
 ```
 
+In a `render notes` JSON file or the options to `planSong`, set `"vibratoBloom": true`
+to start a held vowel straight. After 220 ms the vibrato grows to the requested depth
+over 300 ms or half the remaining vowel, whichever is shorter. A continuation at the
+same pitch keeps the rise going. Omit the option for the usual attack. Live keys are unchanged.
+
 ## Docs
 
 - [docs/architecture.md](docs/architecture.md): the acoustic model (FDTD airway, sources,
