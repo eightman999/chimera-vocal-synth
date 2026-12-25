@@ -414,6 +414,12 @@ pub const SOFT_ASPIRATION: f64 = 0.25;
 /// Moderate vocal-tract high-frequency boundary-layer loss at `natural` 1 (3 kHz corner): widens
 /// unnaturally sharp 12-36 Hz upper formants without dulling the voice or altering aspiration.
 pub const NAT_HF_LOSS: f64 = 6.0;
+/// How much of the posterior gap (cm², a man's) the natural folds close: 0.0125 -> 0.0006 at the
+/// default breathiness, and breathiness past it leaks as before. The tube above the folds rings only
+/// while they are shut (Kitamura et al. 2006, JASA 120, 239: 3.0-3.7 kHz, gone with the glottis open),
+/// so air leaking through the closed phase damped it: a muffled voice, worst on /u o/. A quiet voice
+/// keeps the gap (`CLOSING_EFFORT`). Set by one real singer's spectrum (hill-climb log, "air through closed folds"), not a measured area.
+pub const NAT_CLOSED_GAP: f64 = 0.0119;
 /// The heat the air gives the walls, as a share of the viscous loss: (γ − 1)/√Pr with γ 1.4 and Pr 0.71
 /// (the ratio of the two boundary layers' losses; Flanagan 1972, ch. 3). The network has only the viscous part.
 const HEAT_LOSS: f64 = 0.476;
@@ -609,17 +615,20 @@ impl HumanVoice {
         // `softness` widens the gap (×3 at 1), opens the folds longer and damps the tract's upper
         // formants (see `VoiceSource::softness`); at 0 every term below is as it was.
         let soft = clamp(s.softness, 0.0, 1.0);
+        let nat = clamp(s.natural, 0.0, 1.0);
+        let gap = 0.008 + 0.03 * s.breathiness;
+        // a singer's folds leave next to none of it, unless the voice is soft
+        g.closed_gap = NAT_CLOSED_GAP * (1.0 - soft) * k2;
         if soft > 0.0 {
-            g.chink = (0.008 + 0.03 * s.breathiness) * (1.0 + 2.0 * soft) * k2;
+            g.chink = gap * (1.0 + 2.0 * soft) * k2;
             g.open_quotient = 0.78 - 0.36 * s.tension + body.open_phase + SOFT_OPEN_QUOTIENT * soft;
             // the breath noise at a quarter at 1: a level set by ear
             self.airway.aspiration_scale = pow(SOFT_ASPIRATION, soft);
         } else {
-            g.chink = (0.008 + 0.03 * s.breathiness) * k2;
+            g.chink = gap * k2;
             g.open_quotient = 0.78 - 0.36 * s.tension + body.open_phase;
             self.airway.aspiration_scale = 1.0;
         }
-        let nat = clamp(s.natural, 0.0, 1.0);
         g.natural = nat;
         g.growl = clamp(s.growl, 0.0, 1.0);
         // a singer at ease has loose cheeks: firm walls left the first formant ringing too long

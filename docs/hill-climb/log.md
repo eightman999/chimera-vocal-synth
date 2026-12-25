@@ -3316,3 +3316,43 @@ Japanese う is /ɯ/, F2 1.5 kHz, with no peak there.
 
 **Regression.** Male renders are identical and goldens untouched by this. 619 Rust and 156 bun tests and e2e pass. One English singer; Japanese
 unmeasured; no CSD score, TSP or Whisper run; nobody has listened.
+
+## Between batches: air through closed folds (2026-12-26, listening candidate)
+
+The rest of the hole at 3.4–4 kHz ("a muffled woman"). The owner pointed to six voice-school articles on muffled singing and asked
+for the anatomy. Each cause was checked against a measured value, then rendered on the same songs.
+
+| Cause | Measured in people | Ours | Kept |
+|---|---|---|---|
+| Air leaks because the folds don't shut (two articles) | The tube above the folds rings at 3.0–3.7 kHz only while they are shut (Kitamura et al. 2006, JASA 120, 239). Closure grows with loudness; half of 17 women closed fully when loud (Södersten et al. 1995, J Voice 9, 182) | a 0.0125 cm² gap (0.0101 hers) through the closed phase, loud or not | **yes** |
+| Piriform fossae too small | the zero at 4.7 kHz (a woman), 3.9–4.4 (a man); 3.5 cm³ (Delvaux & Howard 2014, PLoS ONE 9, e102680) | zeros 4.8 and 4.3 kHz, but 1.3 cm³ | no: twice the volume read worse on most vowels |
+| Narrow lips (the main cause of a "dark" tone in 4 sopranos: Lynn et al. 2021) | | /u o/ half as protruded, 1.5 times as open | no: /u/ gains 3 dB at 1.3–2 kHz and loses 2–4 above 3.4 |
+| The larynx tube against the pharynx | area ratio 0.26 in 13 singing men (Mainka et al. 2015) | 0.26 him, 0.16 her | nothing to fix |
+| Damping | F1–F3 70–90 Hz wide in women (Hanna et al. 2016) | 60–110, /a i/ F3 215–225 | nothing to fix |
+
+- **The natural folds close the gap when driven** (`NAT_CLOSED_GAP`, `CLOSING_EFFORT`): 0.0125 → 0.0006 cm² at the default breathiness
+  and pressure. A quiet, soft or breathy voice still leaks. The amount is fitted to one singer's spectrum, not a measured area.
+- **With it, a softer closing edge and an open phase 0.07 longer.** The first gives back part of the rise above 2 kHz, which the front vowels
+  didn't need; it fades toward the head register. The second gives back the first harmonic, which the leak had held up.
+
+Against the singer, sung **with the Solo preset, as real songs are**, before → after (before = "a muffled woman"):
+
+| 3.4–4 kHz (dB); RMS 0.7–7 kHz | en001/3/6/8 | en002/4/7/9 | en011/13/16/18 |
+|---|---|---|---|
+| /u/ | −9.1 → −6.2; 8.2 → 8.4 | −7.3 → −1.1; 7.3 → 7.8 | −7.3 → −3.1; 8.6 → 8.4 |
+| /ɔ/ | −12.9 → −8.3; 6.3 → 5.2 | −15.1 → −11.4; 7.4 → 6.2 | −6.6 → −2.4; 5.0 → 4.4 |
+| /oʊ/ | −13.9 → −9.1; 6.0 → 5.0 | −9.7 → −4.0; 6.2 → 5.8 | −17.0 → −12.2; 7.3 → 5.7 |
+| /ɑ/ | −2.3 → +0.7; 5.5 → 5.2 | −5.4 → −3.7; 4.6 → 4.1 | −8.5 → −4.1; 4.6 → 3.4 |
+| RMS summed over ten vowels | 58.2 → 56.0 | 62.5 → 64.0 | 61.6 → 58.2 |
+| H1−H2, all vowels (singer) | 2.5 → 2.4 (4.5) | 2.7 → 2.4 (2.7) | 2.4 → 2.1 (2.4) |
+
+**Worse:** front vowels, already over the singer at 2–3.4 kHz, are 1–3 dB further over (/æ/ up to 5): RMS up to 0.7 worse on /i ɛ/ and 1.5 on
+en002/4/7/9's 22 /æ/, which is why that group's sum rises.
+
+**Traps.** The songs above in this log since "a blocked nose" were compared with `"style": "solo"` alone. That skips the preset's register and pitch
+adaptation, and it flattered this change: with the preset a first version had made high notes *darker* (the softer edge on top of the head register's own),
+and took H1−H2 from 2.5 to 0.9. Compare with `"preset"`. And the transfer function can't show any of this: it is computed with the glottis shut.
+
+**Regression.** `natural_voice.rs`: `a_singers_closed_folds_let_the_ring_ring` fails on the old folds. Goldens untouched. 620 Rust and 156 bun tests
+and e2e pass. The reference is one English-singing woman. The male voice changes too (the same folds; 3.4–4 kHz +1 dB at five pitches), Japanese is
+unmeasured against a person; no CSD score, TSP or Whisper run; nobody has listened.

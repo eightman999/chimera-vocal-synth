@@ -20,6 +20,8 @@ pub struct GlottisParams {
     pub abduction: f64,
     /// posterior chink leakage (cm²), always open
     pub chink: f64,
+    /// how much of the chink (cm²) the natural folds close when driven ([`CLOSING_EFFORT`])
+    pub closed_gap: f64,
     /// open quotient 0..1
     pub open_quotient: f64,
     /// how much of the cycle folds held apart lose of their closed phase, per cm² of abduction
@@ -71,6 +73,7 @@ pub const DEFAULT_GLOTTIS: GlottisParams = GlottisParams {
     amplitude: 0.16,
     abduction: 0.0,
     chink: 0.006,
+    closed_gap: 0.0,
     open_quotient: 0.62,
     open_with_abduction: 0.0,
     skew: 0.62,
@@ -96,6 +99,18 @@ pub const DEFAULT_GLOTTIS: GlottisParams = GlottisParams {
 /// Clamp the reference time to 40–180 µs, then allow for the delay between the
 /// two sections of the opening and for local changes in register and effort.
 pub const NAT_RETURN_RA: f64 = 0.018;
+/// The effort over which the natural folds close their posterior gap: closure grows with loudness, and
+/// half of the women closed completely when loud (Södersten, Hertegård & Hammarberg 1995, J Voice 9,
+/// 182). The range is a design value: a quiet voice leaks, one at the default pressure doesn't.
+pub const CLOSING_EFFORT: (f64, f64) = (0.15, 0.5);
+/// What goes with closing the gap. With the leak shut the whole band above 2 kHz rose, and the front
+/// vowels had enough of it: the closure keeps this share less of its sharpness and the pulse loses this
+/// much skew, less of both toward the head register, which softens them itself (at full strength there a
+/// high note came out darker than before). And the leak had held up the first harmonic: a slightly longer
+/// open phase gives it back.
+const CLOSED_SOFTER: f64 = 0.52;
+const CLOSED_SKEW: f64 = 0.026;
+const CLOSED_OPEN_PHASE: f64 = 0.07;
 /// Maximum delay between anterior and posterior closure, in cycles.
 const CONTACT_LAG: f64 = 0.055;
 /// Additional slow 1/f pitch drift (cents) at `natural` 1.
@@ -349,7 +364,14 @@ impl ParametricGlottis {
             let release = clamp(0.55 - 0.4 * self.contact - (p.effort - 0.5), 0.0, 1.0);
             // A larger excursion of the free edge can coexist with a
             // posterior leak. Opening the gap alone made the source faint.
-            p.chink *= 1.0 + nat * (0.12 + release);
+            let driven = smoothstep(CLOSING_EFFORT.0, CLOSING_EFFORT.1, p.effort);
+            p.chink = js_max(0.0, p.chink - p.closed_gap * nat * driven) * (1.0 + nat * (0.12 + release));
+            if p.closed_gap > 0.0 {
+                let chest = nat * driven * js_max(0.0, 1.0 - p.register);
+                p.closure_sharpness *= 1.0 - CLOSED_SOFTER * chest;
+                p.skew -= CLOSED_SKEW * chest;
+                p.open_quotient += CLOSED_OPEN_PHASE * nat * driven;
+            }
             p.amplitude *= 1.0 + 0.20 * nat;
         }
         let mut f0 = p.f0 * self.pitch_factor;
