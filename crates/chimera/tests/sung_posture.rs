@@ -91,7 +91,7 @@ fn each_preset_raises_the_ring_and_keeps_the_vowels() {
         for v in VOWELS {
             let plain = sung_vowel_artic(v, "male".into(), 1.0).unwrap();
             let mut sung = plain.clone();
-            p.apply(&mut sung);
+            p.apply(&mut sung, "male".into());
             let ((f0, r0), (f1, r1)) = (measure(&plain), measure(&sung));
             println!("{style} /{v}/: F1 {:.0} -> {:.0} ({:+.1} %), F2 {:.0} -> {:.0} ({:+.1} %), F3 {:.0} -> {:.0}, F4 {:.0} -> {:.0}, ring {r0:+.1} -> {r1:+.1} dB ({:+.1})", f0[0], f1[0], 100.0 * (f1[0] / f0[0] - 1.0), f0[1], f1[1], 100.0 * (f1[1] / f0[1] - 1.0), f0[2], f1[2], f0[3], f1[3], r1 - r0);
             assert!(f1.len() >= 4, "{style} /{v}/: {} resonances", f1.len());
@@ -214,4 +214,36 @@ fn a_held_live_note_sings_the_tunes_posture() {
     // no options: the spoken vowel, as before
     let plain = plan_note_on(&s, 57.0, &NoteOnOptions { body: "male".into(), vibrato: 30.0, tag: 2.0, ..Default::default() });
     assert!(vowel_gestures(&plain, &["a"])[0].targets.get(ArticKey::Epilarynx).is_none());
+}
+
+#[test]
+fn a_womans_ring_is_where_a_singers_is() {
+    // The tube above her folds is shorter: narrowed as a man's it rang near 4.2 kHz, and every vowel had a hole
+    // at 3.4-4 kHz, where the singer it was measured against has her ring (hill-climb log, "a muffled woman").
+    use chimera::anatomy::human::{BodyMix, BodyTraits};
+    use chimera::phonetics::planner::ring_epilarynx;
+    let solo = style_posture("solo", 0.9, 0.0).unwrap();
+    for v in ["u", "ɯ", "o", "a", "i"] {
+        let mut p = sung_vowel_artic(v, BodyMix::FEMALE, 0.65).unwrap();
+        solo.apply(&mut p, BodyMix::FEMALE);
+        let mut a = p.apply_to(&NEUTRAL);
+        let tip = rest_tip(a.jaw, a.tb_x, a.tb_y);
+        (a.tt_x, a.tt_y) = (tip.x, tip.y);
+        let mut air = HumanAirway::new(96000.0, BodyMix::FEMALE.body());
+        air.apply(&a, 0.0);
+        let freqs: Vec<f64> = (0..600).map(|i| 100.0 + 10.0 * i as f64).collect();
+        let tf = transfer_function(&air.net.linear_elements(), air.pharynx.first_node(), &freqs, &[air.glottis_port]);
+        let f4 = find_peaks(&freqs, &tf.mag, 150.0)[3].freq;
+        println!("female /{v}/ F4 {f4:.0} Hz");
+        assert!((3300.0..3950.0).contains(&f4), "female /{v}/: F4 {f4:.0} Hz");
+    }
+    // a man's is his own, a bigger one's too; none stays none, and more is never less
+    for e in [0.0, 0.3, 0.684, 1.0] {
+        assert_eq!(ring_epilarynx(e, BodyMix::MALE), e);
+        assert_eq!(ring_epilarynx(e, BodyMix::MALE.with_traits(BodyTraits { size: 1.2, throat: 1.25, folds: 1.0, sinuses: 0.0 })), e);
+    }
+    for body in [BodyMix::FEMALE, BodyMix::CHILD, BodyMix::new(0.5, 0.0)] {
+        let at: Vec<f64> = (0..=20).map(|i| ring_epilarynx(i as f64 / 20.0, body)).collect();
+        assert!(at[0] == 0.0 && at[20] == 1.0 && at.windows(2).all(|w| w[1] >= w[0]), "{body:?}: {at:?}");
+    }
 }

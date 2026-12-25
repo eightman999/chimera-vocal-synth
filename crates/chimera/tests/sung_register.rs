@@ -311,7 +311,7 @@ fn adapted(v: &str, body: &str, style: &str, amount: f64, hz: f64) -> ArticPatch
     let b: BodyMix = body.into();
     let mut a = sung_vowel_artic(v, b, 1.0).unwrap();
     if let Some(p) = style_posture(style, 1.0, 0.0) {
-        p.apply(&mut a);
+        p.apply(&mut a, b);
     }
     if let Some(p) = pitch_adapt(amount, b, style) {
         p.apply(&mut a, v, b, 1.0, hz);

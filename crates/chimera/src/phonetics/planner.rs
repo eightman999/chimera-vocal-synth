@@ -10,7 +10,7 @@ use super::durations::{SegInfo, speech_durations};
 use super::inventory::{Glottal, HELD_JAW, Manner, PhonemeDef, Voicing, dental_closure, phoneme};
 use super::syllables::is_english_onset;
 use super::{Intonation, Plan, PlannedSegment, Segment};
-use crate::anatomy::human::{ArticKey, ArticPatch, BodyMix, BodyName, tongue_body_in_head, tongue_body_in_jaw};
+use crate::anatomy::human::{ArticKey, ArticPatch, BODY_FEMALE, BodyMix, BodyName, HumanBody, tongue_body_in_head, tongue_body_in_jaw};
 use crate::control::score::{ControlKey, Gesture, Targets};
 use crate::math::{clamp, js_max, js_min, js_round};
 use serde::{Deserialize, Serialize};
@@ -451,9 +451,20 @@ pub struct SungPosture {
     pub velum: f64,
 }
 
+/// A style's epilarynx narrowing for this body. The tube above the folds shortens with the throat (a
+/// woman's to 0.79 of a man's), so the same narrowing put her ring near 4.2 kHz, where a real singer's
+/// is at 3.3-3.9: every vowel had a hole there, 15-20 dB deep in /u o/. A shorter tube is narrowed
+/// more, in full at the average woman's length: Solo's 0.68 -> 0.90, F4 of /u/ 4040 -> 3700 Hz
+/// (hill-climb log, "a muffled woman"). A man's, and no narrowing, are as they were.
+pub fn ring_epilarynx(e: f64, body: BodyMix) -> f64 {
+    let short = |b: HumanBody| 1.0 - b.scale * b.pharynx;
+    let w = (short(body.body()) / short(BODY_FEMALE)).clamp(0.0, 1.0);
+    e * (1.0 + w * (1.0 - e))
+}
+
 impl SungPosture {
     /// The posture on one vowel's articulation (the velum is a gesture of its own: see `plan_timed`).
-    pub fn apply(&self, a: &mut ArticPatch) {
+    pub fn apply(&self, a: &mut ArticPatch, body: BodyMix) {
         if let Some(l) = a.get(ArticKey::Larynx) {
             a.set(ArticKey::Larynx, l + self.pull * (self.larynx - l));
         }
@@ -461,7 +472,7 @@ impl SungPosture {
             a.set(ArticKey::Root, r + self.root);
         }
         if self.epilarynx > 0.0 {
-            a.set(ArticKey::Epilarynx, self.epilarynx);
+            a.set(ArticKey::Epilarynx, ring_epilarynx(self.epilarynx, body));
         }
     }
 }
@@ -920,7 +931,7 @@ pub fn plan_timed<'a>(input: impl Iterator<Item = TimedSegment<'a>>, o: &PlanOpt
             _ => vowel_artic(s.ipa, body),
         };
         if let (Some(a), Some(p)) = (v.as_mut(), o.posture.as_ref()) {
-            p.apply(a);
+            p.apply(a, body);
         }
         if let (Some(a), Some(p), Some(hz)) = (v.as_mut(), o.pitch_adapt.as_ref(), s.f0) {
             p.apply(a, s.ipa, body, o.openness.unwrap_or(0.0), hz);

@@ -3288,3 +3288,31 @@ Not all better: coda /m n/ are now louder than hers in some songs (tuned on: −
 `analysis.json` and three voice clips and the beat with a nasal in them. 618 Rust and 156 bun tests and e2e pass. `tests/nose.rs` fails on
 the old nose. No TSP (no data here), CSD score or Whisper run; nobody has listened. **Lead:** in vowels, back ones are 10–20 dB
 short of her above 3 kHz, and /u/ is 9 dB over at 1.2 kHz.
+
+## Between batches: a muffled woman (2026-12-26, listening candidate)
+
+The lead above, back vowels short above 3 kHz, isn't theirs alone: nearly every vowel (not /æ/) had a hole at 3.4–4 kHz (/u o oʊ/ 11–22 dB, /i e ɑ/ 2–16).
+The CSD singer's ring is at 3.3–3.9 kHz; ours was split, F3 at 2.7 and F4 at 4.0–4.4. The epilaryngeal tube is 2.4 cm × scale ×
+pharynx, 0.79 of a man's in a woman, so one narrowing rang higher in her.
+
+- **The narrowing follows the tube's length** (`planner::ring_epilarynx`): in full at the average woman's, nothing at a man's. Solo's 0.68 → 0.90;
+  F4 of /u ɯ o/ 4040–4230 → 3720–3750 Hz. The strength is a design value; the child's is the woman's, unmeasured.
+
+Mean harmonic level against the singer (dB, 3.4–4 kHz), and RMS error (0.7–7 kHz), old → new:
+
+| | en001/3/6/8 | en002/4/7/9 | en011/13/16/18 | RMS |
+|---|---|---|---|---|
+| /u/ | −19.6 → −16.4 | −16.1 → −12.4 | −18.4 → −14.7 | 10.7 → 10.9, 8.5 → 8.4, 11.6 → 11.6 |
+| /ɔ/ ("oo") | −17.6 → −13.0 | −19.6 → −15.6 | −10.7 → −6.5 | 8.0 → 6.6, 9.2 → 8.1, 6.6 → 4.9 |
+| /oʊ/ | −18.3 → −14.9 | −14.0 → −10.5 | −22.4 → −18.9 | 8.9 → 8.6, 7.3 → 7.2, 10.7 → 10.2 |
+
+**Only a sixth to two fifths of the hole is filled**, partly out of 4–4.8 kHz: over 2.9–4.8 kHz a held /u o/ is no louder. The transfer function promised
+8–16 dB: it leaves the glottis out, and the open glottis damps the tube's resonance. Tried and dropped: the larynx 0.3–0.6 cm lower and the root
+forward (1–2 dB more, /i/ worse), less high-frequency loss (under 1), firm cheeks (nothing), brightness 1 or tension 0.8 (1–3 dB; /i/ already bright).
+**Lead:** a source that gives close vowels more effort, as a singer evens her vowels; there is no gesture for it.
+
+**/u/'s 1.2 kHz was left.** It is 5–7 dB over in two song groups and 2 under in the third: her English /u/ is fronted (F2 nearer 1.7 kHz), an accent.
+Japanese う is /ɯ/, F2 1.5 kHz, with no peak there.
+
+**Regression.** Male renders are identical and goldens untouched by this. 619 Rust and 156 bun tests and e2e pass. One English singer; Japanese
+unmeasured; no CSD score, TSP or Whisper run; nobody has listened.
