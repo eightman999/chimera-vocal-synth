@@ -73,6 +73,18 @@ pub struct VoiceSource {
     /// and slow changes of adduction, pitch, breath and tract. Zero keeps the original voice.
     #[serde(default)]
     pub natural: f64,
+    /// 0..1: slack cheeks. They swing with the voice, damp the first formant and are heard a little
+    /// through the skin (`HumanAirway::set_cheeks`). `natural` relaxes them already.
+    #[serde(default)]
+    pub cheeks: f64,
+    /// 0..1: the least head register the voice sings in, whatever the note (the score's register
+    /// can only add to it). At 1 a falsetto: thin folds that never quite close.
+    #[serde(default)]
+    pub falsetto: f64,
+    /// 0..1: the false folds swing with the voice at a half or a third of its rate
+    /// (`GlottisParams::growl`): a growl, enka's unari, a blues rasp.
+    #[serde(default)]
+    pub growl: f64,
 }
 
 fn default_brightness() -> f64 {
@@ -81,7 +93,7 @@ fn default_brightness() -> f64 {
 
 /// `pressure` 7.2 holds what the folds read in vowels, 7.1-7.2 cmH₂O, once the lungs' port stopped taking
 /// its 0.8 (hill-climb log, experiment 30).
-pub const DEFAULT_SOURCE: VoiceSource = VoiceSource { f0: 110.0, glide: 0.06, pressure: 7.2, breathiness: 0.15, tension: 0.5, fry: 0.0, roughness: 0.1, vibrato_depth: 0.0, vibrato_rate: 6.0, drift: 5.0, voiced: true, brightness: 0.25, lungs: 0.0, lung_support: 0.0, vibrato_pulse: 0.0, softness: 0.0, natural: 0.0 };
+pub const DEFAULT_SOURCE: VoiceSource = VoiceSource { f0: 110.0, glide: 0.06, pressure: 7.2, breathiness: 0.15, tension: 0.5, fry: 0.0, roughness: 0.1, vibrato_depth: 0.0, vibrato_rate: 6.0, drift: 5.0, voiced: true, brightness: 0.25, lungs: 0.0, lung_support: 0.0, vibrato_pulse: 0.0, softness: 0.0, natural: 0.0, cheeks: 0.0, falsetto: 0.0, growl: 0.0 };
 
 /// Default (and minimum) pitch glide time constant while a score controls pitch (s).
 pub const SCORE_GLIDE: f64 = 0.03;
@@ -131,9 +143,18 @@ pub struct SourcePatch {
     pub softness: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub natural: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cheeks: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub falsetto: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub growl: Option<f64>,
 }
 
 impl SourcePatch {
+    /// Changes nothing (the `Default`, as a constant).
+    pub const NONE: SourcePatch = SourcePatch { f0: None, glide: None, pressure: None, breathiness: None, tension: None, fry: None, roughness: None, vibrato_depth: None, vibrato_rate: None, drift: None, voiced: None, brightness: None, lungs: None, lung_support: None, vibrato_pulse: None, softness: None, natural: None, cheeks: None, falsetto: None, growl: None };
+
     pub fn f0(f0: f64) -> Self {
         SourcePatch { f0: Some(f0), ..Default::default() }
     }
@@ -142,13 +163,13 @@ impl SourcePatch {
         macro_rules! set {
             ($($f:ident),*) => { $( if let Some(x) = self.$f { s.$f = x; } )* };
         }
-        set!(f0, glide, pressure, breathiness, tension, fry, roughness, vibrato_depth, vibrato_rate, drift, voiced, brightness, lungs, lung_support, vibrato_pulse, softness, natural);
+        set!(f0, glide, pressure, breathiness, tension, fry, roughness, vibrato_depth, vibrato_rate, drift, voiced, brightness, lungs, lung_support, vibrato_pulse, softness, natural, cheeks, falsetto, growl);
     }
     pub fn merge(&mut self, o: &SourcePatch) {
         macro_rules! set {
             ($($f:ident),*) => { $( if o.$f.is_some() { self.$f = o.$f; } )* };
         }
-        set!(f0, glide, pressure, breathiness, tension, fry, roughness, vibrato_depth, vibrato_rate, drift, voiced, brightness, lungs, lung_support, vibrato_pulse, softness, natural);
+        set!(f0, glide, pressure, breathiness, tension, fry, roughness, vibrato_depth, vibrato_rate, drift, voiced, brightness, lungs, lung_support, vibrato_pulse, softness, natural, cheeks, falsetto, growl);
     }
     pub fn from_source(s: &VoiceSource) -> Self {
         SourcePatch {
@@ -169,6 +190,9 @@ impl SourcePatch {
             vibrato_pulse: Some(s.vibrato_pulse),
             softness: Some(s.softness),
             natural: Some(s.natural),
+            cheeks: Some(s.cheeks),
+            falsetto: Some(s.falsetto),
+            growl: Some(s.growl),
         }
     }
 }
@@ -390,9 +414,15 @@ pub const SOFT_ASPIRATION: f64 = 0.25;
 /// Moderate vocal-tract high-frequency boundary-layer loss at `natural` 1 (3 kHz corner): widens
 /// unnaturally sharp 12-36 Hz upper formants without dulling the voice or altering aspiration.
 pub const NAT_HF_LOSS: f64 = 6.0;
+/// The heat the air gives the walls, as a share of the viscous loss: (γ − 1)/√Pr with γ 1.4 and Pr 0.71
+/// (the ratio of the two boundary layers' losses; Flanagan 1972, ch. 3). The network has only the viscous part.
+const HEAT_LOSS: f64 = 0.476;
 /// Voiced jet dipole gain as a fraction of lung pressure. The actual flow at the
 /// glottal port sets the turbulent fraction, including during partial closures.
-pub const NAT_VOICED_TURB: f64 = 0.022;
+pub const NAT_VOICED_TURB: f64 = 0.012;
+/// The gap (cm²) a full falsetto leaves between folds that only touch at their edges, on top of the
+/// voice's own. A design value.
+const FALSETTO_CHINK: f64 = 0.012;
 /// Slow physiological breath-pressure wander (fraction of p_lung) at `natural` 1 (~±0.6 dB).
 pub const NAT_BREATH_DRIFT: f64 = 0.065;
 
@@ -591,7 +621,15 @@ impl HumanVoice {
         }
         let nat = clamp(s.natural, 0.0, 1.0);
         g.natural = nat;
+        g.growl = clamp(s.growl, 0.0, 1.0);
+        // a singer at ease has loose cheeks: firm walls left the first formant ringing too long
+        self.airway.set_cheeks(nat + clamp(s.cheeks, 0.0, 1.0));
+        let falsetto = clamp(s.falsetto, 0.0, 1.0);
+        if falsetto > 0.0 {
+            g.chink += FALSETTO_CHINK * falsetto * k2;
+        }
         self.airway.net.set_hf_loss(js_max(SOFT_HF_LOSS * soft, NAT_HF_LOSS * nat), HF_CORNER_HZ);
+        self.airway.net.viscous_scale = 1.0 + HEAT_LOSS * nat;
         // Zhang 2016 (JASA 139, 1493, table II): closed quotient −0.0247 per degree of resting angle, in a 3D
         // model whose 0-4° open 0-10.1 mm². It's secondary there to the folds' thickness (hill-climb log, experiment 32)
         g.open_with_abduction = 0.98;
@@ -873,6 +911,7 @@ impl HumanVoice {
         });
         // the register glides (a leap across the break is a quick slide of the pulse's shape, not a
         // click); left alone at 0, so a voice that never sings head voice is untouched
+        let register_goal = js_max(register_goal, clamp(self.source.falsetto, 0.0, 1.0));
         if register_goal != 0.0 || self.register != 0.0 {
             self.register += (register_goal - self.register) * (1.0 - exp(-dt / REGISTER_TAU));
             crate::airway::network::tiny(&mut self.register);

@@ -382,6 +382,9 @@ pub struct AirwayNetwork {
     pub out: f64,
 }
 
+/// The glottal area (cm²) the voiced jet's gain is set at.
+const VT_AREA: f64 = 0.04;
+
 impl AirwayNetwork {
     pub fn new(fs: f64) -> Self {
         let mut net = AirwayNetwork {
@@ -481,9 +484,9 @@ impl AirwayNetwork {
             // Strouhal jet-impingement dipole spectrum: HP 900 Hz keeps F0/F1 clean; LP1 2200 Hz
             // gives the physical -6 dB/oct dipole rolloff (cancelling +6 dB/oct lip radiation so
             // radiated air is flat across 2-5 kHz); LP2 4800 Hz tames 5-10 kHz hiss.
-            vt_hp_coef: exp((-2.0 * PI * 900.0) / fs),
-            vt_lp1_coef: 1.0 - exp((-2.0 * PI * js_min(2200.0, 0.25 * fs)) / fs),
-            vt_lp2_coef: 1.0 - exp((-2.0 * PI * js_min(4800.0, 0.35 * fs)) / fs),
+            vt_hp_coef: exp((-2.0 * PI * 1500.0) / fs),
+            vt_lp1_coef: 1.0 - exp((-2.0 * PI * js_min(5000.0, 0.25 * fs)) / fs),
+            vt_lp2_coef: 1.0 - exp((-2.0 * PI * js_min(12000.0, 0.35 * fs)) / fs),
             vt_env: 0.0,
             vt_env_coef: 1.0 - exp(-1.0 / (0.0010 * fs)),
             pending_fixed: Vec::new(),
@@ -916,9 +919,20 @@ impl AirwayNetwork {
         tiny(&mut self.vt_env);
     }
 
+    /// Give a walled tube other tissue, and the share of its movement heard through the skin.
+    pub fn set_wall(&mut self, t: Tube, w: WallParams, radiation: f64) {
+        for i in 0..t.n {
+            let k = t.node(i);
+            self.wall_m[k] = w.mass;
+            self.wall_r[k] = w.resistance;
+            self.wall_k[k] = w.stiffness;
+            self.wall_rad[k] = radiation;
+        }
+    }
+
     /// Set the voiced glottal-jet vortex turbulence dipole (control rate; 0 = off).
     /// Separate from the steady-jet `Re²` aspiration source so voiced phonation carries realistic
-    /// broadband epilaryngeal turbulence (1-8.5 kHz, smooth cycle-synchronous modulation) without
+    /// broadband epilaryngeal turbulence (1.5-12 kHz, smooth cycle-synchronous modulation) without
     /// boosting voiceless abducted stops (/k/, /t/, /h/).
     pub fn set_voiced_turbulence(&mut self, src: usize, fwd: usize, bwd: usize, gain: f64) {
         self.vt_src = src;
@@ -1379,7 +1393,7 @@ impl AirwayNetwork {
                 self.psrc[s.bwd] -= v;
             }
         }
-        // Voiced glottal-jet vortex turbulence: broadband (1-8.5 kHz) dipole at the ventricular
+        // Voiced glottal-jet vortex turbulence: broadband (1.5-12 kHz) dipole at the ventricular
         // folds, smoothly modulated by the glottal flow's ~1 ms vortex-convection envelope.
         if self.vt_gain > 0.0 || self.vt_gain_sm > 0.0 {
             self.vt_gain_sm += self.vt_gain_coef * (self.vt_gain - self.vt_gain_sm);
@@ -1396,9 +1410,13 @@ impl AirwayNetwork {
                 } else {
                     0.0
                 };
+                // A dipole's pressure grows with the root of the jet's section, so the breath swells
+                // with each opening and follows the slow changes of the gap the folds leave.
+                let turbulent = turbulent * sqrt(js_max(0.0, area) / VT_AREA);
                 self.vt_env += self.vt_env_coef * (turbulent - self.vt_env);
                 let w = self.vt_rng.bipolar() * 1.732;
-                // 1st-order HP (900 Hz) -> Strouhal LP1 (2200 Hz) -> LP2 (4800 Hz)
+                // 1st-order HP (1500 Hz) -> LP1 (5 kHz) -> LP2 (12 kHz). The old 2.2 and 4.8 kHz corners
+                // left the voice 7 dB short of a real singer above 8 kHz (hill-climb log, 2026-12-25)
                 self.vt_hp1 += (1.0 - self.vt_hp_coef) * (w - self.vt_hp1);
                 let h1 = w - self.vt_hp1;
                 self.vt_lp1 += self.vt_lp1_coef * (h1 - self.vt_lp1);

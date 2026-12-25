@@ -15,7 +15,7 @@ function toUV(b: BodyMix): [number, number] {
 function fromUV(u: number, v: number, prev: BodyMix): BodyMix {
   const child = q(v);
   const female = child < 1 ? q(0.5 + (u - 0.5) / (1 - Math.min(v, 0.999))) : prev.female;
-  return { female, child };
+  return { ...prev, female, child };
 }
 
 const X = (u: number) => P + u * (W - 2 * P);
@@ -83,7 +83,7 @@ export function BodyPad() {
           : e.key === "ArrowRight" ? { ...b, female: q(b.female + STEP) }
           : e.key === "ArrowUp" ? { ...b, child: q(b.child - STEP) }
           : e.key === "ArrowDown" ? { ...b, child: q(b.child + STEP) }
-          : e.key === "Home" ? PRESETS.male
+          : e.key === "Home" ? { ...b, ...PRESETS.male }
           : null;
         if (!next) return;
         e.preventDefault();

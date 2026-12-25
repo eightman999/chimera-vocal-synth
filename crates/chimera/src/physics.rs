@@ -26,6 +26,12 @@ pub struct WallParams {
 }
 
 pub const WALL_SOFT: WallParams = WallParams { mass: 1.5, resistance: 1600.0, stiffness: 3.0e5 };
+/// Relaxed cheeks: lighter, looser and less damped than [`WALL_SOFT`]. Near the low end of the
+/// 1-2 g/cm², 800-2000 dyn·s/cm³, 30-100k dyn/cm³ given for the vocal tract's walls by Birkholz &
+/// Zhang (Interspeech 2025, after Stevens).
+pub const WALL_RELAXED: WallParams = WallParams { mass: 1.0, resistance: 800.0, stiffness: 8.45e4 };
+/// Slack cheeks: past the measured range, on purpose (an effect, not an average person).
+pub const WALL_SLACK: WallParams = WallParams { mass: 0.6, resistance: 350.0, stiffness: 3.0e4 };
 /// Cartilaginous trachea: stiffer and lighter.
 pub const WALL_TRACHEA: WallParams = WallParams { mass: 0.6, resistance: 1000.0, stiffness: 1.0e6 };
 /// Nasal mucosa: lossy.

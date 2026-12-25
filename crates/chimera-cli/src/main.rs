@@ -26,8 +26,10 @@ usage: chimera <command> [args] [--float]
   render notes   <in.json> <out> [male|female|child] [--artic tracks.json] [--tele voice.tele]
                  (melody file; midi <= 0 is a rest; \"lang\": \"tr\", \"es\" or \"fi\" reads Latin script accordingly;
                  \"dialect\": \"neutro\", \"rioplatense\", or \"castellano\" selects Spanish;
-                 --artic also writes the articulators at 100 Hz)
+                 --artic also writes the articulators at 100 Hz;
+                 \"voice\": \"bass\", \"body\": {\"size\": 1.1}, \"source\": {\"growl\": 0.4}: docs/singing.md)
   render beatbox [outdir] [preset name | pattern] [male|female|child] [bpm] [bars]
+                 (text, turkish and finnish also take a voice type for the body: soprano, bass, intimate, …)
   render creature [creatureId] [outdir]
   render vowels  [male|female|child] [out]
   syllables      \"lyrics\" [en|tr|es|fi] [--dialect neutro|rioplatense|castellano]

@@ -14,7 +14,7 @@ import { SpectrumView } from "./SpectrumView.tsx";
 import { Chip, Screen } from "./Screen.tsx";
 import { LangPick } from "./LangPick.tsx";
 import { EncoderPages } from "./Encoder.tsx";
-import { noteName } from "./VoiceControls.tsx";
+import { noteName, VoiceScreen, VoiceTypeMenu } from "./VoiceControls.tsx";
 import type { InfoFn } from "./AnatomyView.tsx";
 
 const STYLE_NAMES: Record<string, string> = { speech: "Original", kayo: "Kayō" };
@@ -325,6 +325,12 @@ function SingActions() {
           if ((playing || pending) && !recording) sing(id);
         }}
       />
+      <VoiceTypeMenu
+        onChange={() => {
+          // another body stops the song: sing it again as this person
+          if ((playing || pending) && !recording) sing(tune);
+        }}
+      />
       <Menu
         label="Singing style"
         value={style}
@@ -374,9 +380,9 @@ export function SingRight() {
       <Screen watch className="s-spec" title="Spectrum" sub={ring ? "Ring on" : ""}>
         <SpectrumView ring={ring} />
       </Screen>
-      <Screen className="s-voice" title="Voice">
+      <VoiceScreen>
         <SongControls />
-      </Screen>
+      </VoiceScreen>
       <Screen className="s-keys" title="Keys" sub={next ? `Next: ${next}` : ""} tools={<MidiButton />}>
         <Keys />
       </Screen>

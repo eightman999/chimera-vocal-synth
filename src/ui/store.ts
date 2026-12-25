@@ -1,9 +1,10 @@
 import { create } from "zustand";
 import { engine } from "../audio/AudioEngine.ts";
 import { inPlugin } from "../audio/pluginBridge.ts";
-import { DEFAULT_SOURCE, type VoiceSource } from "../wasm/engine.ts";
+import { DEFAULT_SOURCE, VOICE_TYPES, type VoiceSource } from "../wasm/engine.ts";
 import { NEUTRAL, restTip, type HumanArtic } from "../wasm/engine.ts";
-import { defaultF0, PRESETS, sameBody, type BodyMix } from "./body.ts";
+import { defaultF0, PRESETS, sameBody, type BodyMix, type Build } from "./body.ts";
+import type { BodyName } from "../worklet/protocol.ts";
 import { creatureById } from "../wasm/engine.ts";
 import type { ParamDef } from "../wasm/types.ts";
 import { BEAT_PRESETS, BASS_NOTE, beatReady, parseBeat, type BeatStep } from "../wasm/engine.ts";
@@ -45,6 +46,8 @@ interface State {
   overloaded: boolean;
   /** the body shown; while the body pad is dragged it runs ahead of the voice (see previewBody) */
   body: BodyMix;
+  /** the voice type last chosen ("": none, or another body since); its values stay free to change */
+  voiceType: string;
   source: VoiceSource;
   artic: HumanArtic;
   tipFree: boolean;
@@ -83,6 +86,12 @@ interface State {
   setBody: (b: BodyMix) => void;
   /** show this body without rebuilding the voice yet (a drag in progress; setBody commits it) */
   previewBody: (b: BodyMix) => void;
+  /** turn one of the build's dials: shown at once, the voice rebuilt when the dial rests */
+  setBuild: (v: Partial<Build>) => void;
+  /** become this person: their build, their use of the folds and their singing style */
+  setVoiceType: (id: string) => void;
+  /** back to one of the three calibrated bodies: nobody in particular (the dials stay where they are) */
+  setPreset: (b: BodyName) => void;
   setSource: (v: Partial<VoiceSource>) => void;
   setArtic: (v: Partial<HumanArtic>, tipFree?: boolean) => void;
   setVolume: (v: number) => void;
@@ -122,15 +131,24 @@ function updateGate(s: { hold: boolean; heldNotes: number[]; mode: Mode; keyCall
   engine.gate(s.hold || (keysBreathe && s.heldNotes.length > 0) ? 1 : 0);
 }
 
+/** What a voice type sets in the source; the others go back to the default. */
+const TYPE_KEYS = ["pressure", "tension", "breathiness", "brightness", "roughness", "fry", "cheeks", "falsetto", "growl"] as const;
+
+/** A build dial's rebuild waits this long (ms) for the next turn: each one is a new airway. */
+const BUILD_REST = 250;
+let buildTimer: ReturnType<typeof setTimeout> | undefined;
+
 /**
  * Sing owns these source controls. Keep them out of Tone presets, other modes and the plugin.
+ * A voice type is a person, who speaks with the same folds: Speak then takes `natural` too.
  */
 function applySingVoice() {
   if (inPlugin) return;
   const sing = useSing.getState();
-  const singing = useStore.getState().mode === "sing";
+  const { mode, voiceType } = useStore.getState();
+  const singing = mode === "sing";
   engine.setSource({
-    natural: singing ? sing.natural : 0,
+    natural: singing || (mode === "speak" && voiceType) ? sing.natural : 0,
     lungs: singing ? sing.lungs : 0,
     lungSupport: singing ? sing.support : 0,
     vibratoPulse: singing ? sing.vibratoPulse : 0,
@@ -179,6 +197,7 @@ export const useStore = create<State>((set, get) => ({
   lightAudio: false,
   overloaded: false,
   body: PRESETS.male,
+  voiceType: "",
   source: { ...DEFAULT_SOURCE },
   artic: (() => {
     const tip = restTip(NEUTRAL.jaw, NEUTRAL.tbX, NEUTRAL.tbY);
@@ -194,6 +213,8 @@ export const useStore = create<State>((set, get) => ({
   setMode: (m) => {
     const prev = get().mode;
     if (prev === m) return;
+    // a build dial still resting: its voice is wanted before the mode changes
+    if (buildTimer !== undefined) get().setBody(get().body);
     if (inPlugin) {
       // Rust stops the notes and the breath when the mode changes, and applies Beatbox's posture
       // on the audio thread without overwriting Play's host parameters
@@ -340,6 +361,8 @@ export const useStore = create<State>((set, get) => ({
     return startPromise;
   },
   setBody: (b) => {
+    clearTimeout(buildTimer);
+    buildTimer = undefined;
     session++;
     // the new voice starts without the old one's score: a sung note would hang
     if (get().mode === "sing") stopSinging();
@@ -350,6 +373,26 @@ export const useStore = create<State>((set, get) => ({
     engine.setBody(b);
   },
   previewBody: (b) => set({ body: b }),
+  setBuild: (v) => {
+    set((s) => ({ body: { ...s.body, ...v } }));
+    clearTimeout(buildTimer);
+    buildTimer = setTimeout(() => get().setBody(get().body), BUILD_REST);
+  },
+  setVoiceType: (id) => {
+    const t = VOICE_TYPES.find((x) => x.id === id);
+    if (!t) return;
+    set({ voiceType: id });
+    get().setBody(t.body);
+    get().setSource({ ...Object.fromEntries(TYPE_KEYS.map((k) => [k, DEFAULT_SOURCE[k]])), ...t.source });
+    useSing.getState().setStyle(t.style);
+    useSing.getState().setVibrato(t.vibrato);
+    applySingVoice();
+  },
+  setPreset: (b) => {
+    set({ voiceType: "" });
+    get().setBody(PRESETS[b]);
+    applySingVoice();
+  },
   setSource: (v) => {
     set((s) => ({ source: { ...s.source, ...v } }));
     engine.setSource(v);

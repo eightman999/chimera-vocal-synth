@@ -1,4 +1,10 @@
+import { useState, type ReactNode } from "react";
+import { inPlugin } from "../../audio/pluginBridge.ts";
+import { VOICE_TYPES } from "../../wasm/engine.ts";
+import { buildOf } from "../body.ts";
 import { useStore } from "../store.ts";
+import { Menu } from "./Controls.tsx";
+import { Chip, Screen } from "./Screen.tsx";
 import { EncoderPages, type EncoderPage } from "./Encoder.tsx";
 
 const NOTE = ["C", "C♯", "D", "D♯", "E", "F", "F♯", "G", "G♯", "A", "A♯", "B"];
@@ -10,6 +16,73 @@ export const noteName = (f: number) => {
 const pct = (v: number) => ({ value: String(Math.round(v * 100)), unit: "%" });
 const cm = (v: number) => ({ value: v.toFixed(1), unit: "cm" });
 const signedCm = (v: number) => ({ value: `${v >= 0 ? "+" : ""}${v.toFixed(1)}`, unit: "cm" });
+
+/**
+ * The person: their build (each dial rebuilds the voice when it rests) and what else than the plain
+ * voice they can do with it.
+ */
+function PersonControls() {
+  const s = useStore((st) => st.source);
+  const setSource = useStore((st) => st.setSource);
+  const build = buildOf(useStore((st) => st.body));
+  const setBuild = useStore((st) => st.setBuild);
+  const length = (label: string, key: "size" | "throat" | "folds", min: number, max: number) => ({ label, value: build[key], min, max, step: 0.01, onChange: (v: number) => setBuild({ [key]: Math.round(v * 100) / 100 }), format: pct });
+  const pages: EncoderPage[] = [
+    {
+      name: "Build",
+      encoders: [length("Size", "size", 0.8, 1.2), length("Throat", "throat", 0.8, 1.25), length("Folds", "folds", 0.6, 1.5), { label: "Sinuses", value: build.sinuses, min: 0, max: 1, step: 0.01, onChange: (v) => setBuild({ sinuses: Math.round(v * 100) / 100 }), format: pct }],
+    },
+    {
+      name: "Colour",
+      encoders: [
+        { label: "Falsetto", value: s.falsetto, min: 0, max: 1, onChange: (v) => setSource({ falsetto: v }), format: pct },
+        { label: "Growl", value: s.growl, min: 0, max: 1, onChange: (v) => setSource({ growl: v }), format: pct },
+        { label: "Cheeks", value: s.cheeks, min: 0, max: 1, onChange: (v) => setSource({ cheeks: v }), format: pct },
+        { label: "Pressed", value: s.tension, min: 0, max: 1, onChange: (v) => setSource({ tension: v }), format: pct },
+      ],
+    },
+  ];
+  return <EncoderPages label="Person" pages={pages} />;
+}
+
+/**
+ * The Voice screen: a tab's own dials, or with Person on the dials of who is singing. Two sets,
+ * because eight page tabs take a second line and push a wide, low window into scrolling. The plugin
+ * has no parameters for the person, so it doesn't offer them.
+ */
+export function VoiceScreen(props: { children: ReactNode }) {
+  const [person, setPerson] = useState(false);
+  const chip = (
+    <Chip on={person} onClick={() => setPerson(!person)} title="Build, falsetto, growl and cheeks">
+      Person
+    </Chip>
+  );
+  return (
+    <Screen className="s-voice" title="Voice" tools={inPlugin ? undefined : chip}>
+      {person ? <PersonControls /> : props.children}
+    </Screen>
+  );
+}
+
+const TYPE_OPTIONS = [{ value: "", label: "Voice type", disabled: true }, ...VOICE_TYPES.map((t) => ({ value: t.id, label: t.name }))];
+
+/** Who sings or speaks: a voice type sets the body, the source and the style, all free to change after. */
+export function VoiceTypeMenu(props: { onChange?: () => void }) {
+  const value = useStore((s) => s.voiceType);
+  const setVoiceType = useStore((s) => s.setVoiceType);
+  if (inPlugin) return null;
+  return (
+    <Menu
+      label="Voice type"
+      value={value}
+      options={TYPE_OPTIONS}
+      onChange={(id) => {
+        setVoiceType(id);
+        props.onChange?.();
+      }}
+    />
+  );
+}
 
 /**
  * Play mode's controls: the voice and the articulators without a handle, four at a time

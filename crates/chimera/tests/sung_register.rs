@@ -314,7 +314,7 @@ fn adapted(v: &str, body: &str, style: &str, amount: f64, hz: f64) -> ArticPatch
         p.apply(&mut a);
     }
     if let Some(p) = pitch_adapt(amount, b, style) {
-        p.apply(&mut a, v, b, hz);
+        p.apply(&mut a, v, b, 1.0, hz);
     }
     a
 }
@@ -348,7 +348,7 @@ fn f1_keeps_above_f0_on_high_close_vowels() {
         let b: BodyMix = body.into();
         for v in ["i", "u", "e", "o", "a", "y", "ɯ"] {
             let a = sung_vowel_artic(v, b, 1.0).unwrap();
-            let (est, real) = (PitchAdapt::estimated_f1(v, b, &a).unwrap(), formants(b, &a).0);
+            let (est, real) = (PitchAdapt::estimated_f1(v, b, 1.0, &a).unwrap(), formants(b, &a).0);
             println!("{body} /{v}/ F1 est {est:.0}, real {real:.0}");
             assert!((est - real).abs() < 0.12 * real, "{body} /{v}/ F1 est {est:.0}, real {real:.0}");
         }
@@ -364,6 +364,11 @@ fn a_male_voice_below_the_top_is_untouched_by_the_f1_rule() {
     for v in ["i", "u", "e", "o", "a", "ɯ", "y", "ɨ"] {
         for hz in [110.0, 220.0, 330.0] {
             let (a, b) = (adapted(v, "male", "", 0.0, hz), adapted(v, "male", "", 1.0, hz));
+            if v == "a" && hz > 300.0 {
+                // in the passaggio an open vowel's mouth goes on toward three fingers, whatever its F1
+                assert!(b.get(ArticKey::Jaw) > a.get(ArticKey::Jaw) && b.get(ArticKey::LipAp) > a.get(ArticKey::LipAp), "/{v}/ at {hz}");
+                continue;
+            }
             assert_eq!(format!("{a:?}"), format!("{b:?}"), "/{v}/ at {hz}");
         }
     }

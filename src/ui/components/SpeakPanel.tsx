@@ -8,6 +8,7 @@ import { tokenizeIpa, type DialectPreset, type Lang } from "../../wasm/engine.ts
 import { Menu, Slider } from "./Controls.tsx";
 import { Chip, Screen } from "./Screen.tsx";
 import { LangPick } from "./LangPick.tsx";
+import { VoiceTypeMenu } from "./VoiceControls.tsx";
 import { ActionBar, PrimaryButton } from "./ActionBar.tsx";
 import { ScoreView, planNow } from "./ScoreView.tsx";
 import { TubeView } from "./TubeView.tsx";
@@ -231,6 +232,7 @@ export function SpeakRight() {
           onChange={(ex) => edit({ text: ex, ipa: false })}
         />
         )}
+        <VoiceTypeMenu />
         <div className="act-slider">
           <Slider label="Rate" value={rate} min={0.5} max={1.8} onChange={setRate} format={(v) => `${v.toFixed(2)}×`} />
         </div>

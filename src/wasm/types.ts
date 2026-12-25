@@ -49,11 +49,32 @@ export interface HumanArtic {
 
 /**
  * A body between the three calibrated ones (mirrors the engine's BodyMix): `female` from the adult
- * male (0) to the adult female (1), `child` from adult (0) to child (1).
+ * male (0) to the adult female (1), `child` from adult (0) to child (1). The rest is one person's
+ * build on top of that average (the engine's BodyTraits; left out: 1, 1, 1 and 0).
  */
 export interface BodyMix {
   female: number;
   child: number;
+  /** the whole head and neck, 0.8..1.2 */
+  size?: number;
+  /** the pharynx's length on its own, 0.8..1.25 */
+  throat?: number;
+  /** the vocal folds' length, 0.6..1.5 (longer speaks lower) */
+  folds?: number;
+  /** the extra paranasal sinuses, 0..1 */
+  sinuses?: number;
+}
+
+/** A person to start from: a build, a way of using the folds and a singing style. */
+export interface VoiceType {
+  id: string;
+  name: string;
+  body: BodyMix;
+  style: string;
+  /** vibrato depth (cents) */
+  vibrato: number;
+  /** what it changes in the default source */
+  source: Partial<VoiceSource>;
 }
 
 export interface HumanBody {
@@ -70,6 +91,8 @@ export interface HumanBody {
   foldLength: number;
   /** how much more of the cycle the folds spend apart than an adult man's (0.13 = 13 points of open quotient) */
   openPhase: number;
+  /** how far the extra paranasal sinuses open into the nose, 0..1 */
+  sinuses: number;
 }
 
 export interface ArticSpec {
@@ -138,6 +161,12 @@ export interface VoiceSource {
   vibratoPulse: number;
   /** 0..1 contribution of pressure-coupled folds and the voiced jet in Sing */
   natural: number;
+  /** 0..1 slack cheeks: they swing with the voice, damp the first formant and are heard through the skin */
+  cheeks: number;
+  /** 0..1 the least head register the voice sings in, whatever the note: 1 is a falsetto */
+  falsetto: number;
+  /** 0..1 the false folds swing at a half or a third of the voice's rate: a growl, enka's unari */
+  growl: number;
 }
 
 export interface VoiceTelemetry {

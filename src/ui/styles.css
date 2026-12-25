@@ -1603,6 +1603,12 @@ button.primary.large {
   font-size: 12px;
 }
 
+/* Person beside the Voice title: the chip must not make the header taller than the title alone, or a
+   wide, low window scrolls */
+.s-voice .screen-tools {
+  margin-block: -7px -3px;
+}
+
 .enc-tab {
   appearance: none;
   background: transparent;

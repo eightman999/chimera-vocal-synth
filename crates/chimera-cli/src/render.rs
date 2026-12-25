@@ -10,6 +10,7 @@ use chimera::control::score::Gesture;
 use chimera::creatures::types::ParamRole;
 use chimera::creatures::voice::CreatureVoice;
 use chimera::creatures::{CREATURES, creature_by_id};
+use chimera::engine::default_f0;
 use chimera::math::{js_max, js_min, js_round, log10};
 use chimera::phonetics::beatbox::{BEAT_PRESETS, BEAT_SOUNDS, BeatStep, beat_ready, parse_beat};
 use chimera::phonetics::english::EnglishG2P;
@@ -28,7 +29,8 @@ use chimera::phonetics::spanish::{Dialect, NEUTRO, SpanishG2P};
 use chimera::phonetics::finnish;
 use chimera::phonetics::turkish;
 use chimera::phonetics::{Intonation, Phrase, Plan, Syllable};
-use chimera::voice::human_voice::{HumanVoice, SCOPE_POINTS, SourcePatch, VoiceTelemetry};
+use chimera::voice::human_voice::{DEFAULT_SOURCE, HumanVoice, SCOPE_POINTS, SourcePatch, VoiceTelemetry};
+use chimera::voice::types::{voice_type, voice_types};
 use std::io::Read;
 use std::time::Instant;
 
@@ -214,9 +216,14 @@ pub fn say(g: &EnglishG2P, text: &str, body_name: &str) -> Result<Spoken, String
 }
 
 /// Say phrases from any G2P the way `render text` does (see [`say`]).
-fn say_phrases(phrases: &[Phrase], body_name: &str, english_speech: bool, lang: Lang) -> Result<Spoken, String> {
-    let b = body(body_name)?;
-    let f0 = text_f0(body_name);
+/// `who` is a body, or a voice type (`voice::types`), who speaks at their own pitch with the source
+/// they sing with.
+fn say_phrases(phrases: &[Phrase], who: &str, english_speech: bool, lang: Lang) -> Result<Spoken, String> {
+    let (mix, source) = match voice_type(who) {
+        Some(t) => (t.body, SourcePatch { f0: Some(default_f0(t.body)), natural: Some(1.0), ..t.source }),
+        None => (body_mix(who)?, SourcePatch::f0(text_f0(who))),
+    };
+    let (b, f0) = (mix.body(), source.f0.unwrap_or(110.0));
     let shown: Vec<String> = phrases
         .iter()
         .map(|p| {
@@ -233,7 +240,7 @@ fn say_phrases(phrases: &[Phrase], body_name: &str, english_speech: bool, lang: 
         })
         .collect();
     let mut voice = HumanVoice::new(FS, b, 2);
-    voice.set_source(&SourcePatch::f0(f0));
+    voice.set_source(&source);
     let inputs: Vec<PhraseInput> = phrases
         .iter()
         .map(|p| PhraseInput {
@@ -245,7 +252,7 @@ fn say_phrases(phrases: &[Phrase], body_name: &str, english_speech: bool, lang: 
     let plan = plan_phrases(
         &inputs,
         &PlanOptions {
-            body: body_name.into(),
+            body: mix,
             t0: 0.05,
             f0: Some(f0),
             english_speech,
@@ -260,7 +267,7 @@ fn say_phrases(phrases: &[Phrase], body_name: &str, english_speech: bool, lang: 
     Ok(Spoken { out, plan, shown: shown.join(" | ") })
 }
 
-/// English text through G2P and the phrase planner. `render text <out> ["Text."] [body]`
+/// English text through G2P and the phrase planner. `render text <out> ["Text."] [body or voice type]`
 pub fn text(ctx: &Ctx, a: &[String]) -> Result<(), String> {
     let name = arg(a, 0, "out/text");
     let text = arg(a, 1, "Hello world.");
@@ -576,7 +583,25 @@ fn render_tracked(v: &mut HumanVoice, out: &mut [f32], artic: bool, tele: bool) 
     Ok((frames, rec))
 }
 
-/// A melody from a JSON file: `{"bpm", "lyrics", "notes": [[midi, beats], ...], "preset"?, "natural"?, "vibrato"?, "support"?, "gain"?, "openness"?, "style"?, "posture"?, "nasal"?, "meter"?, "upbeat"?, "accent"?, "kobushi"?, "shakuri"?, "fall"?, "vibratoLate"?, "register"?, "pitchAdapt"?, "lungs"?, "catchBreath"?, "vibratoPulse"?, "vibratoShape"?, "softness"?}`.
+/// The `"source"` of a melody file. A misspelt parameter is an error: it would be sung without it.
+fn source_patch(j: Option<&serde_json::Value>) -> Result<SourcePatch, String> {
+    let Some(j) = j else { return Ok(SourcePatch::NONE) };
+    let all = serde_json::to_value(SourcePatch::from_source(&DEFAULT_SOURCE)).map_err(|e| e.to_string())?;
+    let known = all.as_object().ok_or("source")?;
+    for k in j.as_object().ok_or("source must be an object")?.keys() {
+        if !known.contains_key(k) {
+            return Err(format!("source: unknown parameter {k:?}, choose from {}", known.keys().map(String::as_str).collect::<Vec<_>>().join(", ")));
+        }
+    }
+    serde_json::from_value(j.clone()).map_err(|e| format!("source: {e}"))
+}
+
+/// A melody from a JSON file: `{"bpm", "lyrics", "notes": [[midi, beats], ...], "preset"?, "natural"?, "vibrato"?, "support"?, "gain"?, "openness"?, "style"?, "posture"?, "nasal"?, "meter"?, "upbeat"?, "accent"?, "kobushi"?, "shakuri"?, "fall"?, "vibratoLate"?, "register"?, "pitchAdapt"?, "lungs"?, "catchBreath"?, "vibratoPulse"?, "vibratoShape"?, "softness"?, "voice"?, "body"?, "source"?}`.
+/// `"voice"` starts from a voice type (`voice::types`: "bass", "boysoprano", …): its build, its
+/// source, its vibrato and its preset. `"body"` is a `BodyMix`, a name or `{"female", "child",
+/// "size", "throat", "folds", "sinuses"}`; without it, the body on the command line or the voice
+/// type's. `"source"` is a `SourcePatch` over all of these: any of the voice's own parameters
+/// (`"pressure"`, `"tension"`, `"breathiness"`, `"cheeks"`, `"falsetto"`, `"growl"`, …).
 /// `"preset"` selects the same starting controls as Sing ("solo", "opera", "sacred", "choral",
 /// "classical", "pop", "kayo", "enka", "anime", "speech"), including the style and a 4-beat
 /// meter. Explicit controls override these, including zeros. Without a preset the defaults below
@@ -629,13 +654,24 @@ pub fn notes(ctx: &Ctx, a: &[String]) -> Result<(), String> {
     let a = &rest[..];
     let input = a.first().ok_or("render notes <in.json> <out> [male|female|child] [--artic tracks.json] [--tele voice.tele]")?;
     let out_name = wav_name(arg(a, 1, "out/notes"));
-    let body_name = arg(a, 2, "male");
-    let b = body(body_name)?;
     let text = std::fs::read_to_string(input).map_err(|e| format!("{input}: {e}"))?;
     let j: serde_json::Value = serde_json::from_str(&text).map_err(|e| format!("{input}: {e}"))?;
+    let kind = match j.get("voice") {
+        None => None,
+        Some(v) => {
+            let id = v.as_str().ok_or("voice must be a string")?;
+            Some(voice_type(id).ok_or_else(|| format!("unknown voice {id:?}, choose from {}", voice_types().map(|t| t.id).join(", ")))?)
+        }
+    };
+    let mix: BodyMix = match (j.get("body"), a.get(2), kind) {
+        (Some(b), _, _) => serde_json::from_value(b.clone()).map_err(|e| format!("body: {e}"))?,
+        (None, None, Some(k)) => k.body,
+        (None, name, _) => body_mix(name.map_or("male", |s| s.as_str()))?,
+    };
+    let patch = source_patch(j.get("source"))?;
     let bpm = j["bpm"].as_f64().ok_or("bpm missing")?;
     let preset = match j.get("preset") {
-        None => "",
+        None => kind.map_or("", |k| k.style),
         Some(value) => {
             let id = value.as_str().ok_or("preset must be a string")?;
             if !STYLES.contains(&id) {
@@ -645,7 +681,7 @@ pub fn notes(ctx: &Ctx, a: &[String]) -> Result<(), String> {
         }
     };
     let defaults = singer_preset(preset);
-    let vibrato = j["vibrato"].as_f64().unwrap_or(35.0);
+    let vibrato = j["vibrato"].as_f64().unwrap_or(kind.map_or(35.0, |k| k.vibrato));
     let support = j["support"].as_f64().unwrap_or(defaults.support);
     let openness = j["openness"].as_f64().unwrap_or(defaults.openness);
     let style = j["style"].as_str().unwrap_or(preset).to_string();
@@ -693,7 +729,7 @@ pub fn notes(ctx: &Ctx, a: &[String]) -> Result<(), String> {
     }
     let t0 = j["t0"].as_f64().unwrap_or(0.3);
     let beat = 60.0 / bpm;
-    let mut v = HumanVoice::new(FS, b, 2);
+    let mut v = HumanVoice::new(FS, mix.body(), 2);
     let first = raw.iter().find(|n| n[0] > 0.0).ok_or("no notes")?;
     v.set_source(&SourcePatch {
         f0: Some(midi_to_hz(first[0])),
@@ -707,6 +743,10 @@ pub fn notes(ctx: &Ctx, a: &[String]) -> Result<(), String> {
         natural: Some(natural),
         ..Default::default()
     });
+    if let Some(k) = kind {
+        v.set_source(&k.source);
+    }
+    v.set_source(&patch);
     v.output_gain *= j["gain"].as_f64().unwrap_or(1.0);
     let (mut t, mut k, mut end) = (t0, 0usize, 0.0f64);
     let mut phrase: Vec<SungNote> = Vec::new();
@@ -716,7 +756,7 @@ pub fn notes(ctx: &Ctx, a: &[String]) -> Result<(), String> {
             return;
         }
         let bar_pos = if meter > 0.0 { (start_beats - upbeat).rem_euclid(meter) } else { 0.0 };
-        let plan = plan_song(phrase, &SongOptions { body: body_name.into(), bpm, t0: start, vibrato, natural, support, openness, meter, bar_pos, accent, style: style.clone(), posture, nasal, kobushi, shakuri, fall, vibrato_late, register, pitch_adapt, catch_breath, vibrato_shape });
+        let plan = plan_song(phrase, &SongOptions { body: mix, bpm, t0: start, vibrato, natural, support, openness, meter, bar_pos, accent, style: style.clone(), posture, nasal, kobushi, shakuri, fall, vibrato_late, register, pitch_adapt, catch_breath, vibrato_shape });
         v.schedule(&plan.gestures);
         *end = js_max(*end, plan.end);
         phrase.clear();
@@ -747,12 +787,12 @@ pub fn notes(ctx: &Ctx, a: &[String]) -> Result<(), String> {
     ctx.write_wav(&out_name, &out)?;
     println!("{out_name}: {} s, peak {}, {} notes", fixed(n as f64 / FS, 2), fixed(peak(&out), 3), sounding);
     if let Some(path) = &artic_out {
-        let j = serde_json::json!({"rate": ARTIC_RATE, "body": body_name, "keys": ArticKey::NAMES, "frames": frames});
+        let j = serde_json::json!({"rate": ARTIC_RATE, "body": mix.nearest().as_str(), "keys": ArticKey::NAMES, "frames": frames});
         std::fs::write(path, j.to_string()).map_err(|e| format!("{path}: {e}"))?;
         println!("{path}: {} frames at {ARTIC_RATE} Hz", frames.len());
     }
     if let (Some(path), Some(r)) = (&tele_out, rec) {
-        std::fs::write(path, r.bytes(body_mix(body_name)?)).map_err(|e| format!("{path}: {e}"))?;
+        std::fs::write(path, r.bytes(mix)).map_err(|e| format!("{path}: {e}"))?;
         println!("{path}: {} telemetry frames every {TELE_HOP} samples", r.frames);
     }
     Ok(())
@@ -1139,6 +1179,15 @@ mod spanish_cli_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_source_with_a_parameter_nobody_has_is_an_error_naming_it() {
+        let p = source_patch(Some(&serde_json::json!({ "growl": 0.4, "cheeks": 1.0 }))).unwrap();
+        assert_eq!((p.growl, p.cheeks, p.falsetto), (Some(0.4), Some(1.0), None));
+        let e = source_patch(Some(&serde_json::json!({ "grwl": 0.4 }))).unwrap_err();
+        assert!(e.contains("grwl") && e.contains("falsetto"), "{e}");
+        assert!(source_patch(Some(&serde_json::json!(3))).is_err());
+    }
 
     #[test]
     fn a_demo_song_whose_words_read_as_nothing_is_an_error_naming_it() {

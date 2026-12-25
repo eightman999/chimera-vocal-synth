@@ -396,7 +396,7 @@ impl Bridge {
                 shared.edit(|p| p.cursor = Some(index));
             }
             Command::Body { body } => {
-                let body = BodyMix::new(body.female, body.child);
+                let body = body.clamped();
                 {
                     let mut s = settings();
                     s.body = body;

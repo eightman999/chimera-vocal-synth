@@ -219,30 +219,39 @@ pub fn vowel_artic(ipa: &str, body: BodyMix) -> Option<ArticPatch> {
 // A close vowel sung as spoken has F1 near 350 Hz and sits 8-11 dB under /a/ at 220 Hz (adult
 // male, held, limiter out of the way, level against /a/ at the same pitch). The jaw carries the
 // tongue body (`anatomy::human::tongue_body_in_head`), so opening the jaw opens the vowel: that is
-// the whole of the sung opening, no vowel is blended toward another.
+// the whole of the sung opening, but for the vowels in [`open_neighbour`].
 
 /// The jaw's floor (cm) in a sung vowel with openness 1. Opened to it, the tongue body carried
 /// down and held forward ([`sung_vowel_artic`]), a close vowel's F1 rises by about the near-close
-/// step and its F2 stays (adult male, transfer function, F1 / F2 against spoken): /i/ 337 -> 427
-/// (−7.4 %), /ɯ/ 341 -> 451 (−4.6 %), /u/ 378 -> 443 (+7.0 %, its own lips), /ɨ/ 330 -> 441
-/// (−9.8 %), /y/ 300 -> 398 (−13.5 %); the close-mid and open-mid vowels move under 30 Hz.
+/// step and its F2 stays (adult male, transfer function, F1 / F2 against spoken): /i/ 337 -> 421
+/// (−8 %), /ɯ/ 341 -> 483 (+6 %), /u/ 378 -> 490 (+14 %, its lips opened), /y/ 300 -> 413 (−7 %).
 const OPEN_JAW: f64 = 1.0;
 /// How far /ɯ/'s lips sung are moved toward /u/'s: rounder, so the open mouth is tall rather than
 /// flat.
 const OPEN_ROUND: f64 = 0.3;
 /// An open vowel sung is opened taller ("two fingers" for あ): a vowel whose spoken jaw is over
 /// `TALL_FROM` cm gets `wide` = (jaw − `TALL_FROM`) / `TALL_SPAN` (0..1, so /a/'s 1.65 cm is 1)
-/// of [`TALL_JAW`] on the jaw and [`TALL_LIPS`] on the lip aperture.
+/// of [`TALL_JAW`] on the jaw.
 const TALL_FROM: f64 = 1.0;
 const TALL_SPAN: f64 = 0.65;
-/// The jaw added to an open vowel sung, at `wide` 1 (/a/ 1.65 -> 2.4 cm, the lips 2.0 -> 2.4).
-/// The tongue body goes down with the jaw and not back (adult male /a/, transfer function: F1
-/// 725 -> 707, F2 1452 -> 1477, the pharynx's narrowest 2.23 -> 2.24 cm², the 2.4-3.4 kHz band
-/// against 0.3-0.8 kHz +0.5 dB); carried back as well it took F2 to 1321 (−9 %) and the pharynx
-/// to 1.36 cm², /ɑ/'s to 0.82 and /ɔ/'s (+0.75 × 0.28) 0.65 -> 0.49.
-const TALL_JAW: f64 = 0.75;
-/// The lip aperture added with [`TALL_JAW`] (cm, at `wide` 1).
-const TALL_LIPS: f64 = 0.4;
+/// The jaw added to an open vowel sung, at `wide` 1 (/a/ 1.65 -> 3.4 cm: two fingers).
+const TALL_JAW: f64 = 1.75;
+/// How far the jaw's opening takes the tongue body down (cm). Past it the tongue stays with the palate
+/// and the mouth opens in front of it: carried all the way to 5 cm, adult male /a/ went from
+/// 732 / 1456 Hz to 622 / 1652; left there it is 732 / 1516.
+const TONGUE_CARRY: f64 = 2.4;
+/// The lips' opening (cm) in a sung vowel: this much more than the teeth's, or for a rounded vowel
+/// this share of it, which keeps it round. A close one (う: [`closeness`]) has less: at 0.8 a female
+/// classical /u/ at 700 Hz was 44 Hz from /a/ in F2.
+const OPEN_LIPS: f64 = 0.6;
+const ROUND_LIPS: f64 = 0.8;
+const CLOSE_LIPS: f64 = 0.5;
+/// The vowels sung with rounded lips (by name: the child's /e/ is calibrated as protruded as an /o/).
+fn is_rounded(ipa: &str) -> bool {
+    matches!(ipa.chars().next(), Some('u' | 'ʊ' | 'o' | 'ɔ' | 'ɒ' | 'y' | 'ʏ' | 'ø' | 'œ' | 'ɯ' | 'ʉ' | 'ɵ' | 'ɞ'))
+}
+/// The lip width added to an open vowel, at `wide` 1 (1 is the spoken spread).
+const WIDE_LIPS: f64 = 0.35;
 /// The lips sung are not pulled sideways: a vowel whose lip width is over `UNSPREAD_FROM` (1 is
 /// full spread, every unrounded vowel in the table) loses up to [`UNSPREAD_WIDTH`] of it and gains
 /// up to [`UNSPREAD_PROT`] of protrusion, in proportion to how far over it is. It darkens /i/ and
@@ -251,9 +260,18 @@ const TALL_LIPS: f64 = 0.4;
 const UNSPREAD_FROM: f64 = 0.5;
 const UNSPREAD_WIDTH: f64 = 0.5;
 const UNSPREAD_PROT: f64 = 0.3;
-/// The share of the unspreading an open vowel (`wide` over 0.5) gets. Whole, it took /a/'s F1
-/// down 6 % and /æ/ 2.4 dB down at 220 Hz.
-const UNSPREAD_OPEN: f64 = 0.5;
+/// The jaw added to the other vowels sung (cm), the tongue left where it was in the head: the mouth
+/// opens in front of the tongue, so the vowel holds. Adult male /e/ with the jaw 0.74 -> 1.6 cm and
+/// the lips 2 cm: 464 / 1988 Hz against 472 / 2004; with the tongue carried down too, 534 / 1846.
+const MOUTH_JAW: f64 = 0.8;
+
+/// The most the teeth and lips are open (cm) while a sung consonant is made: a spoken /a/'s.
+const CONSONANT_MOUTH: [(ArticKey, f64); 2] = [(ArticKey::Jaw, 1.65), (ArticKey::LipAp, 2.0)];
+
+/// How much of a sung open vowel's opening a vowel gets (0..1), from its spoken jaw.
+fn openness_of(spoken_jaw: f64) -> f64 {
+    ((spoken_jaw - TALL_FROM) / TALL_SPAN).clamp(0.0, 1.0)
+}
 
 const LIP_KEYS: [ArticKey; 3] = [ArticKey::LipAp, ArticKey::LipProt, ArticKey::LipWidth];
 
@@ -267,16 +285,35 @@ fn move_toward(a: &mut ArticPatch, toward: Option<ArticPatch>, keys: &[ArticKey]
     }
 }
 
+/// A vowel sung toward its more open neighbour, and how far at openness 1. Held against a real singer's
+/// (CSD, English, sixteen songs), /æ/ and the held parts of /eɪ oʊ/ were 4-9 dB short from just above
+/// F1 to 1.3 kHz: the spoken targets are a raised /æ/ (F1 669 Hz, Hillenbrand et al. 1995) and close
+/// /e o/. The shares are fitted to her at the Solo style's openness; え and お take them too, unmeasured.
+/// /ə ɪ ɛ/ came no nearer to her that way, and her fronted /u/ is an accent, so they stay.
+fn open_neighbour(ipa: &str) -> Option<(&'static str, f64)> {
+    Some(match ipa {
+        "e" => ("ɛ", 0.6),
+        "o" => ("ɔ", 1.1),
+        "æ" => ("a", 0.5),
+        _ => return None,
+    })
+}
+
 /// A vowel's articulation as sung: `openness` 0..1 (NaN is 0) keeps every vowel's jaw at least
-/// [`OPEN_JAW`] open, opens an open vowel taller ([`TALL_JAW`], [`TALL_LIPS`]), takes the spread
+/// [`OPEN_JAW`] open, opens an open vowel taller ([`TALL_JAW`]) and the others' mouth in front of the tongue
+/// ([`MOUTH_JAW`]), the lips with the teeth ([`OPEN_LIPS`], [`ROUND_LIPS`]), takes the spread
 /// out of the lips ([`UNSPREAD_WIDTH`], [`UNSPREAD_PROT`]) and rounds /ɯ/'s a little
 /// ([`OPEN_ROUND`]), all in proportion. The jaw carries the tongue body down; it is held forward,
 /// where it was in the head, so the opening does not narrow the pharynx (carried back as well, /ɔ/'s
-/// pharynx went 0.65 -> 0.49 cm² and Mandarin /u̠/ closed). 0 is [`vowel_artic`].
+/// pharynx went 0.65 -> 0.49 cm² and Mandarin /u̠/ closed). See [`open_neighbour`]
+/// for the vowels opened further. 0 is [`vowel_artic`].
 pub fn sung_vowel_artic(ipa: &str, body: BodyMix, openness: f64) -> Option<ArticPatch> {
     let w = if openness.is_nan() { 0.0 } else { openness.clamp(0.0, 1.0) };
     let mut a = vowel_artic(ipa, body)?;
     if w > 0.0 {
+        if let Some((toward, share)) = open_neighbour(ipa) {
+            move_toward(&mut a, vowel_artic(toward, body), &ArticKey::ALL, js_min(1.0, share * w));
+        }
         let spoken_jaw = a.get(ArticKey::Jaw);
         if ipa == "ɯ" {
             move_toward(&mut a, vowel_artic("u", body), &LIP_KEYS, OPEN_ROUND * w);
@@ -284,32 +321,37 @@ pub fn sung_vowel_artic(ipa: &str, body: BodyMix, openness: f64) -> Option<Artic
         if let Some(j) = a.get(ArticKey::Jaw) {
             a.set(ArticKey::Jaw, js_max(j, OPEN_JAW * w));
         }
-        // an open vowel opened taller: "two fingers" for /a/
-        let wide = spoken_jaw.map_or(0.0, |j| ((j - TALL_FROM) / TALL_SPAN).clamp(0.0, 1.0));
-        if wide > 0.0 {
-            if let Some(j) = a.get(ArticKey::Jaw) {
-                a.set(ArticKey::Jaw, j + TALL_JAW * w * wide);
-            }
-            if let Some(l) = a.get(ArticKey::LipAp) {
-                a.set(ArticKey::LipAp, l + TALL_LIPS * w * wide);
-            }
+        // an open vowel opened taller: "two fingers" for /a/, three above the passaggio ([`PitchAdapt`])
+        let wide = spoken_jaw.map_or(0.0, openness_of);
+        let apical = matches!(ipa, "ɨ" | "ɿ" | "ʅ");
+        // the tongue body goes down with the jaw as far as `carried`, held forward
+        if let (Some(j0), Some(j)) = (spoken_jaw, a.get(ArticKey::Jaw)) {
+            let tall = j + TALL_JAW * w * wide;
+            let carried = js_min(tall, js_max(j0, TONGUE_CARRY));
+            let jaw = tall + if apical { 0.0 } else { MOUTH_JAW * w * (1.0 - wide) };
+            a.set(ArticKey::Jaw, j0);
+            open_jaw_to(&mut a, jaw, carried - j0);
         }
-        // the tongue body down with the jaw, held forward (its articulators are in the jaw's frame)
-        if let (Some(j0), Some(j), Some(x), Some(y)) = (spoken_jaw, a.get(ArticKey::Jaw), a.get(ArticKey::TbX), a.get(ArticKey::TbY)) {
-            if j != j0 {
-                let (was, carried) = (tongue_body_in_head(j0, x, y), tongue_body_in_head(j, x, y));
-                let t = tongue_body_in_jaw(j, was.x, carried.y);
-                a.set(ArticKey::TbX, t.x);
-                a.set(ArticKey::TbY, t.y);
-            }
+        // the lips open with the teeth, or the mouth is a slit in front of an open jaw (お's were 4 mm)
+        if let (Some(j), Some(l), false) = (a.get(ArticKey::Jaw), a.get(ArticKey::LipAp), apical) {
+            let open = if is_rounded(ipa) {
+                let close = table_f1(ipa, body).zip(table_f1("a", body)).map_or(0.0, |(f1, f1_a)| closeness(f1, f1_a));
+                (ROUND_LIPS + (CLOSE_LIPS - ROUND_LIPS) * close) * j
+            } else {
+                OPEN_LIPS + j
+            };
+            a.set(ArticKey::LipAp, l + w * js_max(0.0, open - l));
         }
         // the lips not pulled sideways (the rounded vowels, /ɯ/ after its rounding, are left, and
         // so are the close central and apical vowels, whose spread lips are their contrast with
         // the rounded ones: it took /ɨ/'s F2 1376 -> 1323 Hz, past the 15 % its opening may move
         // it, and /ʅ/'s F3 2085 -> 1873, toward /ɝ/)
-        if let (Some(lw), Some(lp), false) = (a.get(ArticKey::LipWidth), a.get(ArticKey::LipProt), matches!(ipa, "ɨ" | "ɿ" | "ʅ")) {
-            let unspread = ((lw - UNSPREAD_FROM) / UNSPREAD_FROM).clamp(0.0, 1.0) * if wide > 0.5 { UNSPREAD_OPEN } else { 1.0 };
-            if unspread > 0.0 {
+        if let (Some(lw), Some(lp), false) = (a.get(ArticKey::LipWidth), a.get(ArticKey::LipProt), apical) {
+            let unspread = ((lw - UNSPREAD_FROM) / UNSPREAD_FROM).clamp(0.0, 1.0);
+            if wide > 0.5 && unspread > 0.0 {
+                // a tall mouth is a wide one too
+                a.set(ArticKey::LipWidth, lw + WIDE_LIPS * w * wide);
+            } else if unspread > 0.0 {
                 a.set(ArticKey::LipWidth, lw - UNSPREAD_WIDTH * w * unspread);
                 a.set(ArticKey::LipProt, lp + UNSPREAD_PROT * w * unspread);
             }
@@ -457,9 +499,18 @@ const ADAPT_TARGET: f64 = 1.08;
 /// 586 (0.84 at 700). The lips are unrounded little: with protrusion halved and the width 0.4 of the
 /// way, /u/'s F2 rose to 1574 and the classical /u/ and /a/ were 40 Hz apart in F2.
 const ADAPT_JAW: f64 = 1.5;
-const ADAPT_JAW_MAX: f64 = 2.9;
+/// (three fingers)
+const ADAPT_JAW_MAX: f64 = 5.0;
+/// What an open vowel's teeth and lips open further above the passaggio (cm), and its lips widen.
+const HIGH_MOUTH: f64 = 1.6;
+const HIGH_WIDE: f64 = 0.15;
+/// And its tongue body back (cm): with the jaw at 5 cm, adult male /a/ is 755 / 1485 Hz so, against 744 /
+/// 1541 held forward and 757 / 1521 before the jaw opened.
+const HIGH_TONGUE: f64 = 0.2;
 const ADAPT_TONGUE: f64 = 0.3;
 const ADAPT_LIPS: f64 = 1.0;
+/// (a rounded vowel's, whose sung lips are open already)
+const ADAPT_ROUND_LIPS: f64 = 0.4;
 const ADAPT_UNROUND: f64 = 0.3;
 const ADAPT_WIDEN: f64 = 0.15;
 const ADAPT_LARYNX: f64 = 0.3;
@@ -468,10 +519,11 @@ const ADAPT_LARYNX: f64 = 0.3;
 const ADAPT_F1_GAIN: f64 = 0.25;
 /// The F1 a sung vowel gets from the openness rule's jaw, estimated: this many Hz per cm of jaw
 /// opened, for the adult male (scaled by the body's /a/ F1), times how close the vowel is
-/// ([`closeness`]). Against the transfer function (openness 1, F1 spoken -> sung): male /i/ 337 ->
-/// 421 (est. 407), /u/ 378 -> 443 (474), /y/ 300 -> 398 (396), /e/ 465 -> 471 (468), /o/ 496 -> 490
-/// (496); the worst, Mandarin /u̠/ 383 -> 368 (est. 487).
+/// ([`closeness`]). Against the transfer function (openness 1), male: /i/ est. 407, real 421, /e/ 527
+/// 521, /o/ 629 670, /a/ 725 757; tests/sung_register.rs holds every body within 12 %.
 const OPEN_F1_PER_CM: f64 = 120.0;
+/// The same per cm a rounded vowel's lips are opened.
+const LIPS_F1_PER_CM: f64 = 60.0;
 /// F1's share per cm the larynx is raised from the vowel's own (lowered: below 0). Female /i/ sung,
 /// transfer function: +0.6 cm 601 -> 621 Hz.
 const F1_PER_LARYNX: f64 = 0.055;
@@ -507,14 +559,16 @@ fn closeness(f1: f64, f1_a: f64) -> f64 {
     ((0.66 * f1_a - f1) / (0.15 * f1_a)).clamp(0.0, 1.0)
 }
 
-/// Open the jaw of `a` to `jaw`, the tongue body carried down with it and held forward (its
-/// articulators are in the jaw's frame), as [`sung_vowel_artic`] does.
-fn open_jaw_to(a: &mut ArticPatch, jaw: f64) {
+/// Open the jaw of `a` to `jaw`, the tongue body carried down as `carry` cm of that opening would
+/// and held forward (its articulators are in the jaw's frame).
+fn open_jaw_to(a: &mut ArticPatch, jaw: f64, carry: f64) {
     if let (Some(j0), Some(x), Some(y)) = (a.get(ArticKey::Jaw), a.get(ArticKey::TbX), a.get(ArticKey::TbY)) {
-        let (was, carried) = (tongue_body_in_head(j0, x, y), tongue_body_in_head(jaw, x, y));
-        let t = tongue_body_in_jaw(jaw, was.x, carried.y);
-        a.set(ArticKey::TbX, t.x);
-        a.set(ArticKey::TbY, t.y);
+        if jaw != j0 || carry != 0.0 {
+            let (was, carried) = (tongue_body_in_head(j0, x, y), tongue_body_in_head(j0 + carry, x, y));
+            let t = tongue_body_in_jaw(jaw, was.x, carried.y);
+            a.set(ArticKey::TbX, t.x);
+            a.set(ArticKey::TbY, t.y);
+        }
     }
     a.set(ArticKey::Jaw, jaw);
 }
@@ -525,19 +579,27 @@ impl PitchAdapt {
         crate::math::smoothstep(self.centre - 0.5 * self.width, self.centre + 0.5 * self.width, midi)
     }
 
-    /// The F1 (Hz) of `ipa` as sung, estimated (no transfer function: this runs on the audio
-    /// thread): its calibrated spoken F1 and what the jaw `a` holds open beyond the spoken one
-    /// adds ([`OPEN_F1_PER_CM`]).
-    pub fn estimated_f1(ipa: &str, body: BodyMix, a: &ArticPatch) -> Option<f64> {
-        let (f1, f1_a) = (table_f1(ipa, body)?, table_f1("a", body)?);
+    /// The F1 (Hz) of `ipa` sung at `openness`, estimated (no transfer function: this runs on the
+    /// audio thread): its calibrated spoken F1, moved toward its neighbour's as the vowel is
+    /// ([`open_neighbour`]), what the jaw that carries the tongue adds ([`OPEN_F1_PER_CM`]), and
+    /// the larynx.
+    pub fn estimated_f1(ipa: &str, body: BodyMix, openness: f64, a: &ArticPatch) -> Option<f64> {
+        let w = if openness.is_nan() { 0.0 } else { openness.clamp(0.0, 1.0) };
+        let (mut f1, f1_a) = (table_f1(ipa, body)?, table_f1("a", body)?);
         let spoken = vowel_artic(ipa, body)?;
-        let opened = js_max(0.0, a.get(ArticKey::Jaw)? - spoken.get(ArticKey::Jaw)?);
+        let opened = js_max(0.0, OPEN_JAW * w - spoken.get(ArticKey::Jaw)?);
+        // (and a close rounded vowel's lips, off their spoken slit)
+        let lips = if is_rounded(ipa) { js_max(0.0, a.get(ArticKey::LipAp)? - spoken.get(ArticKey::LipAp)?) } else { 0.0 };
+        f1 += (OPEN_F1_PER_CM * opened + LIPS_F1_PER_CM * lips) * (f1_a / 725.0) * closeness(f1, f1_a);
+        if let Some((toward, share)) = open_neighbour(ipa) {
+            f1 += js_min(1.0, share * w) * (table_f1(toward, body)? - f1);
+        }
         // and the larynx a posture or a cover has moved: lower, a longer tract
         let larynx = match (a.get(ArticKey::Larynx), spoken.get(ArticKey::Larynx)) {
             (Some(x), Some(y)) => x - y,
             _ => 0.0,
         };
-        Some((f1 + OPEN_F1_PER_CM * (f1_a / 725.0) * closeness(f1, f1_a) * opened) * (1.0 + F1_PER_LARYNX * larynx))
+        Some(f1 * (1.0 + F1_PER_LARYNX * larynx))
     }
 
     /// The adaptation on one sung vowel at `hz` (after openness and the posture):
@@ -546,19 +608,20 @@ impl PitchAdapt {
     ///     goes, by `amount`. Nothing when f0 is well under F1.
     /// (b) Above the passaggio (by [`PitchAdapt::zone`]), the style's direction by `amount`: a cover
     ///     lowers the larynx and rounds a little (F1 down a few %), an open sound the reverse.
-    pub fn apply(&self, a: &mut ArticPatch, ipa: &str, body: BodyMix, hz: f64) {
+    /// (c) Above it too, an open vowel's mouth opens to three fingers ([`HIGH_MOUTH`]).
+    /// `openness` is the one `a` was sung with.
+    pub fn apply(&self, a: &mut ArticPatch, ipa: &str, body: BodyMix, openness: f64, hz: f64) {
         let amount = if self.amount.is_nan() { 0.0 } else { self.amount.clamp(0.0, 1.0) };
         if amount <= 0.0 || !(hz > 0.0) {
             return;
         }
+        let wide = vowel_artic(ipa, body).and_then(|v| v.get(ArticKey::Jaw)).map_or(0.0, openness_of);
         // (a) how far the mouth has to open for F1 to stay over f0 (0..1)
-        let need = Self::estimated_f1(ipa, body, a).map_or(0.0, |f1| {
+        let need = Self::estimated_f1(ipa, body, openness, a).map_or(0.0, |f1| {
             let target = ADAPT_TARGET * hz;
             if target <= f1 {
                 return 0.0;
             }
-            let spoken_jaw = vowel_artic(ipa, body).and_then(|v| v.get(ArticKey::Jaw)).unwrap_or(0.0);
-            let wide = ((spoken_jaw - TALL_FROM) / TALL_SPAN).clamp(0.0, 1.0);
             ((target - f1) / (ADAPT_F1_GAIN * (1.0 - 0.8 * wide) * f1)).clamp(0.0, 1.0)
         });
         // (b) the style's sound above the zone; a cover gives way to (a) where F1 has to rise (a
@@ -586,11 +649,22 @@ impl PitchAdapt {
                 a.set(ArticKey::Larynx, l + OPEN_LARYNX * o);
             }
             if let Some(j) = a.get(ArticKey::Jaw) {
-                open_jaw_to(a, js_min(ADAPT_JAW_MAX, js_max(j, j + OPEN_JAW_ADD * o)));
+                open_jaw_to(a, js_min(ADAPT_JAW_MAX, j + OPEN_JAW_ADD * o), OPEN_JAW_ADD * o * (1.0 - wide));
             }
             if let Some(l) = a.get(ArticKey::LipAp) {
                 a.set(ArticKey::LipAp, l + OPEN_LIPS_ADD * o);
             }
+        }
+        // (c) an open vowel sung open (not a spoken one) opens to three fingers
+        let w = if openness.is_nan() { 0.0 } else { openness.clamp(0.0, 1.0) };
+        let high = wide * w * self.zone(crate::math::hz_to_midi(hz)) * amount;
+        if let (Some(j), Some(l), Some(lw), true) = (a.get(ArticKey::Jaw), a.get(ArticKey::LipAp), a.get(ArticKey::LipWidth), high > 0.0) {
+            open_jaw_to(a, js_max(j, js_min(ADAPT_JAW_MAX, j + HIGH_MOUTH * high)), 0.0);
+            if let Some(x) = a.get(ArticKey::TbX) {
+                a.set(ArticKey::TbX, x - HIGH_TONGUE * high);
+            }
+            a.set(ArticKey::LipAp, l + HIGH_MOUTH * high);
+            a.set(ArticKey::LipWidth, lw + HIGH_WIDE * high);
         }
         let o = need * amount;
         if o <= 0.0 {
@@ -598,7 +672,7 @@ impl PitchAdapt {
         }
         if let Some(j) = a.get(ArticKey::Jaw) {
             let to = js_max(j, js_min(ADAPT_JAW_MAX, j + ADAPT_JAW * o));
-            open_jaw_to(a, to);
+            open_jaw_to(a, to, ADAPT_JAW * o * (1.0 - wide));
             if let (Some(x), Some(y)) = (a.get(ArticKey::TbX), a.get(ArticKey::TbY)) {
                 // and a little further down in the head, held forward
                 let h = tongue_body_in_head(to, x, y);
@@ -608,7 +682,7 @@ impl PitchAdapt {
             }
         }
         if let Some(l) = a.get(ArticKey::LipAp) {
-            a.set(ArticKey::LipAp, l + ADAPT_LIPS * o);
+            a.set(ArticKey::LipAp, l + if is_rounded(ipa) { ADAPT_ROUND_LIPS } else { ADAPT_LIPS } * o);
         }
         if let Some(p) = a.get(ArticKey::LipProt) {
             a.set(ArticKey::LipProt, p * (1.0 - ADAPT_UNROUND * o));
@@ -849,7 +923,7 @@ pub fn plan_timed<'a>(input: impl Iterator<Item = TimedSegment<'a>>, o: &PlanOpt
             p.apply(a);
         }
         if let (Some(a), Some(p), Some(hz)) = (v.as_mut(), o.pitch_adapt.as_ref(), s.f0) {
-            p.apply(a, s.ipa, body, hz);
+            p.apply(a, s.ipa, body, o.openness.unwrap_or(0.0), hz);
         }
         if v.is_some() {
             s.vowel = v;
@@ -984,6 +1058,20 @@ pub fn plan_timed<'a>(input: impl Iterator<Item = TimedSegment<'a>>, o: &PlanOpt
             }
             Manner::Fricative | Manner::Approximant | Manner::Lateral => add_oral(&def.targets, t0, t1, 1.3, def.ipa),
             Manner::Glottal | Manner::Vowel => {}
+        }
+        // a consonant is made from a mouth no more open than a spoken /a/'s: left at a sung one's, /m/ and
+        // /t/ were made with the teeth 2.7 cm apart, and /s/ with its lips so was 2 dB louder
+        if o.openness.is_some_and(|w| w > 0.0) && !matches!(def.manner, Manner::Glottal | Manner::Vowel) {
+            let around = |k: ArticKey| [i.checked_sub(1), Some(i + 1)].into_iter().flatten().filter_map(|n| segs.get(n)?.vowel.as_ref()?.get(k)).fold(0.0, js_max);
+            let mut mouth = Targets::default();
+            for (k, most) in CONSONANT_MOUTH {
+                if def.targets.get(k).is_none() && around(k) > most {
+                    mouth.set(k, most);
+                }
+            }
+            if mouth != Targets::default() {
+                gestures.push(Gesture::new(t0, js_max(t0 + 0.01, t1 - 0.02), 0.03, 0.03, 8.0, mouth).speed(1.3).label("mouth"));
+            }
         }
         // /l/ keeps its side channel open after its segment ends. An alveolar stop closes
         // the tongue tip, but without releasing that lateral gesture /lt/ and /ld/ stay audible

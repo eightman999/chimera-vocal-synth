@@ -43,6 +43,32 @@ rounding of the following vowel through the hiss. The corresponding
 ちゅ, じゅ and しゅ keep their usual lip movement. To listen to the folds
 over a longer note, hold あ for three seconds with vibrato at zero.
 
+## Voice types and a build of your own
+
+**Voice type**, beside the tune and in Speak, starts you from a person: Soprano,
+Mezzo, Boy soprano, Countertenor, Tenor, Baritone, Bass, Enka, Idol, Intimate
+(a close, breathy voice) or Rasp. It sets the body, the use of the folds, the
+singing style and the vibrato. Everything stays free to change afterwards.
+Male, Female and Child bring back the average bodies. The types were chosen by
+hand. They are not measurements of a singer.
+
+**Voice → Person** holds the person's own dials, in Play and Sing:
+
+| Dial | Range | What it changes |
+| --- | --- | --- |
+| Size | 80–120 % | The whole head and neck. Every formant moves |
+| Throat | 80–125 % | The pharynx alone. Long is darker |
+| Folds | 60–150 % | The folds' length: the speaking pitch and where the registers change |
+| Sinuses | 0–100 % | Three more cavities on the nose, beyond the maxillary pair everyone has. Heard when the soft palate is open: ん, or **Style → Nasal** |
+| Falsetto | 0–100 % | The least head register, whatever the note |
+| Growl | 0–100 % | The false folds swing at half the voice's rate (a third above 240 Hz) |
+| Cheeks | 0–100 % | Slack cheeks move with the voice and sound through the skin. Heard most on い and う |
+| Pressed | 0–100 % | How firmly the folds are held together |
+
+A build dial rebuilds the voice when it rests, which stops the song. Speak uses
+the Natural folds once a voice type is chosen. The plugin does not have these
+controls yet.
+
 ## Render a melody
 
 Save the following as `phrase.json`. Each pair gives a MIDI pitch and duration
@@ -69,6 +95,18 @@ files without a preset retain their defaults. The older `style` field on its
 own selects the style rules without enabling the new source. The CLI keeps
 its own lung pressure and tension defaults, so its output can differ from the web app.
 
+`"voice"` names a voice type (`soprano`, `mezzo`, `boysoprano`, `countertenor`,
+`tenor`, `baritone`, `bass`, `enka`, `idol`, `intimate`, `rasp`), and `"body"`
+and `"source"` set any of the dials over it:
+
+```json
+{ "voice": "enka", "body": { "female": 0, "size": 1.05, "folds": 1.2, "sinuses": 0.8 },
+  "source": { "growl": 0.4, "cheeks": 0.5 }, "bpm": 72, "lyrics": "…", "notes": [[50, 2]] }
+```
+
+`"body"` replaces the type's whole body. An unknown name in `"source"` is an
+error. `chimera render text out/hello "Good evening." intimate` speaks as one.
+
 ## What moves
 
 The score sets the pitch. Lung pressure makes small changes around it.
@@ -86,6 +124,10 @@ motivated treating adduction separately from loudness.
 Returning pressure moves a damped mode of the fold cover. The airway uses
 the combined opening to calculate flow. When the folds are apart, the
 steady jet can produce stronger frication. It still needs flow.
+
+The mouth opens as a choir's does (`openness`, Open in the panel): at the Solo style's 0.65 the
+teeth are 2.8 cm apart for あ and 1.2-1.6 cm for the others, the lips with them, and あ goes to about
+three fingers (5 cm) on high notes with `pitchAdapt`. Consonants are made from a spoken mouth.
 
 A sustained syllable has one pressure swell across tied notes. The jaw
 and lips follow it, giving way to consonant closures. Between adjoining

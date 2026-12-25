@@ -38,10 +38,16 @@ export function nearestBody(b: BodyMix): BodyName {
 }
 
 export function sameBody(a: BodyMix | null | undefined, b: BodyMix | null | undefined): boolean {
-  return !!a && !!b && a.female === b.female && a.child === b.child;
+  return !!a && !!b && bodyKey(a) === bodyKey(b);
 }
 
-export const bodyKey = (b: BodyMix) => `${b.female},${b.child}`;
+/** One person's build on top of the mix (the engine's `BodyTraits`), and its default. */
+export type Build = Required<Pick<BodyMix, "size" | "throat" | "folds" | "sinuses">>;
+const AVERAGE: Build = { size: 1, throat: 1, folds: 1, sinuses: 0 };
+
+export const buildOf = (b: BodyMix): Build => ({ size: b.size ?? AVERAGE.size, throat: b.throat ?? AVERAGE.throat, folds: b.folds ?? AVERAGE.folds, sinuses: b.sinuses ?? AVERAGE.sinuses });
+
+export const bodyKey = (b: BodyMix) => [b.female, b.child, ...Object.values(buildOf(b))].join();
 
 /** A per-preset quantity blended by the body's weights (geometrically: pitches, frequencies). */
 export function blendLog(b: BodyMix, of: Record<BodyName, number>): number {
@@ -50,8 +56,8 @@ export function blendLog(b: BodyMix, of: Record<BodyName, number>): number {
   return Math.exp(bodyWeights(b).reduce((s, [n, w]) => s + w * Math.log(of[n]), 0));
 }
 
-/** Default pitch: the presets' (as the engine's `default_f0`), blended geometrically in between. */
-export const defaultF0 = (b: BodyMix) => blendLog(b, { male: 110, female: 205, child: 260 });
+/** Default pitch: the presets' (as the engine's `default_f0`), blended geometrically in between; longer folds speak lower. */
+export const defaultF0 = (b: BodyMix) => blendLog(b, { male: 110, female: 205, child: 260 }) / buildOf(b).folds;
 
 /** "Adult female", or the blend's shares: "Male 40 · Female 30 · Child 30 %". */
 export function bodyLabel(b: BodyMix): string {

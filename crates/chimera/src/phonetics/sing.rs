@@ -677,7 +677,8 @@ pub fn style_register(style: &str) -> (f64, f64) {
     }
 }
 
-/// The passaggio of a body (blended between the presets by its weights) singing in a style.
+/// The passaggio of a body (blended between the presets by its weights, lower for longer folds: a
+/// bass turns over before a tenor) singing in a style.
 pub fn passaggio(body: BodyMix, style: &str) -> Passaggio {
     let (mut centre, mut width) = (0.0, 0.0);
     for (b, w) in body.weights() {
@@ -689,7 +690,9 @@ pub fn passaggio(body: BodyMix, style: &str) -> Passaggio {
         centre += w * c;
         width += w * wd;
     }
-    Passaggio { centre: centre + style_register(style).0, width }
+    let folds = body.traits.folds;
+    let build = if folds == 1.0 { 0.0 } else { -12.0 * crate::math::ln(folds) / core::f64::consts::LN_2 };
+    Passaggio { centre: centre + build + style_register(style).0, width }
 }
 
 /// 0..1, NaN 0.

@@ -1214,7 +1214,7 @@ export class Anatomy3D {
     const k = model.tract.scale, C = rest.condyle, head = rest.head;
     const ph = model.bodyParams.pharynx;
     const Wl = rest.lipHalf;
-    const Wm = Math.max(0.3 * k, ((1.1 + (model.bodyParams.lipWidth - 1.1) * clamp01(a.lipWidth)) * k) / 2);
+    const Wm = Math.max(0.3 * k, ((1.1 + (model.bodyParams.lipWidth - 1.1) * Math.min(1.5, Math.max(0, a.lipWidth))) * k) / 2);
     const up = f.upperLip.slice(6); // edge → nose
     const lo = f.lowerLip.slice(6).map((p) => rotateAbout(p, C, -phi)); // edge → chin, as if the jaw were closed
     const cu = cumulative(up), cl = cumulative(lo);

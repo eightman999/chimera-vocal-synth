@@ -249,6 +249,7 @@ fn catalog() -> Res {
         "demoSongs": songs::DEMO_SONGS,
         "vowels": vowel_data::VOWELS,
         "creatures": &chimera::creatures::CREATURES[..],
+        "voiceTypes": chimera::voice::types::voice_types(),
         // the sung styles in the UI's order, each with its own ornaments (`SongOptions::kobushi`..),
         // its passaggio shift (semitones) and its sound above it (`sing::style_register`), and its
         // vibrato at `vibratoShape` 1 (`sing::style_vibrato`: depth and rate factors, growth, quickening)

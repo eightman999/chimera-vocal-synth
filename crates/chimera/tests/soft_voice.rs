@@ -57,7 +57,8 @@ fn the_loss_widens_the_upper_formants_and_leaves_f1_f2() {
                 assert!(shift < 0.01, "{body} /{vowel}/ F{}: {:.0} Hz with the loss, {:.0} without", i + 1, on[i].freq, off[i].freq);
             }
             if vowel == "u" || vowel == "o" {
-                assert!(off[2].bw < 25.0, "{body} /{vowel}/ F3 without the loss: {:.0} Hz at {:.0} Hz (the defect it fixes)", off[2].bw, off[2].freq);
+                // (/o/ is sung with open lips, which widen it to 41-62 Hz by themselves)
+                assert!(vowel == "o" || off[2].bw < 25.0, "{body} /{vowel}/ F3 without the loss: {:.0} Hz at {:.0} Hz (the defect it fixes)", off[2].bw, off[2].freq);
                 assert!(on[2].bw >= 40.0, "{body} /{vowel}/ F3 with the loss: {:.0} Hz at {:.0} Hz", on[2].bw, on[2].freq);
             }
         }

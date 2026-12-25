@@ -119,6 +119,8 @@ branching (nasal tract, sinuses, piriform fossae, two bronchi, vocal sacs, OEC).
 * The body is continuous (`BodyMix`: a female axis and a child axis): anatomy, calibrated
   phoneme targets and default pitch blend the three calibrated bodies by weight. A body
   change rebuilds the airway (its node counts follow the tract length).
+  `BodyTraits` (size, throat, folds, sinuses) then build one person from that average; the
+  calibrated vowel shapes stay the mix's, so the formants move with the build.
 * Other mammals/reptiles: same topology, species parameters (snout length, palate
   shape, larynx position/descent, nasal length, lip shape, trunk = long nasal tube,
   vocal sac = Helmholtz side branch). Birds: separate topology (syrinx/trachea/OEC/beak,

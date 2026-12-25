@@ -61,6 +61,9 @@ pub struct GlottisParams {
     /// 0..1: mix in a pressure-coupled mucosal wave, correlated changes of adduction,
     /// and variation of the breath and vibrato. At zero the original pulse is unchanged.
     pub natural: f64,
+    /// 0..1: the false folds (or the aryepiglottic folds) swing in the airstream above the voice,
+    /// once for every two or three of its cycles, and choke the flow each time (`Growl`)
+    pub growl: f64,
 }
 
 pub const DEFAULT_GLOTTIS: GlottisParams = GlottisParams {
@@ -85,6 +88,7 @@ pub const DEFAULT_GLOTTIS: GlottisParams = GlottisParams {
     register: 0.0,
     vibrato_pulse: 0.0,
     natural: 0.0,
+    growl: 0.0,
 };
 
 // ---- natural voice closure & organic micro-variation (`GlottisParams::natural`)
@@ -181,6 +185,7 @@ pub struct ParametricGlottis {
     pulse_sm: f64,
     mix: f64,
     cover: Cover,
+    growl: Growl,
     adduction: Drift,
     contact: f64,
     spread: f64,
@@ -235,6 +240,7 @@ impl ParametricGlottis {
             pulse_sm: 0.0,
             mix: 0.0,
             cover: Cover::default(),
+            growl: Growl::new(),
             adduction: Drift::new(fs / 32.0, 0.85, 8111),
             contact: 0.0,
             spread: 0.0,
@@ -367,6 +373,9 @@ impl ParametricGlottis {
         if self.phase >= 1.0 {
             self.phase -= 1.0;
             self.cycle_index += 1;
+            if p.growl > 0.0 {
+                self.growl.cycle(f0);
+            }
             let alt = if self.cycle_index & 1 == 1 { 1.0 } else { -1.0 };
             let mut chaos_p = 0.0;
             let mut chaos_a = 0.0;
@@ -422,7 +431,7 @@ impl ParametricGlottis {
             // with a rectangular slit. Leave room for a softer opening at low
             // drive, with the edges meeting earlier as pressure builds.
             let pressed = self.compression(&p);
-            let oq_n = clamp(oq + 0.07 - pressed + self.nat_oq_ar, 0.32, 0.94);
+            let oq_n = clamp(oq + 0.10 - pressed + self.nat_oq_ar, 0.32, 0.94);
             let skew = p.skew + 0.36 * pressed + self.nat_skew_ar - 0.01;
             // Sustained adduction brings more of the length into contact
             // together. A lax or head-register setting retains a slow closure.
@@ -461,7 +470,10 @@ impl ParametricGlottis {
         self.static_sm += sc * (p.abduction + p.chink - self.static_sm);
         let vib = self.amp_sm * self.cycle_amp * self.voicing_sm * pulse;
         let statics = self.static_sm * (1.0 - 0.92 * self.closure_sm);
-        let a = js_max(0.0, vib + statics);
+        let mut a = js_max(0.0, vib + statics);
+        if p.growl > 0.0 {
+            a = self.growl.choke(a, self.phase, p.growl * self.voicing_sm);
+        }
         self.area = a;
         a
     }
@@ -476,7 +488,7 @@ impl ParametricGlottis {
     /// The curve is a model choice. Its correction vanishes at both ends.
     fn compression(&self, p: &GlottisParams) -> f64 {
         let mixed = REGISTER_OQ * p.register * (1.0 - p.register);
-        0.075 * self.contact + 0.20 * (p.effort - 0.5) + mixed
+        0.12 * self.contact + 0.20 * (p.effort - 0.5) + mixed
     }
 
     /// Smoothed source blend, for matching gain changes to changes of the pulse.
@@ -569,6 +581,56 @@ impl Cover {
         self.v += h * (drive - self.x - 0.8 * self.v);
         self.x += h * self.v;
         clamp(self.x, -1.0, 1.0)
+    }
+}
+
+/// A second pair of folds above the voice. In a growl the aryepiglottic folds, in the deep
+/// undertone voice the ventricular ones, vibrate at a half or a third of the voice's rate (Fuks,
+/// Hammarberg & Sundberg 1998; Sakakibara et al. 2004), locked to it but never evenly. They are in
+/// series with the glottis, so the two openings combine as two orifices do: 1/A² = 1/Ag² + 1/Av².
+#[derive(Clone, Debug)]
+struct Growl {
+    /// the voice's cycles in this swing, and which one it is in
+    every: u32,
+    at: u32,
+    /// how far this swing closes, relative to the average
+    depth: f64,
+    rng: Rng,
+}
+
+/// The gap between the false folds at rest (cm²), and the log of how far a full growl's swing closes
+/// it: ln(0.04), to 0.02 cm².
+const GROWL_OPEN: f64 = 0.5;
+const GROWL_CLOSING: f64 = -3.218875824868201;
+/// Above this pitch (Hz) they take a third of the voice's rate: tissue this heavy stays slow.
+const GROWL_THIRD: f64 = 240.0;
+
+impl Growl {
+    fn new() -> Growl {
+        Growl { every: 2, at: 0, depth: 1.0, rng: Rng::new(3301) }
+    }
+
+    /// The voice begins a new cycle.
+    fn cycle(&mut self, f0: f64) {
+        self.at += 1;
+        if self.at >= self.every {
+            self.at = 0;
+            self.every = if f0 > GROWL_THIRD { 3 } else { 2 };
+            self.depth = clamp(1.0 + 0.18 * self.rng.gauss(), 0.5, 1.3);
+        }
+    }
+
+    #[inline]
+    fn choke(&self, a: f64, phase: f64, amount: f64) -> f64 {
+        // open at the swing's start and end, shut in its middle
+        let swing = 0.5 - 0.5 * cos(TAU * (self.at as f64 + phase) / self.every as f64);
+        let shut = clamp(amount * self.depth, 0.0, 1.0) * swing;
+        // geometrically, so half a growl is already heard: the folds only choke the flow once the gap
+        // is near the glottis's own
+        let gap = GROWL_OPEN * exp(shut * GROWL_CLOSING);
+        // eased in with the amount, so a growl turned up from nothing starts from the voice itself
+        let through = a * gap / sqrt(a * a + gap * gap);
+        a + js_min(1.0, 4.0 * amount) * (through - a)
     }
 }
 

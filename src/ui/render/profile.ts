@@ -46,7 +46,7 @@ export interface Profile {
 /** the jaw's rotation (radians, about the condyle) for an opening at the incisors */
 export function jawAngle(model: VoiceModel, jaw: number): number {
   const t = model.tract;
-  return (-Math.max(-0.2, Math.min(3, jaw)) * t.scale) / dist(t.P(-2.5, 10.5), t.P(6.95, 7.75));
+  return (-Math.max(-0.2, Math.min(5, jaw)) * t.scale) / dist(t.P(-2.5, 10.5), t.P(6.95, 7.75));
 }
 
 /** template point → body point carried by the jaw */

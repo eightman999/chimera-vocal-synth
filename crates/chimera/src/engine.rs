@@ -23,7 +23,8 @@ pub const SUB_BLOCK: usize = 128;
 /// Also the wasm record area's size: the worklet sends a longer plan in pieces of this many.
 pub const MAX_SCHEDULE: usize = 4000;
 
-/// Default pitch per body (Hz): the presets', blended geometrically in between.
+/// Default pitch per body (Hz): the presets', blended geometrically in between, over the folds' own
+/// length (a string twice as long sounds an octave lower at the same stress; Titze 1989).
 pub fn default_f0(body: impl Into<BodyMix>) -> f64 {
     let body = body.into();
     let f = |b: BodyName| match b {
@@ -31,10 +32,11 @@ pub fn default_f0(body: impl Into<BodyMix>) -> f64 {
         BodyName::Female => 205.0,
         BodyName::Child => 260.0,
     };
-    match body.preset() {
+    let f0 = match body.preset() {
         Some(b) => f(b),
         None => crate::math::exp(body.blend(|b| crate::math::ln(f(b)))),
-    }
+    };
+    f0 / body.traits.folds
 }
 
 /// Identity of the voice the engine is playing (the browser's "ready" message).
@@ -88,7 +90,7 @@ impl Engine {
     /// new body's default), posture, breath. Allocates (a new airway network).
     pub fn set_body(&mut self, body: impl Into<BodyMix>) -> VoiceInfo {
         let body: BodyMix = body.into();
-        let mut next = Self::make_voice(self.sample_rate, BodyMix::new(body.female, body.child));
+        let mut next = Self::make_voice(self.sample_rate, body.clamped());
         self.install_voice(&mut next, body)
     }
 
@@ -97,7 +99,7 @@ impl Engine {
     /// some of its buffers.
     pub fn prepare_voice(sample_rate: f64, body: impl Into<BodyMix>) -> Box<HumanVoice> {
         let body: BodyMix = body.into();
-        let mut voice = Box::new(Self::make_voice(sample_rate, BodyMix::new(body.female, body.child)));
+        let mut voice = Box::new(Self::make_voice(sample_rate, body.clamped()));
         voice.render(&mut [0.0; SUB_BLOCK]);
         voice
     }
@@ -107,7 +109,7 @@ impl Engine {
     /// where it may.
     pub fn install_voice(&mut self, voice: &mut HumanVoice, body: impl Into<BodyMix>) -> VoiceInfo {
         let body: BodyMix = body.into();
-        let body = BodyMix::new(body.female, body.child);
+        let body = body.clamped();
         core::mem::swap(&mut self.voice, voice);
         let prev = voice;
         self.body = body;

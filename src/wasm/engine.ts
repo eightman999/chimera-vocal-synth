@@ -8,7 +8,7 @@ import { call } from "./chimera.ts";
 import { CREATURE_VISUALS } from "../ui/creatureVisuals.ts";
 import type {
   ArticKey, ArticSpec, BeatPreset, BodyMix, BeatSound, BeatStep, CreatureDef, CreatureTelemetry, DemoSong, Gesture, HumanArtic, HumanBody,
-  HumanFrame, Lang, Phrase, Plan, Segment, SkippedIpa, SungNote, Syllable, VoiceSource, VowelRef,
+  HumanFrame, Lang, Phrase, Plan, Segment, SkippedIpa, SungNote, Syllable, VoiceSource, VoiceType, VowelRef,
 } from "./types.ts";
 
 export type * from "./types.ts";
@@ -44,6 +44,7 @@ interface Catalog {
   beatPresets: BeatPreset[];
   vowelTargets: Record<string, Record<string, { artic: Partial<HumanArtic>; formants: number[] }>>;
   styles: { id: string; preset: SingerPreset; kobushi: number; shakuri: number; fall: number; vibratoLate: number }[];
+  voiceTypes: VoiceType[];
   demoSongs: DemoSong[];
   vowels: VowelRef[];
   creatures: Omit<CreatureDef, "visual">[];
@@ -58,6 +59,9 @@ export function singerPreset(id: string) {
   const { preset, kobushi, shakuri, fall, vibratoLate } = s;
   return { style: s.id, ...preset, kobushi, shakuri, fall, vibratoLate };
 }
+
+/** People to start from, in the menu's order (the engine's `voice::types`). */
+export const VOICE_TYPES: readonly VoiceType[] = CATALOG.voiceTypes;
 
 export const NEUTRAL: Readonly<HumanArtic> = CATALOG.neutral;
 export const BODY_MALE: HumanBody = CATALOG.bodies.male;

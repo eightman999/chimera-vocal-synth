@@ -37,7 +37,7 @@
 
 pub mod api;
 
-use chimera::anatomy::human::{ArticPatch, BodyMix, N_ARTIC};
+use chimera::anatomy::human::{ArticPatch, BodyMix, BodyTraits, N_ARTIC};
 use chimera::control::score::{Gesture, Label, N_CONTROL, Targets};
 use chimera::engine::{Engine, MAX_SCHEDULE};
 use chimera::phonetics::beatbox::{BeatStep, MAX_BEAT_STEPS};
@@ -54,7 +54,8 @@ pub const STEP_RECORD: usize = 48;
 /// 4: the vibratoRate key (288-byte gesture records), vibratoPulse in the source values.
 /// 5: natural in the source values.
 /// 6: vibratoScale after the label and padding (296-byte gesture records).
-pub const LAYOUT_VERSION: u32 = 6;
+/// 7: cheeks, falsetto and growl in the source values.
+pub const LAYOUT_VERSION: u32 = 7;
 /// Largest `engine_render` request (frames).
 pub const MAX_RENDER: usize = 4096;
 
@@ -269,7 +270,7 @@ pub unsafe extern "C" fn engine_set_artic(h: *mut Handle, tip_free: u32) {
 
 /// Source values in the value area, in this order (NaN: unchanged): f0, glide, pressure,
 /// breathiness, tension, fry, roughness, vibratoDepth, vibratoRate, drift, voiced (0/1), brightness,
-/// lungs, lungSupport, vibratoPulse, natural.
+/// lungs, lungSupport, vibratoPulse, natural, cheeks, falsetto, growl.
 ///
 /// # Safety
 /// `h` must be a live handle.
@@ -295,6 +296,9 @@ pub unsafe extern "C" fn engine_set_source(h: *mut Handle) {
         vibrato_pulse: opt(v[14]),
         softness: None,
         natural: opt(v[15]),
+        cheeks: opt(v[16]),
+        falsetto: opt(v[17]),
+        growl: opt(v[18]),
     };
     h.engine.set_source(&p);
 }
@@ -306,15 +310,16 @@ pub unsafe extern "C" fn engine_set_gate(h: *mut Handle, level: f64) {
     handle!(h).engine.set_gate(level);
 }
 
-/// Switch body: `female` 0 (male) … 1 (female), `child` 0 (adult) … 1 (child); see `BodyMix`.
+/// Switch body: `female` 0 (male) … 1 (female), `child` 0 (adult) … 1 (child); see `BodyMix`. Then
+/// the build, `BodyTraits` (NaN, which is also what JavaScript passes for a missing argument: average).
 /// Allocates. The new voice's node counts can be read with `engine_n_ph`/`engine_n_or`.
 ///
 /// # Safety
 /// `h` must be a live handle.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn engine_set_body(h: *mut Handle, female: f64, child: f64) {
+pub unsafe extern "C" fn engine_set_body(h: *mut Handle, female: f64, child: f64, size: f64, throat: f64, folds: f64, sinuses: f64) {
     let h = handle!(h);
-    h.engine.set_body(BodyMix::new(female, child));
+    h.engine.set_body(BodyMix::new(female, child).with_traits(BodyTraits { size, throat, folds, sinuses }));
     h.engine.telemetry(&mut h.tele); // resize the telemetry buffers for the new voice
 }
 

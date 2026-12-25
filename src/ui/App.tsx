@@ -7,7 +7,7 @@ import { TubeView } from "./components/TubeView.tsx";
 import { Stroboscope } from "./components/Stroboscope.tsx";
 import { SpectrumView } from "./components/SpectrumView.tsx";
 import { VowelMap } from "./components/VowelMap.tsx";
-import { VoiceControls } from "./components/VoiceControls.tsx";
+import { VoiceControls, VoiceScreen } from "./components/VoiceControls.tsx";
 import { Keys, MidiButton } from "./components/Keys.tsx";
 import { ActionBar, PrimaryButton } from "./components/ActionBar.tsx";
 import { Segmented, Toggle } from "./components/Controls.tsx";
@@ -127,13 +127,13 @@ function ViewToggles() {
 /** The body, in the head's header: three presets and the triangle between them. */
 function BodyControl() {
   const body = useStore((s) => s.body);
-  const setBody = useStore((s) => s.setBody);
+  const setPreset = useStore((s) => s.setPreset);
   return (
     <div className="body-control">
       <Segmented<BodyName>
         label="Body"
         value={presetOf(body)}
-        onChange={(b) => setBody(PRESETS[b])}
+        onChange={setPreset}
         options={[
           { value: "male", label: "Male" },
           { value: "female", label: "Female" },
@@ -194,9 +194,9 @@ function PlayRight() {
       <Screen className="s-vowels" title="Vowels" sub="F1 / F2">
         <VowelMap />
       </Screen>
-      <Screen className="s-voice" title="Voice">
+      <VoiceScreen>
         <VoiceControls />
-      </Screen>
+      </VoiceScreen>
       <Screen className="s-keys" title="Keys" sub={`${Math.round(f0)} Hz`} tools={<MidiButton />}>
         <Keys />
       </Screen>

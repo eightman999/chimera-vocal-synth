@@ -27,7 +27,7 @@ fn presets_are_exact_and_weights_sum_to_one() {
             assert!((w - 1.0).abs() < 1e-12);
         }
     }
-    assert_eq!(BodyMix::new(f64::NAN, 3.0), BodyMix { female: 0.0, child: 1.0 });
+    assert_eq!(BodyMix::new(f64::NAN, 3.0), BodyMix::CHILD);
 }
 
 #[test]
@@ -35,7 +35,7 @@ fn deserializes_from_a_name_or_a_mix() {
     let o: PlanOptions = serde_json::from_str(r#"{"body":"female","t0":0}"#).unwrap();
     assert_eq!(o.body, BodyMix::FEMALE);
     let o: PlanOptions = serde_json::from_str(r#"{"body":{"female":0.25,"child":0.5},"t0":0}"#).unwrap();
-    assert_eq!(o.body, BodyMix { female: 0.25, child: 0.5 });
+    assert_eq!(o.body, BodyMix::new(0.25, 0.5));
 }
 
 #[test]

@@ -79,6 +79,25 @@ describe("wasm engine", () => {
     expect(coupled.some((s, i) => Math.abs(s - original[i]) > 0.01)).toBe(true);
     expect(coupled).toEqual(sing(1));
   });
+  // cheeks, falsetto and growl came with layout 7, the build with engine_set_body's last four arguments
+  test.skipIf(!existsSync(WASM))("the voice's colours and the build reach the engine", () => {
+    const x = instance();
+    const held = (values: Record<string, number>) => render(x, { body: "male", samples: 16384, fsOut: 48000, ops: [{ at: 0, op: "source", values: { f0: 150, natural: 1, ...values } }, { at: 0, op: "gate", level: 1 }] });
+    const plain = held({});
+    for (const k of ["cheeks", "falsetto", "growl"]) {
+      const v = held({ [k]: 1 });
+      expect(v.every(Number.isFinite)).toBe(true);
+      expect(`${k} ${v.some((s, i) => Math.abs(s - plain[i]) > 0.005)}`).toBe(`${k} true`);
+      expect(held({ [k]: 0 })).toEqual(plain);
+    }
+    const h = (x.engine_new as F)(48000);
+    const sections = () => (x.engine_telemetry as F)(h) && (x.engine_n_ph as F)(h) + (x.engine_n_or as F)(h);
+    (x.engine_set_body as F)(h, 0, 0, 0.8, 0.8, 1, 0);
+    const small = sections();
+    (x.engine_set_body as F)(h, 0, 0, 1.2, 1.25, 1, 0);
+    expect(sections()).toBeGreaterThanOrEqual(small);
+    (x.engine_free as F)(h);
+  });
   test.skipIf(!existsSync(WASM))("renders the voice scenarios bit-identically to the native build", () => {
     const proc = Bun.spawnSync(["cargo", "run", "-q", "--release", "-p", "chimera-wasm", "--example", "render_scenarios"], { cwd: ROOT });
     expect(proc.exitCode).toBe(0);

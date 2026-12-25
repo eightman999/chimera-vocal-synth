@@ -7,7 +7,7 @@
 use crate::airway::network::{AirwayNetwork, Area, NoiseSpec, PortSpec, Tube, TubeSpec};
 use crate::anatomy::human::{HumanArtic, HumanBody, HumanFrame, HumanVocalTract};
 use crate::math::{PI, exp, js_max, js_min, js_round, smoothstep as smooth, sqrt};
-use crate::physics::{C_SOUND, CM_H2O, RHO, WALL_NASAL, WALL_SOFT, WALL_TRACHEA};
+use crate::physics::{C_SOUND, CM_H2O, RHO, WALL_NASAL, WALL_RELAXED, WALL_SLACK, WALL_SOFT, WALL_TRACHEA, WallParams};
 
 /// The teeth source's band tops out at f = St·u/δ, the jet's speed and eddy size where it meets the
 /// teeth. St is of order 1 for a near-circular jet such as /s/ or /ʃ/ (Krane 2005, JASA 118, eq. 13),
@@ -166,6 +166,15 @@ impl HumanAirway {
         // maxillary sinus (Helmholtz) on the nasal cavity
         let sinus = net.add_cavity("sinus", 14.0 * k * k * k, None);
         net.add_port(nasal.node(js_round(n_na as f64 * 0.45) as usize), sinus, PortSpec::new(0.12 * k * k, 0.5 * k).kinetic(0.0, 0.0).no_half_sections());
+        // The other sinuses (their pole-zero pairs are what tell one nose from another; Dang & Honda
+        // 1996): the second maxillary, never the size of the first, the frontal and the sphenoidal.
+        // Volumes (cm³), openings (cm²) and necks (cm) are design values near anatomy.
+        if body.sinuses > 0.0 {
+            for (name, at, volume, area, neck) in [("sinus2", 0.52, 10.0, 0.09, 0.7), ("frontal", 0.62, 6.0, 0.06, 1.0), ("sphenoid", 0.15, 5.0, 0.12, 0.4)] {
+                let cavity = net.add_cavity(name, volume * k * k * k, None);
+                net.add_port(nasal.node(js_round(n_na as f64 * at) as usize), cavity, PortSpec::new(area * body.sinuses * k * k, neck * k).kinetic(0.0, 0.0).no_half_sections());
+            }
+        }
         let rad_lips = net.add_radiation(oral.last_node());
         let rad_nose = net.add_radiation(nasal.last_node());
         net.finalize();
@@ -211,6 +220,16 @@ impl HumanAirway {
             noise_list: Vec::with_capacity(8),
             scratch_frame: HumanFrame::with_capacity(),
         }
+    }
+
+    /// The cheeks' tissue: 0 firm (`WALL_SOFT`), 1 relaxed, 2 slack. Loose cheeks swing with the
+    /// voice, damp the first formant, and past relaxed are heard more through the skin.
+    pub fn set_cheeks(&mut self, x: f64) {
+        let x = x.clamp(0.0, 2.0);
+        let (a, b, u) = if x <= 1.0 { (WALL_SOFT, WALL_RELAXED, x) } else { (WALL_RELAXED, WALL_SLACK, x - 1.0) };
+        let mix = |a: f64, b: f64| a + (b - a) * u;
+        let wall = WallParams { mass: mix(a.mass, b.mass), resistance: mix(a.resistance, b.resistance), stiffness: mix(a.stiffness, b.stiffness) };
+        self.net.set_wall(self.oral, wall, 0.25 + 1.0 * js_max(0.0, x - 1.0));
     }
 
     /// Internal branch index helpers

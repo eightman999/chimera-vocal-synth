@@ -288,11 +288,13 @@ pub struct HumanBody {
     /// loudness (Holmberg et al. 1988, second-hand), about 12 from her 3.5 dB more H1*-H2* (Classen
     /// et al. 1996, by Klatt & Klatt 1990, second-hand). A child's is taken to be a woman's, unsourced.
     pub open_phase: f64,
+    /// how far the paranasal sinuses beyond the modelled maxillary one open into the nose, 0 (none) .. 1
+    pub sinuses: f64,
 }
 
-pub const BODY_MALE: HumanBody = HumanBody { name: "Adult male", scale: 1.0, pharynx: 1.0, tongue_radius: 2.25, lip_width: 4.6, fold_length: 1.0, open_phase: 0.0 };
-pub const BODY_FEMALE: HumanBody = HumanBody { name: "Adult female", scale: 0.9, pharynx: 0.88, tongue_radius: 2.2, lip_width: 4.4, fold_length: 0.67, open_phase: 0.13 };
-pub const BODY_CHILD: HumanBody = HumanBody { name: "Child", scale: 0.74, pharynx: 0.8, tongue_radius: 2.15, lip_width: 4.0, fold_length: 0.35, open_phase: 0.13 };
+pub const BODY_MALE: HumanBody = HumanBody { name: "Adult male", scale: 1.0, pharynx: 1.0, tongue_radius: 2.25, lip_width: 4.6, fold_length: 1.0, open_phase: 0.0, sinuses: 0.0 };
+pub const BODY_FEMALE: HumanBody = HumanBody { name: "Adult female", scale: 0.9, pharynx: 0.88, tongue_radius: 2.2, lip_width: 4.4, fold_length: 0.67, open_phase: 0.13, sinuses: 0.0 };
+pub const BODY_CHILD: HumanBody = HumanBody { name: "Child", scale: 0.74, pharynx: 0.8, tongue_radius: 2.15, lip_width: 4.0, fold_length: 0.35, open_phase: 0.13, sinuses: 0.0 };
 
 /// The three human bodies by their short names.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -328,37 +330,101 @@ impl BodyName {
     }
 }
 
+/// One person's build on top of a [`BodyMix`]'s average: factors on its lengths, so a bass and a
+/// tenor can share the adult male's proportions and still be two people. The default changes nothing.
+/// The calibrated vowel shapes stay the mix's, so the formants move with the build, as they do
+/// between people. The ranges are design limits, a little past the adult spread.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct BodyTraits {
+    /// the whole head and neck, 0.8..1.2
+    #[serde(skip_serializing_if = "is_one")]
+    pub size: f64,
+    /// the pharynx's length on its own, 0.8..1.25: long is the dark throat of a bass
+    #[serde(skip_serializing_if = "is_one")]
+    pub throat: f64,
+    /// the vocal folds' length, 0.6..1.5: long folds speak lower and move more air
+    #[serde(skip_serializing_if = "is_one")]
+    pub folds: f64,
+    /// the extra paranasal sinuses, 0..1 ([`HumanBody::sinuses`])
+    #[serde(skip_serializing_if = "is_zero")]
+    pub sinuses: f64,
+}
+
+fn is_one(x: &f64) -> bool {
+    *x == 1.0
+}
+
+fn is_zero(x: &f64) -> bool {
+    *x == 0.0
+}
+
+impl Default for BodyTraits {
+    fn default() -> Self {
+        BodyTraits { size: 1.0, throat: 1.0, folds: 1.0, sinuses: 0.0 }
+    }
+}
+
+impl BodyTraits {
+    /// Clamped to the ranges (a non-finite value counts as the default).
+    pub fn new(size: f64, throat: f64, folds: f64, sinuses: f64) -> BodyTraits {
+        let c = |x: f64, lo: f64, hi: f64, d: f64| if x.is_finite() { clamp(x, lo, hi) } else { d };
+        BodyTraits { size: c(size, 0.8, 1.2, 1.0), throat: c(throat, 0.8, 1.25, 1.0), folds: c(folds, 0.6, 1.5, 1.0), sinuses: c(sinuses, 0.0, 1.0, 0.0) }
+    }
+
+    fn on(self, b: HumanBody) -> HumanBody {
+        HumanBody { scale: b.scale * self.size, pharynx: b.pharynx * self.throat, fold_length: b.fold_length * self.folds, sinuses: self.sinuses, ..b }
+    }
+}
+
 /// A body anywhere between the three calibrated ones: `female` runs from the adult male (0) to
 /// the adult female (1), `child` from adult (0) to child (1). The child has no female axis, so
 /// the weights are male (1−c)(1−f), female (1−c)·f, child c. Everything body-dependent (the
 /// anatomy, the calibrated phoneme targets, the default pitch) blends with these weights; at a
 /// preset it is exactly that preset.
 ///
-/// Deserializes from a preset name (`"female"`) or `{ "female": f, "child": c }`.
+/// [`BodyTraits`] then build one person from that average.
+///
+/// Deserializes from a preset name (`"female"`) or `{ "female": f, "child": c }`, with any of
+/// `size`, `throat`, `folds` and `sinuses` beside them.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize)]
 pub struct BodyMix {
     pub female: f64,
     pub child: f64,
+    #[serde(flatten)]
+    pub traits: BodyTraits,
 }
 
+const PLAIN: BodyTraits = BodyTraits { size: 1.0, throat: 1.0, folds: 1.0, sinuses: 0.0 };
+
 impl BodyMix {
-    pub const MALE: BodyMix = BodyMix { female: 0.0, child: 0.0 };
-    pub const FEMALE: BodyMix = BodyMix { female: 1.0, child: 0.0 };
-    pub const CHILD: BodyMix = BodyMix { female: 0.0, child: 1.0 };
+    pub const MALE: BodyMix = BodyMix { female: 0.0, child: 0.0, traits: PLAIN };
+    pub const FEMALE: BodyMix = BodyMix { female: 1.0, child: 0.0, traits: PLAIN };
+    pub const CHILD: BodyMix = BodyMix { female: 0.0, child: 1.0, traits: PLAIN };
 
     /// Clamped to 0..1 (non-finite values count as 0).
     pub fn new(female: f64, child: f64) -> BodyMix {
         let c = |x: f64| if x.is_finite() { clamp(x, 0.0, 1.0) } else { 0.0 };
-        BodyMix { female: c(female), child: c(child) }
+        BodyMix { female: c(female), child: c(child), traits: PLAIN }
+    }
+
+    /// This mix with a person's build (clamped, [`BodyTraits::new`]).
+    pub fn with_traits(self, t: BodyTraits) -> BodyMix {
+        BodyMix { traits: BodyTraits::new(t.size, t.throat, t.folds, t.sinuses), ..self }
+    }
+
+    /// The same body with every value in range.
+    pub fn clamped(self) -> BodyMix {
+        BodyMix::new(self.female, self.child).with_traits(self.traits)
     }
 
     /// Weights of male, female and child (they sum to 1).
     pub fn weights(self) -> [(BodyName, f64); 3] {
-        let BodyMix { female: f, child: c } = BodyMix::new(self.female, self.child);
+        let BodyMix { female: f, child: c, .. } = BodyMix::new(self.female, self.child);
         [(BodyName::Male, (1.0 - c) * (1.0 - f)), (BodyName::Female, (1.0 - c) * f), (BodyName::Child, c)]
     }
 
-    /// The preset this is exactly, if any.
+    /// The preset the weights are exactly, if any (whatever the build).
     pub fn preset(self) -> Option<BodyName> {
         self.weights().iter().find(|(_, w)| *w == 1.0).map(|(b, _)| *b)
     }
@@ -383,12 +449,12 @@ impl BodyMix {
         self.weights().iter().fold(0.0, |acc, (b, w)| acc + w * f(*b))
     }
 
-    /// The blended anatomy (named after the nearest preset).
+    /// The blended anatomy (named after the nearest preset), with the build applied.
     pub fn body(self) -> HumanBody {
         if let Some(b) = self.preset() {
-            return b.body();
+            return self.traits.on(b.body());
         }
-        HumanBody {
+        self.traits.on(HumanBody {
             name: self.nearest().body().name,
             scale: self.blend(|b| b.body().scale),
             pharynx: self.blend(|b| b.body().pharynx),
@@ -396,7 +462,8 @@ impl BodyMix {
             lip_width: self.blend(|b| b.body().lip_width),
             fold_length: self.blend(|b| b.body().fold_length),
             open_phase: self.blend(|b| b.body().open_phase),
-        }
+            sinuses: 0.0,
+        })
     }
 }
 
@@ -427,11 +494,13 @@ impl<'de> Deserialize<'de> for BodyMix {
                 female: f64,
                 #[serde(default)]
                 child: f64,
+                #[serde(flatten)]
+                traits: BodyTraits,
             },
         }
         Ok(match Wire::deserialize(d)? {
             Wire::Name(s) => BodyMix::from(s.as_str()),
-            Wire::Mix { female, child } => BodyMix::new(female, child),
+            Wire::Mix { female, child, traits } => BodyMix::new(female, child).with_traits(traits),
         })
     }
 }
@@ -462,12 +531,14 @@ pub const NEUTRAL: HumanArtic = HumanArtic {
 /// −jaw / 9.84 rad.
 const CONDYLE: (f64, f64) = (-2.5, 10.5);
 const JAW_RADIUS: f64 = 9.84;
+/// The widest the jaw opens (cm between the incisors): three fingers.
+pub const JAW_MAX: f64 = 5.0;
 
 /// The turn (rad, template frame) that carries the tongue body: the jaw's rotation beyond
 /// [`NEUTRAL`]'s jaw (the jaw clamped as `compute` clamps it).
 #[inline]
 pub fn tongue_carry_angle(jaw: f64) -> f64 {
-    -(clamp(jaw, -0.2, 3.0) - NEUTRAL.jaw) / JAW_RADIUS
+    -(clamp(jaw, -0.2, JAW_MAX) - NEUTRAL.jaw) / JAW_RADIUS
 }
 
 /// Where the tongue body actually is, in the head frame (template coordinates), for a jaw and the
@@ -797,7 +868,7 @@ impl HumanVocalTract {
         // ---- jaw (rotation about the condyle)
         let jaw_ref = this.p(6.95, 7.75);
         let jaw_r = dist(self.condyle, jaw_ref);
-        let phi = -clamp(a.jaw, -0.2, 3.0) * k / jaw_r;
+        let phi = -clamp(a.jaw, -0.2, JAW_MAX) * k / jaw_r;
         let j = |x: f64, y: f64| rotate_about(this.p(x, y), this.condyle, phi);
 
         // ---- velum flap from PNS; angle from port area
@@ -858,7 +929,7 @@ impl HumanVocalTract {
         let roof_end = outer.len() - 1;
         // upper lip
         let prot = clamp(a.lip_prot, -0.2, 1.6) * k;
-        let spread_w = clamp(a.lip_width, 0.0, 1.0);
+        let spread_w = clamp(a.lip_width, 0.0, 1.5);
         let y_mid = (7.85 - 0.3 * a.jaw) * k;
         let lab = clamp(a.labiodental, 0.0, 1.0);
         let ap = a.lip_ap * k;

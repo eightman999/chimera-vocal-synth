@@ -47,6 +47,18 @@ pub const ARTIC_SPECS: [ArticSpec; N_ARTIC] = [
     spec(0.0, 1.0, 9.0),    // dorsum
 ];
 
+/// How far a score may take `k`: a singer's mouth opens past the performer's range, which hosts have
+/// saved automation against (`ARTIC_SPECS`).
+#[inline]
+fn sung_max(k: ArticKey, max: f64) -> f64 {
+    match k {
+        ArticKey::Jaw => crate::anatomy::human::JAW_MAX,
+        ArticKey::LipAp => 5.6,
+        ArticKey::LipWidth => 1.5,
+        _ => max,
+    }
+}
+
 pub fn artic_spec(k: ArticKey) -> ArticSpec {
     ARTIC_SPECS[k.index()]
 }
@@ -136,8 +148,8 @@ impl ArticulatorBank {
             let s = ARTIC_SPECS[i];
             if tgt < s.min {
                 tgt = s.min;
-            } else if tgt > s.max {
-                tgt = s.max;
+            } else if tgt > sung_max(k, s.max) {
+                tgt = sung_max(k, s.max);
             }
             self.effective.set(k, tgt);
             let w = self.omega[i] * sp;

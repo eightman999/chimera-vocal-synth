@@ -79,8 +79,11 @@ class ChimeraProcessor extends AudioWorkletProcessor {
     return this.x.memory.buffer;
   }
 
+  /** the build it was last given (the engine clamps it, the UI's dials never leave the range) */
+  private build: Partial<BodyMix> = {};
+
   private body(): BodyMix {
-    return { female: this.x.engine_body_female(this.h), child: this.x.engine_body_child(this.h) };
+    return { ...this.build, female: this.x.engine_body_female(this.h), child: this.x.engine_body_child(this.h) };
   }
 
   private postReady(): void {
@@ -110,7 +113,11 @@ class ChimeraProcessor extends AudioWorkletProcessor {
     const x = this.x, h = this.h;
     switch (m.type) {
       case "body":
-        x.engine_set_body(h, m.body.female, m.body.child);
+        {
+          const { female, child, ...build } = m.body;
+          this.build = build;
+          x.engine_set_body(h, female, child, build.size ?? NaN, build.throat ?? NaN, build.folds ?? NaN, build.sinuses ?? NaN);
+        }
         // the new voice starts with an empty score and its clock at zero: the rest would land late
         this.rest = null;
         this.postReady();
