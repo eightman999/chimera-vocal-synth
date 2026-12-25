@@ -36,6 +36,9 @@ pub const WALL_SLACK: WallParams = WallParams { mass: 0.6, resistance: 350.0, st
 pub const WALL_TRACHEA: WallParams = WallParams { mass: 0.6, resistance: 1000.0, stiffness: 1.0e6 };
 /// Nasal mucosa: lossy.
 pub const WALL_NASAL: WallParams = WallParams { mass: 1.0, resistance: 3000.0, stiffness: 1.0e6 };
+/// The human nose's walls: a thin mucosa on bone and cartilage, so they barely yield. Design values.
+/// ([`WALL_NASAL`]'s tissue raised the murmur's lowest resonance and damped it: a blocked nose.)
+pub const WALL_NOSE: WallParams = WallParams { mass: 6.0, resistance: 6000.0, stiffness: 6.0e6 };
 
 /// Critical Reynolds number for onset of turbulence noise.
 pub const RE_CRIT: f64 = 1800.0;

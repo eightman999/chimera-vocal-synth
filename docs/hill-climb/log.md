@@ -3258,3 +3258,33 @@ slides forward, so at 5 cm the drawn chin crosses the throat's line. Nobody has 
 
 **Real songs.** The same six songs were sung again with this mouth: every song's own checks pass with no score or mix edit
 (median pitch error 6–11 cents a voice), and each master is within 0.2 LU of the one before.
+
+## Between batches: a blocked nose (2026-12-26, listening candidate)
+
+The owner heard a stuffed-up nose. It isn't a leak: the port is exactly 0 in vowels and shuts 40 ms after a nasal. It is the
+reverse, a nose that doesn't ring. Against the CSD singer /m n ŋ/ were 7–8 dB short at 150–350 Hz (dB re the vowel, the most nasal
+50 ms of each note), their lowest resonance 345 Hz and 206 Hz wide (male /m/).
+
+- **Both maxillary sinuses** (`HumanAirway::new`): the tube is both sides of the nose but had one side's sinus. 28 cm³, 0.2 cm².
+- **Firm walls** (`WALL_NOSE`): mucosa on bone. `WALL_NASAL`, a soft wall's mass and very lossy, is the creatures' alone now.
+- **Nostrils 1.0 → 1.6 cm², viscous factor 2.5 → 1.5.** Fitted to the singer within anatomy, not sourced.
+
+Male /m/ is now 317 Hz, 122 wide. Level re the vowel (dB, old → new, singer):
+
+| | 150–350 Hz | whole |
+|---|---|---|
+| onset /m/ (29, tuned on) | −16.5 → −13.8, −8.3 | −14.6 → −10.8, −6.7 |
+| coda /ŋ/ (11, tuned on) | −17.7 → −8.7, −9.5 | −15.2 → −6.8, −9.2 |
+| onset /m/ (19, en002/4/7/9) | −7.9 → −4.8, −4.9 | −6.0 → −3.6, −4.9 |
+| onset /n/ (14, en002/4/7/9) | −51.0 → −45.9, −44.1 | −12.4 → −6.9, −4.1 |
+| coda /ŋ/ (22, en002/4/7/9) | −30.7 → −21.9, −17.1 | −15.7 → −12.2, −9.6 |
+
+Not all better: coda /m n/ are now louder than hers in some songs (tuned on: −2.6 against −9.8 for /n/), and 600–900 Hz in /m/ falls too low.
+
+**Trap.** With sinus openings of 0.12 cm² a side the hum was as good, but a nasalised /a/ lost its F1 drop (1.3 → 0.7 dB;
+`sound_marks_acoustic` caught it). At 0.1 the drop is 1.5.
+
+**Regression.** Vowels are sample-identical, so this can't mend anything heard in them. Goldens re-blessed: the nasal cases of
+`analysis.json` and three voice clips and the beat with a nasal in them. 618 Rust and 156 bun tests and e2e pass. `tests/nose.rs` fails on
+the old nose. No TSP (no data here), CSD score or Whisper run; nobody has listened. **Lead:** in vowels, back ones are 10–20 dB
+short of her above 3 kHz, and /u/ is 9 dB over at 1.2 kHz.

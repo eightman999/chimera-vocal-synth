@@ -7,7 +7,7 @@
 use crate::airway::network::{AirwayNetwork, Area, NoiseSpec, PortSpec, Tube, TubeSpec};
 use crate::anatomy::human::{HumanArtic, HumanBody, HumanFrame, HumanVocalTract};
 use crate::math::{PI, exp, js_max, js_min, js_round, smoothstep as smooth, sqrt};
-use crate::physics::{C_SOUND, CM_H2O, RHO, WALL_NASAL, WALL_RELAXED, WALL_SLACK, WALL_SOFT, WALL_TRACHEA, WallParams};
+use crate::physics::{C_SOUND, CM_H2O, RHO, WALL_NOSE, WALL_RELAXED, WALL_SLACK, WALL_SOFT, WALL_TRACHEA, WallParams};
 
 /// The teeth source's band tops out at f = St·u/δ, the jet's speed and eddy size where it meets the
 /// teeth. St is of order 1 for a near-circular jet such as /s/ or /ʃ/ (Krane 2005, JASA 118, eq. 13),
@@ -138,12 +138,13 @@ impl HumanAirway {
                 } else if u < 0.9 {
                     1.4
                 } else {
-                    1.0
+                    // both nostrils
+                    1.6
                 };
                 a * k * k
             })
             .collect();
-        let nasal = net.add_tube(TubeSpec::new("nasal", n_na, na_len, Area::Profile(na_areas)).wall(Some(WALL_NASAL)).perimeter(3.2).viscous(2.5));
+        let nasal = net.add_tube(TubeSpec::new("nasal", n_na, na_len, Area::Profile(na_areas)).wall(Some(WALL_NOSE)).perimeter(3.2).viscous(1.5));
         // three sections where they fit the time step: a child's 1.5 cm fossa in a 64 kHz airway
         // (a 16 or 32 kHz device) had 0.49 cm sections, Courant number 1.09, and the voice rang 3x loud
         let n_fo = js_max(1.0, js_min(3.0, (2.0 * k / dx_min).floor())) as usize;
@@ -163,14 +164,17 @@ impl HumanAirway {
         // piriform fossae branch off ≈2.6 cm above the glottis
         let fossa_node = pharynx.node(((n_ph - 1) as f64).min(js_round((2.6 / 8.8) * n_ph as f64)) as usize);
         net.connect(fossa_node, fossa.first_node());
-        // maxillary sinus (Helmholtz) on the nasal cavity
-        let sinus = net.add_cavity("sinus", 14.0 * k * k * k, None);
-        net.add_port(nasal.node(js_round(n_na as f64 * 0.45) as usize), sinus, PortSpec::new(0.12 * k * k, 0.5 * k).kinetic(0.0, 0.0).no_half_sections());
+        // The maxillary sinuses (Helmholtz) on the nasal cavity: 14 cm³ behind a 0.1 cm² opening on each
+        // side, one cavity here since the tube is both sides of the nose. With one side only, and soft
+        // lossy walls, a hum sounded blocked: the murmur at 150-350 Hz 7-8 dB under a real singer's
+        // (hill-climb log, "a blocked nose").
+        let sinus = net.add_cavity("sinus", 28.0 * k * k * k, None);
+        net.add_port(nasal.node(js_round(n_na as f64 * 0.45) as usize), sinus, PortSpec::new(0.2 * k * k, 0.5 * k).kinetic(0.0, 0.0).no_half_sections());
         // The other sinuses (their pole-zero pairs are what tell one nose from another; Dang & Honda
-        // 1996): the second maxillary, never the size of the first, the frontal and the sphenoidal.
+        // 1996): the ethmoidal, the frontal and the sphenoidal.
         // Volumes (cm³), openings (cm²) and necks (cm) are design values near anatomy.
         if body.sinuses > 0.0 {
-            for (name, at, volume, area, neck) in [("sinus2", 0.52, 10.0, 0.09, 0.7), ("frontal", 0.62, 6.0, 0.06, 1.0), ("sphenoid", 0.15, 5.0, 0.12, 0.4)] {
+            for (name, at, volume, area, neck) in [("ethmoid", 0.52, 10.0, 0.09, 0.7), ("frontal", 0.62, 6.0, 0.06, 1.0), ("sphenoid", 0.15, 5.0, 0.12, 0.4)] {
                 let cavity = net.add_cavity(name, volume * k * k * k, None);
                 net.add_port(nasal.node(js_round(n_na as f64 * at) as usize), cavity, PortSpec::new(area * body.sinuses * k * k, neck * k).kinetic(0.0, 0.0).no_half_sections());
             }
