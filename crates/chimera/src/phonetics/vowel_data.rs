@@ -100,4 +100,8 @@ pub static VOWELS: &[VowelRef] = &[
     // Hillenbrand's American /ɑ/ ("hod") is much fronter (female F2=1552 Hz, +220 Hz too front).
     // Key is ɑ + U+0320 (retracted), leaving English /ɑ/ untouched.
     vref("ɑ̠", "Finnish a (open back)", [700.0, 1180.0, 2550.0], Some([790.0, 1340.0, 2700.0]), None, false, 1.0, 0.95),
+    // Japanese あ, between the front [a] above and /ɑ/: 40 men's and 40 women's, isolated (Nakagawa et al. 1980: men of 22
+    // and 53 years 832/1234/2668 and 854/1268/2515 Hz, women of 19 and 51 1124/1619/3192 and 1071/1552/2807; their
+    // means). Sung on [a], its F2 was 1450 Hz in the adult male. Key is a + U+0320 (retracted).
+    vref("a̠", "Japanese あ (open central)", [843.0, 1251.0, 2592.0], Some([1098.0, 1586.0, 3000.0]), None, false, 1.0, 0.6),
 ];

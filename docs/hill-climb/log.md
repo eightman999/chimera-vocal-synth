@@ -3422,3 +3422,18 @@ Geometry re-blessed (only cases with a narrowed epilarynx); speech goldens untou
 
 **Limits.** VocalSet's singers are mostly classically trained, on English-named vowels, each with their own microphone distance. Pop, enka and anime have
 no population to compare with, and are still 9 dB from this one. No CSD score, TSP or Whisper run; nobody has listened.
+
+### Japanese あ was French
+
+あ was sung on [a], the front vowel of French *patte*: F2 1458 Hz in the adult male, 1744 in the
+female. Forty Japanese men have 1251 and forty women 1586 (Nakagawa et al. 1980, isolated vowels,
+two ages each, averaged). It has its own target now, [a̠], calibrated as the other languages' vowels
+are: F2 1273 and 1596, F3 within 2.3 %. F1 is 12 % low in the man and 21 % in the woman, as for
+every open vowel here: the jaw and lip range ends before it. Sung, it is also nearer the twenty
+singers' /a/: 7.0 -> 5.9 dB in women, 5.8 -> 5.5 in men (they sing Italian vowels, so that is a check
+that nothing broke, not a target).
+
+か゚ き゚ く゚ け゚ こ゚, the nasal が of 鼻濁音, were read as か with the mark dropped; now [ŋ].
+
+No measured formants of *sung* Japanese vowels were found (four search rounds), so え and お keep the
+shared targets, which the sung mouth opens. Not listened to.

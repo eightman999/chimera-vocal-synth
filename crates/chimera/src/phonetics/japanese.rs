@@ -1,6 +1,6 @@
 //! Kana lyrics → sung syllables. One mora is one note, the convention of Japanese singing: each
 //! kana (or a kana with a small ゃゅょ or small vowel) is one syllable whose text is the kana as
-//! typed, and ん and a long vowel's second half get notes of their own. A vowel is one of あ a,
+//! typed, and ん and a long vowel's second half get notes of their own. A vowel is one of あ a̠,
 //! い i, う ɯ (unrounded), え e, お o.
 //!
 //! The script this front end claims is hiragana, katakana (with ー) and half-width katakana. **It
@@ -30,6 +30,8 @@
 //!   ゆう); and the spelling おう → oo (えい is sung e, i). The rule is wrong when the う is a real
 //!   syllable of its own (the う of 思う, written おもう, would sing as a continued o): a hyphen
 //!   between the kana ("おも-う") starts a note of its own, read as the kana is written.
+//! - が行 is [g]. A singer who nasalises it inside a word (鼻濁音, [ŋ]) types か゚ き゚ く゚ け゚ こ゚ (か and ゜): which
+//!   words take it is a choice of style, and many singers no longer do it.
 //! - は and へ are read as written (ha, he); type わ and え for the particle readings (the
 //!   greetings こんにちは and こんばんは are read wa). を is o.
 //!
@@ -41,7 +43,7 @@ use super::syllables::FrontEnd;
 use super::{Segment, Syllable};
 use crate::anatomy::human::BodyMix;
 
-const VOWELS: [&str; 5] = ["a", "i", "ɯ", "e", "o"];
+const VOWELS: [&str; 5] = ["a̠", "i", "ɯ", "e", "o"];
 
 /// Kana this front end reads: hiragana, katakana and half-width katakana letters.
 pub fn is_kana(c: char) -> bool {
@@ -82,9 +84,16 @@ fn voiced_w(c: char) -> Option<char> {
     }
 }
 
-/// A kana's half-voiced form (は → ぱ), or None.
+/// The nasal が row, 鼻濁音, has no letters of its own: か゚ is か and a half-voicing mark, as pronunciation
+/// dictionaries write it. Inside this file each is one private-use letter.
+const NASAL_GA: &str = "\u{E000}\u{E001}\u{E002}\u{E003}\u{E004}";
+
+/// A kana's half-voiced form (は → ぱ, か → か゚), or None.
 fn semivoiced(c: char) -> Option<char> {
     let u = c as u32;
+    if let Some(i) = "かきくけこ".chars().position(|k| k == c) {
+        return NASAL_GA.chars().nth(i);
+    }
     if (0x306F..=0x307D).contains(&u) && (u - 0x306F) % 3 == 0 { char::from_u32(u + 2) } else { None }
 }
 
@@ -150,9 +159,11 @@ fn normalise(word: &str) -> Vec<Kana> {
 }
 
 /// Consonant rows: the five kana of a row (a i u e o) and each one's consonant.
-const ROWS: [(&str, [&str; 5]); 12] = [
+const ROWS: [(&str, [&str; 5]); 13] = [
     ("かきくけこ", ["k"; 5]),
     ("がぎぐげご", ["g"; 5]),
+    // か゚ き゚ く゚ け゚ こ゚, the nasal が row (see `semivoiced`)
+    (NASAL_GA, ["ŋ"; 5]),
     ("さしすせそ", ["s", "ɕ", "s", "s", "s"]),
     ("ざじずぜぞ", ["z", "dʑ", "z", "z", "z"]),
     ("たちつてと", ["t", "tɕ", "ts", "t", "t"]),
@@ -173,19 +184,19 @@ fn base(c: char) -> Option<(&'static str, &'static str)> {
         }
     }
     Some(match c {
-        'あ' => ("", "a"),
+        'あ' => ("", "a̠"),
         'い' | 'ゐ' => ("", "i"),
         'う' => ("", "ɯ"),
         'え' | 'ゑ' => ("", "e"),
         'お' | 'を' => ("", "o"),
-        'や' => ("j", "a"),
+        'や' => ("j", "a̠"),
         'ゆ' => ("j", "ɯ"),
         'よ' => ("j", "o"),
         // わ is written [ɰa] (lips compressed, not rounded), but sung with the inventory's ɰ, the
         // tongue alone, a listener heard ら and the recogniser lost the word (わたし as 新): w
-        'わ' | 'ゎ' => ("w", "a"),
+        'わ' | 'ゎ' => ("w", "a̠"),
         'ゔ' => ("v", "ɯ"),
-        'ゕ' => ("k", "a"),
+        'ゕ' => ("k", "a̠"),
         'ゖ' => ("k", "e"),
         _ => return None,
     })
@@ -197,7 +208,7 @@ fn small_vowel(c: char) -> Option<usize> {
 
 fn small_y(c: char) -> Option<&'static str> {
     Some(match c {
-        'ゃ' => "a",
+        'ゃ' => "a̠",
         'ゅ' => "ɯ",
         'ょ' => "o",
         _ => return None,
@@ -372,7 +383,7 @@ pub fn word_syllables(word: &str) -> Vec<Syllable> {
                     let mut segs: Vec<Segment> = onset.iter().map(|c| consonant(if affricate && *c == "z" { "dz" } else { c })).collect();
                     // a yōon's consonant is palatalised: the tongue body is at the j while it is made
                     if segs.len() == 2 && segs[1].ipa == "j" {
-                        if segs[0].ipa == "g" {
+                        if matches!(segs[0].ipa.as_str(), "g" | "ŋ") {
                             // but not ぎゃ's: the tongue body is what closes a velar, and
                             // palatalised it let the voice through (the closure 15-20 dB under
                             // the vowel, where が's is silent), so a listener heard no ぎ. The

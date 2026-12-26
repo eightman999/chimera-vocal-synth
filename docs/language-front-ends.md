@@ -138,8 +138,13 @@ too many. To hold a mora where the tune does, type ー (or the router's `~`, spa
   がっこう as 過去. Before a vowel, a glide, a tap, ん or the end of a word (あっ!) a glottal stop
   cuts the note before and is held, silent, through っ's own note as its nucleus; at the start of a word there is
   no note to go on from and it is dropped.
+- **あ is [a̠]**, a target of its own between French [a] and English [ɑ]: F2 1251 Hz in men and 1586 in
+  women (Nakagawa et al. 1980), where [a] had 1450 and 1744. え and お are sung on the shared [e] and [o],
+  which the sung mouth opens.
 - **Consonants:** し [ɕ], ち [tɕ], つ [ts], ふ [ɸ], ひ [ç], じ ぢ [dʑ], ず づ [z], に [ɲ], the ら行 a
   tap [ɾ]. The ざ行 is the affricate [dz] at the start of a word and after ん, [z] between vowels.
+  The が行 is [g] everywhere; type か゚ き゚ く゚ け゚ こ゚ (か and ゜) for the nasal が of 鼻濁音, [ŋ]. Which
+  words take it is a choice of style, and many singers no longer do it, so it isn't guessed.
   **わ is [w]**: it is written [ɰ] (the lips compressed, not rounded), but the inventory's [ɰ] is
   the tongue alone, and a listener heard it as ら. **う is the unrounded [ɯ]**, a vowel the
   inventory already has (Korean's ㅡ). A yōon's consonant is palatalised (きゃ [kʲja]), except
