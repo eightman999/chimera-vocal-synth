@@ -44,23 +44,23 @@ fn shown(text: &str) -> Vec<String> {
 #[test]
 fn the_basic_table_and_the_irregular_kana() {
     assert_eq!(sung("さくら"), "sa̠.kʰɯ̠.ɾa̠");
-    assert_eq!(sung("かえる"), "kʰa̠.e.ɾɯ̠");
-    assert_eq!(sung("あいうえお"), "a̠.i.ɯ̠.e.o");
-    assert_eq!(sung("なにぬねの"), "na̠.ɲi.nɯ̠.ne.no");
-    assert_eq!(sung("まみむめも らりるれろ"), "ma̠.mi.mɯ̠.me.mo.ɾa̠.ɾi.ɾɯ̠.ɾe.ɾo");
+    assert_eq!(sung("かえる"), "kʰa̠.e̞.ɾɯ̠");
+    assert_eq!(sung("あいうえお"), "a̠.i\u{31d}.ɯ̠.e̞.o\u{31d}");
+    assert_eq!(sung("なにぬねの"), "na̠.ɲi\u{31d}.nɯ̠.ne̞.no\u{31d}");
+    assert_eq!(sung("まみむめも らりるれろ"), "ma̠.mi\u{31d}.mɯ̠.me̞.mo\u{31d}.ɾa̠.ɾi\u{31d}.ɾɯ̠.ɾe̞.ɾo\u{31d}");
     // わ is w: sung as the tongue-only [ɰ] a listener heard ら
-    assert_eq!(sung("やゆよ わを"), "ja̠.jɯ̠.jo.wa̠.o");
+    assert_eq!(sung("やゆよ わを"), "ja̠.jɯ̠.jo\u{31d}.wa̠.o\u{31d}");
     // し ち つ ふ ひ and the rows around them
-    assert_eq!(sung("さしすせそ"), "sa̠.ɕi.sɯ̠.se.so");
-    assert_eq!(sung("たちつてと"), "tʰa̠.tɕi.tsɯ̠.tʰe.tʰo");
-    assert_eq!(sung("はひふへほ"), "ha̠.çi.ɸɯ̠.he.ho");
+    assert_eq!(sung("さしすせそ"), "sa̠.ɕi\u{31d}.sɯ̠.se̞.so\u{31d}");
+    assert_eq!(sung("たちつてと"), "tʰa̠.tɕi\u{31d}.tsɯ̠.tʰe̞.tʰo\u{31d}");
+    assert_eq!(sung("はひふへほ"), "ha̠.çi\u{31d}.ɸɯ̠.he̞.ho\u{31d}");
     // voiced, and the じ/ぢ and ず/づ pairs; ざ行 is an affricate at the start of a word
-    assert_eq!(sung("ざじずぜぞ"), "dza̠.dʑi.zɯ̠.ze.zo");
-    assert_eq!(sung("ぞう かぜ"), "dzo.~o.kʰa̠.ze");
-    assert_eq!(sung("だぢづでど"), "da̠.dʑi.zɯ̠.de.do");
-    assert_eq!(sung("がぎぐげご ばびぶべぼ"), "ga̠.gi.gɯ̠.ge.go.ba̠.bi.bɯ̠.be.bo");
+    assert_eq!(sung("ざじずぜぞ"), "dza̠.dʑi\u{31d}.zɯ̠.ze̞.zo\u{31d}");
+    assert_eq!(sung("ぞう かぜ"), "dzo\u{31d}.~o\u{31d}.kʰa̠.ze̞");
+    assert_eq!(sung("だぢづでど"), "da̠.dʑi\u{31d}.zɯ̠.de̞.do\u{31d}");
+    assert_eq!(sung("がぎぐげご ばびぶべぼ"), "ga̠.gi\u{31d}.gɯ̠.ge̞.go\u{31d}.ba̠.bi\u{31d}.bɯ̠.be̞.bo\u{31d}");
     // the p row
-    assert_eq!(sung("ぱぴぷぺぽ"), "pʰa̠.pʰi.pʰɯ̠.pʰe.pʰo");
+    assert_eq!(sung("ぱぴぷぺぽ"), "pʰa̠.pʰi\u{31d}.pʰɯ̠.pʰe̞.pʰo\u{31d}");
     // the text is the kana as typed
     assert_eq!(shown("さくら"), ["さ", "く", "ら"]);
 }
@@ -97,45 +97,45 @@ fn a_yoon_palatalises_its_consonant() {
 
 #[test]
 fn yoon_and_the_loanword_kana() {
-    assert_eq!(sung("きょう"), "kʰjo.~o");
+    assert_eq!(sung("きょう"), "kʰjo\u{31d}.~o\u{31d}");
     assert_eq!(shown("きょう"), ["きょ", "う"]);
-    assert_eq!(sung("しゃしん"), "ɕa̠.ɕiŋ.ŋ");
-    assert_eq!(sung("りょこう"), "ɾjo.kʰo.~o");
-    assert_eq!(sung("ちゃ じゃ にゃ ひゃ みゃ ぎゅ びょ ぴゅ"), "tɕa̠.dʑa̠.ɲa̠.hja̠.mja̠.gjɯ̠.bjo.pʰjɯ̠");
+    assert_eq!(sung("しゃしん"), "ɕa̠.ɕi\u{31d}ŋ.ŋ");
+    assert_eq!(sung("りょこう"), "ɾjo\u{31d}.kʰo\u{31d}.~o\u{31d}");
+    assert_eq!(sung("ちゃ じゃ にゃ ひゃ みゃ ぎゅ びょ ぴゅ"), "tɕa̠.dʑa̠.ɲa̠.hja̠.mja̠.gjɯ̠.bjo\u{31d}.pʰjɯ̠");
     // small kana for loanwords
-    assert_eq!(sung("ふぁ ふぃ ふぇ ふぉ"), "ɸa̠.ɸi.ɸe.ɸo");
-    assert_eq!(sung("てぃ でぃ とぅ どぅ"), "tʰi.di.tʰɯ̠.dɯ̠");
-    assert_eq!(sung("うぃ うぇ うぉ"), "wi.we.wo");
-    assert_eq!(sung("ちぇ しぇ じぇ"), "tɕe.ɕe.dʑe");
-    assert_eq!(sung("ゔぁ ゔぃ ゔ ゔぇ ゔぉ"), "va̠.vi.vɯ̠.ve.vo");
-    assert_eq!(sung("つぁ くぁ いぇ でゅ ふゅ"), "tsa̠.kʰwa̠.je.djɯ̠.ɸjɯ̠");
+    assert_eq!(sung("ふぁ ふぃ ふぇ ふぉ"), "ɸa̠.ɸi\u{31d}.ɸe̞.ɸo\u{31d}");
+    assert_eq!(sung("てぃ でぃ とぅ どぅ"), "tʰi\u{31d}.di\u{31d}.tʰɯ̠.dɯ̠");
+    assert_eq!(sung("うぃ うぇ うぉ"), "wi\u{31d}.we̞.wo\u{31d}");
+    assert_eq!(sung("ちぇ しぇ じぇ"), "tɕe̞.ɕe̞.dʑe̞");
+    assert_eq!(sung("ゔぁ ゔぃ ゔ ゔぇ ゔぉ"), "va̠.vi\u{31d}.vɯ̠.ve̞.vo\u{31d}");
+    assert_eq!(sung("つぁ くぁ いぇ でゅ ふゅ"), "tsa̠.kʰwa̠.je̞.djɯ̠.ɸjɯ̠");
     // one note for the kana and its small kana
     assert_eq!(shown("ファイト"), ["ファ", "イ", "ト"]);
-    assert_eq!(sung("ファイト"), "ɸa̠.i.tʰo");
+    assert_eq!(sung("ファイト"), "ɸa̠.i\u{31d}.tʰo\u{31d}");
 }
 
 #[test]
 fn n_is_a_note_of_its_own_a_hum_on_the_nasal_of_what_follows() {
     // a mora is a note: a hum, the nasal as the note's nucleus, and the note before closes into it
     // (a short coda of the same nasal)
-    assert_eq!(sung("しんぶん"), "ɕim.m.bɯ̠ŋ.ŋ"); // before b, and at the end of a word
-    assert_eq!(sung("さんぽ"), "sa̠m.m.pʰo");
-    assert_eq!(sung("もんもん"), "mom.m.moŋ.ŋ");
-    assert_eq!(sung("ぎんこう"), "giŋ.ŋ.kʰo.~o");
+    assert_eq!(sung("しんぶん"), "ɕi\u{31d}m.m.bɯ̠ŋ.ŋ"); // before b, and at the end of a word
+    assert_eq!(sung("さんぽ"), "sa̠m.m.pʰo\u{31d}");
+    assert_eq!(sung("もんもん"), "mo\u{31d}m.m.mo\u{31d}ŋ.ŋ");
+    assert_eq!(sung("ぎんこう"), "gi\u{31d}ŋ.ŋ.kʰo\u{31d}.~o\u{31d}");
     assert_eq!(sung("まんが"), "ma̠ŋ.ŋ.ga̠");
-    assert_eq!(sung("ほん"), "hoŋ.ŋ");
-    assert_eq!(sung("こんや"), "kʰoŋ.ŋ.ja̠"); // before a glide
-    assert_eq!(sung("れんあい"), "ɾeŋ.ŋ.a̠.i"); // before a vowel
-    assert_eq!(sung("せんせい"), "seŋ.ŋ.se.i"); // before a fricative
+    assert_eq!(sung("ほん"), "ho\u{31d}ŋ.ŋ");
+    assert_eq!(sung("こんや"), "kʰo\u{31d}ŋ.ŋ.ja̠"); // before a glide
+    assert_eq!(sung("れんあい"), "ɾe̞ŋ.ŋ.a̠.i\u{31d}"); // before a vowel
+    assert_eq!(sung("せんせい"), "se̞ŋ.ŋ.se̞.i\u{31d}"); // before a fricative
     assert_eq!(sung("かんたん"), "kʰa̠n.n.tʰa̠ŋ.ŋ");
-    assert_eq!(sung("ごりらんど"), "go.ɾi.ɾa̠n.n.do");
+    assert_eq!(sung("ごりらんど"), "go\u{31d}.ɾi\u{31d}.ɾa̠n.n.do\u{31d}");
     assert_eq!(sung("さんま"), "sa̠m.m.ma̠");
     // before the palatals it is n
-    assert_eq!(sung("こんにちわ"), "kʰon.n.ɲi.tɕi.wa̠");
-    assert_eq!(sung("はんちょう"), "ha̠n.n.tɕo.~o");
+    assert_eq!(sung("こんにちわ"), "kʰo\u{31d}n.n.ɲi\u{31d}.tɕi\u{31d}.wa̠");
+    assert_eq!(sung("はんちょう"), "ha̠n.n.tɕo\u{31d}.~o\u{31d}");
     // the ざ行 after ん is an affricate; between vowels it is not
-    assert_eq!(sung("あんざい"), "a̠n.n.dza̠.i");
-    assert_eq!(sung("かんずめ"), "kʰa̠n.n.dzɯ̠.me");
+    assert_eq!(sung("あんざい"), "a̠n.n.dza̠.i\u{31d}");
+    assert_eq!(sung("かんずめ"), "kʰa̠n.n.dzɯ̠.me̞");
     assert_eq!(sung("あざ"), "a̠.za̠");
     // ん's note shows the kana, has no onset or coda, and hums the nasal for the whole note; the
     // note before closes into it in one movement (a closing rhyme), its vowel nasalised over the
@@ -147,7 +147,7 @@ fn n_is_a_note_of_its_own_a_hum_on_the_nasal_of_what_follows() {
     assert_eq!((s[0].coda[0].ipa.as_str(), s[0].coda[0].dur, s[0].closing, s[0].nasal_lead), ("ŋ", Some(0.08), Some(0.2), Some(0.6)));
     // after a long vowel the chain closes into it (the planner reads a chain's coda from its first
     // note), and a second ん goes on with the hum
-    assert_eq!(sung("ほーん"), "hoŋ.~o.ŋ");
+    assert_eq!(sung("ほーん"), "ho\u{31d}ŋ.~o\u{31d}.ŋ");
     assert_eq!(sung("あんん"), "a̠ŋ.ŋ.~ŋ");
     // with no vowel before it (the start of a word) it starts on its own, and a long mark after it
     // holds the hum
@@ -160,7 +160,7 @@ fn small_tsu_is_a_note_that_ends_in_the_long_consonant() {
     // がっこう: っ is a mora, so a note. The vowel before goes on into it, and the k after it is
     // held 0.25 s longer than a single one (0.064 s sung), out of that note
     assert_eq!(shown("がっこう"), ["が", "っ", "こ", "う"]);
-    assert_eq!(sung("がっこう"), "ga̠.~a̠.kʰo.~o");
+    assert_eq!(sung("がっこう"), "ga̠.~a̠.kʰo\u{31d}.~o\u{31d}");
     assert!(syls("がこう")[1].onset[0].dur.is_none());
     let held = |text: &str| syls(text)[2].onset[0].dur.unwrap();
     assert!((held("がっこう") - 0.314).abs() < 1e-9);
@@ -168,7 +168,7 @@ fn small_tsu_is_a_note_that_ends_in_the_long_consonant() {
     assert!((held("ざっし") - 0.346).abs() < 1e-9);
     assert!((held("まっちゃ") - 0.362).abs() < 1e-9);
     assert_eq!(shown("きって"), ["き", "っ", "て"]);
-    assert_eq!(sung("きって"), "kʰi.~i.tʰe");
+    assert_eq!(sung("きって"), "kʰi\u{31d}.~i\u{31d}.tʰe̞");
     // with no consonant to hold (the end of a word, a vowel, a glide): a glottal stop cuts the note
     // before, and っ's own note is the stop held, silent
     assert_eq!(sung("あっ"), "a̠ʔ.ʔ");
@@ -181,20 +181,20 @@ fn small_tsu_is_a_note_that_ends_in_the_long_consonant() {
 
 #[test]
 fn long_vowels_continue_the_vowel_as_melisma() {
-    assert_eq!(sung("コーヒー"), "kʰo.~o.çi.~i");
+    assert_eq!(sung("コーヒー"), "kʰo\u{31d}.~o\u{31d}.çi\u{31d}.~i\u{31d}");
     assert_eq!(shown("コーヒー"), ["コ", "ー", "ヒ", "ー"]);
-    assert_eq!(sung("おかあさん"), "o.kʰa̠.~a̠.sa̠ŋ.ŋ");
+    assert_eq!(sung("おかあさん"), "o\u{31d}.kʰa̠.~a̠.sa̠ŋ.ŋ");
     assert_eq!(shown("おかあさん"), ["お", "か", "あ", "さ", "ん"]);
-    assert_eq!(sung("とうきょう"), "tʰo.~o.kʰjo.~o"); // おう is oo
-    assert_eq!(sung("せんせい"), "seŋ.ŋ.se.i"); // えい is e and i: singers sing the い
-    assert_eq!(sung("ええ"), "e.~e");
-    assert_eq!(sung("おおきい"), "o.~o.kʰi.~i");
-    assert_eq!(sung("ゆうき"), "jɯ̠.~ɯ̠.kʰi");
+    assert_eq!(sung("とうきょう"), "tʰo\u{31d}.~o\u{31d}.kʰjo\u{31d}.~o\u{31d}"); // おう is oo
+    assert_eq!(sung("せんせい"), "se̞ŋ.ŋ.se̞.i\u{31d}"); // えい is e and i: singers sing the い
+    assert_eq!(sung("ええ"), "e̞.~e̞");
+    assert_eq!(sung("おおきい"), "o\u{31d}.~o\u{31d}.kʰi\u{31d}.~i\u{31d}");
+    assert_eq!(sung("ゆうき"), "jɯ̠.~ɯ̠.kʰi\u{31d}");
     // 〜 holds the vowel like ー
     assert_eq!(sung("さ〜くら"), "sa̠.~a̠.kʰɯ̠.ɾa̠");
     // a different vowel is a note of its own
-    assert_eq!(sung("かい"), "kʰa̠.i");
-    assert_eq!(sung("とおい"), "tʰo.~o.i");
+    assert_eq!(sung("かい"), "kʰa̠.i\u{31d}");
+    assert_eq!(sung("とおい"), "tʰo\u{31d}.~o\u{31d}.i\u{31d}");
     // every melisma note is a continuation of the vowel before it
     for s in syls("コーヒー おかあさん").iter().filter(|s| s.melisma == Some(true)) {
         assert!(s.onset.is_empty() && s.coda.is_empty());
@@ -204,10 +204,10 @@ fn long_vowels_continue_the_vowel_as_melisma() {
 #[test]
 fn a_hyphen_starts_a_note_of_its_own_where_a_long_vowel_would_be_read() {
     // 思う is おもう, but its う is a syllable of its own
-    assert_eq!(sung("おもう"), "o.mo.~o");
-    assert_eq!(sung("おも-う"), "o.mo.ɯ̠");
+    assert_eq!(sung("おもう"), "o\u{31d}.mo\u{31d}.~o\u{31d}");
+    assert_eq!(sung("おも-う"), "o\u{31d}.mo\u{31d}.ɯ̠");
     assert_eq!(shown("おも-う"), ["お", "も", "う"]);
-    assert_eq!(sung("お-おきい"), "o.o.kʰi.~i");
+    assert_eq!(sung("お-おきい"), "o\u{31d}.o\u{31d}.kʰi\u{31d}.~i\u{31d}");
     // and a hyphen at the end of a word, or between words, changes nothing
     assert_eq!(sung("さくら-"), "sa̠.kʰɯ̠.ɾa̠");
     assert_eq!(syls("さくら-さくら").len(), 6);
@@ -216,27 +216,27 @@ fn a_hyphen_starts_a_note_of_its_own_where_a_long_vowel_would_be_read() {
 #[test]
 fn katakana_and_half_width_katakana_read_like_hiragana() {
     assert_eq!(sung("コーヒー"), sung("こーひー"));
-    assert_eq!(sung("ヴァイオリン"), "va̠.i.o.ɾiŋ.ŋ");
+    assert_eq!(sung("ヴァイオリン"), "va̠.i\u{31d}.o\u{31d}.ɾi\u{31d}ŋ.ŋ");
     assert_eq!(sung("ガッコウ"), sung("がっこう"));
     // half-width: voicing marks join the kana before them and stay in its text
-    assert_eq!(sung("ｶﾞｯｺｳ"), "ga̠.~a̠.kʰo.~o");
+    assert_eq!(sung("ｶﾞｯｺｳ"), "ga̠.~a̠.kʰo\u{31d}.~o\u{31d}");
     assert_eq!(shown("ｶﾞｯｺｳ"), ["ｶﾞ", "ｯ", "ｺ", "ｳ"]);
-    assert_eq!(sung("ﾊﾟﾝ ｺｰﾋｰ"), "pʰa̠ŋ.ŋ.kʰo.~o.çi.~i");
+    assert_eq!(sung("ﾊﾟﾝ ｺｰﾋｰ"), "pʰa̠ŋ.ŋ.kʰo\u{31d}.~o\u{31d}.çi\u{31d}.~i\u{31d}");
     // a combining mark does too (text typed as か + U+3099)
     assert_eq!(sung("か\u{3099}"), "ga̠");
     // iteration marks repeat the kana before them
-    assert_eq!(sung("ここゝ"), "kʰo.kʰo.kʰo");
+    assert_eq!(sung("ここゝ"), "kʰo\u{31d}.kʰo\u{31d}.kʰo\u{31d}");
     assert_eq!(sung("はゞ"), "ha̠.ba̠");
 }
 
 #[test]
 fn particles_read_as_written() {
-    assert_eq!(sung("わたしは"), "wa̠.tʰa̠.ɕi.ha̠");
-    assert_eq!(sung("へや"), "he.ja̠");
-    assert_eq!(sung("わたしわ"), "wa̠.tʰa̠.ɕi.wa̠");
+    assert_eq!(sung("わたしは"), "wa̠.tʰa̠.ɕi\u{31d}.ha̠");
+    assert_eq!(sung("へや"), "he̞.ja̠");
+    assert_eq!(sung("わたしわ"), "wa̠.tʰa̠.ɕi\u{31d}.wa̠");
     // but the two greetings that end in the particle は are read wa, and show the kana typed
-    assert_eq!(sung("こんにちは"), "kʰon.n.ɲi.tɕi.wa̠");
-    assert_eq!(sung("こんばんは"), "kʰom.m.ba̠ŋ.ŋ.wa̠");
+    assert_eq!(sung("こんにちは"), "kʰo\u{31d}n.n.ɲi\u{31d}.tɕi\u{31d}.wa̠");
+    assert_eq!(sung("こんばんは"), "kʰo\u{31d}m.m.ba̠ŋ.ŋ.wa̠");
     assert_eq!(shown("こんにちは").last().unwrap(), "は");
 }
 
@@ -452,7 +452,7 @@ fn a_half_width_long_mark_continues_a_word_and_never_starts_one() {
 #[test]
 fn a_voiced_wa_row_kana_reads_alike_however_it_is_typed() {
     // review of #148: ヷ sang [v], ﾜﾞ and ワ + U+3099 sang [w]
-    for (pre, half, combining, ipa) in [("ヷ", "ﾜﾞ", "ワ\u{3099}", "va̠"), ("ヺ", "ｦﾞ", "ヲ\u{3099}", "vo"), ("ヸ", "ヸ", "ヰ\u{3099}", "vi"), ("ヹ", "ヹ", "ヱ\u{3099}", "ve")] {
+    for (pre, half, combining, ipa) in [("ヷ", "ﾜﾞ", "ワ\u{3099}", "va̠"), ("ヺ", "ｦﾞ", "ヲ\u{3099}", "vo\u{31d}"), ("ヸ", "ヸ", "ヰ\u{3099}", "vi\u{31d}"), ("ヹ", "ヹ", "ヱ\u{3099}", "ve̞")] {
         assert_eq!(sung(pre), ipa, "{pre}");
         assert_eq!(sung(half), ipa, "{half}");
         assert_eq!(sung(combining), ipa, "{combining}");
@@ -463,7 +463,7 @@ fn a_voiced_wa_row_kana_reads_alike_however_it_is_typed() {
     // it sang wa.wa); ヲヾ likewise, and a plain ゝ only repeats
     assert_eq!(sung("わゞ"), "wa̠.va̠");
     assert_eq!(sung("わゞ"), sung("わゝ\u{3099}"));
-    assert_eq!(sung("ヲヾ"), "o.vo");
+    assert_eq!(sung("ヲヾ"), "o\u{31d}.vo\u{31d}");
     assert_eq!(sung("わゝ"), "wa̠.wa̠");
     assert_eq!(shown("わゞ"), ["わ", "ゞ"]);
     assert_eq!(shown("ﾜﾞｲﾝ"), ["ﾜﾞ", "ｲ", "ﾝ"]);
@@ -481,11 +481,11 @@ fn half_width_punctuation_ends_phrases_as_the_full_width_does() {
 #[test]
 fn a_half_voicing_mark_on_the_ka_row_is_the_nasal_ga() {
     // 鼻濁音, as pronunciation dictionaries write it; it used to read as か with the mark dropped
-    assert_eq!(sung("か゚き゚く゚け゚こ゚"), "ŋa̠.ŋi.ŋɯ̠.ŋe.ŋo");
-    assert_eq!(sung("かか゜み カカ゜ミ"), "kʰa̠.ŋa̠.mi.kʰa̠.ŋa̠.mi");
-    assert_eq!(sung("ｶｶﾟﾐ"), "kʰa̠.ŋa̠.mi");
-    assert_eq!(sung("おんか゜く"), "oŋ.ŋ.ŋa̠.kʰɯ̠");
-    assert_eq!(sung("にんき゜ょ"), "ɲiŋ.ŋ.ŋjo");
+    assert_eq!(sung("か゚き゚く゚け゚こ゚"), "ŋa̠.ŋi\u{31d}.ŋɯ̠.ŋe̞.ŋo\u{31d}");
+    assert_eq!(sung("かか゜み カカ゜ミ"), "kʰa̠.ŋa̠.mi\u{31d}.kʰa̠.ŋa̠.mi\u{31d}");
+    assert_eq!(sung("ｶｶﾟﾐ"), "kʰa̠.ŋa̠.mi\u{31d}");
+    assert_eq!(sung("おんか゜く"), "o\u{31d}ŋ.ŋ.ŋa̠.kʰɯ̠");
+    assert_eq!(sung("にんき゜ょ"), "ɲi\u{31d}ŋ.ŋ.ŋjo\u{31d}");
     // the plain が row and the は row's marks are as they were
     assert_eq!(sung("がぱ"), "ga̠.pʰa̠");
 }
@@ -538,14 +538,14 @@ fn spoken_kana_are_read_as_tokyo_says_them() {
     assert_eq!(spoken("とうきょう"), "to̞o̞kjo̞o̞|");
     // い and う devoice between voiceless consonants and at the end of a statement
     assert_eq!(spoken("くさ です。"), "k(ɯ̠)sa̠|de̞s(ɯ̠)|");
-    assert_eq!(spoken("した"), "ɕ(i)t̪a̠|");
+    assert_eq!(spoken("した"), "ɕ(i\u{31d})t̪a̠|");
     // but not at the end of a question, before a voiced sound, or in two morae running
     assert_eq!(spoken("です？"), "de̞sɯ̠ɯ̠|");
     assert_eq!(spoken("すず"), "sɯ̠zɯ̠|");
-    assert_eq!(spoken("きくち"), "k(i)kɯ̠tɕ(i)|");
+    assert_eq!(spoken("きくち"), "k(i\u{31d})kɯ̠tɕ(i\u{31d})|");
     // nor in a song
     assert!(syls("くさ").iter().all(|s| s.nucleus.devoiced.is_none()));
-    assert_eq!(spoken("こんにちは"), "ko̞nɲitɕiwa̠|");
+    assert_eq!(spoken("こんにちは"), "ko̞nɲi\u{31d}tɕi\u{31d}wa̠|");
     // kanji have no reading here; what is around them is said
     assert_eq!(spoken("私 です"), "de̞s(ɯ̠)|");
     assert!(to_phrases("私。 hello").is_empty());

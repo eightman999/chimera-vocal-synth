@@ -293,7 +293,8 @@ fn pressure_and_legato_match_across_render_block_boundaries() {
 #[test]
 fn the_steady_jet_develops_only_while_the_singers_folds_are_apart() {
     // Use the same gap through an unpitched breath and a sung /h/.
-    // No extra hiss in an ordinary vowel, including the one after /h/.
+    // No extra hiss in an ordinary vowel, including the one after /h/. It was 2-3 times in /h/, which with さ し か
+    // stood out of a song ("the consonants may be too strong": hill-climb log, "The consonants stick out").
     for natural in [0., 1.] {
         let mut v = HumanVoice::new(48000.0, BODY_FEMALE, 2);
         v.set_source(&SourcePatch { natural: Some(natural), ..Default::default() });
@@ -316,7 +317,7 @@ fn the_steady_jet_develops_only_while_the_singers_folds_are_apart() {
         if natural == 0.0 {
             assert_eq!(during, before);
         } else {
-            assert!((2.0..3.0).contains(&(during / before)));
+            assert!((1.2..1.8).contains(&(during / before)), "{}", during / before);
         }
     }
 }

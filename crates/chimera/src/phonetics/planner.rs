@@ -299,6 +299,13 @@ fn open_neighbour(ipa: &str) -> Option<(&'static str, f64)> {
     })
 }
 
+/// Japanese's own vowels but あ: the mouth opens and the tongue stays with the palate, so い and う keep their
+/// F1. Carried down as the others' are, い went 324 -> 377 Hz and う 395 -> 495 at the Solo style's openness
+/// (adult male), where the singer of PJS has about 275 and 325 below C4 (99 songs).
+fn holds_the_tongue(ipa: &str) -> bool {
+    matches!(ipa, "i\u{31d}" | "ɯ̠" | "e̞" | "o\u{31d}")
+}
+
 /// A vowel's articulation as sung: `openness` 0..1 (NaN is 0) keeps every vowel's jaw at least
 /// [`OPEN_JAW`] open, opens an open vowel taller ([`TALL_JAW`]) and the others' mouth in front of the tongue
 /// ([`MOUTH_JAW`]), the lips with the teeth ([`OPEN_LIPS`], [`ROUND_LIPS`]), takes the spread
@@ -327,7 +334,7 @@ pub fn sung_vowel_artic(ipa: &str, body: BodyMix, openness: f64) -> Option<Artic
         // the tongue body goes down with the jaw as far as `carried`, held forward
         if let (Some(j0), Some(j)) = (spoken_jaw, a.get(ArticKey::Jaw)) {
             let tall = j + TALL_JAW * w * wide;
-            let carried = js_min(tall, js_max(j0, TONGUE_CARRY));
+            let carried = if holds_the_tongue(ipa) { j0 } else { js_min(tall, js_max(j0, TONGUE_CARRY)) };
             let jaw = tall + if apical { 0.0 } else { MOUTH_JAW * w * (1.0 - wide) };
             a.set(ArticKey::Jaw, j0);
             open_jaw_to(&mut a, jaw, carried - j0);
@@ -786,6 +793,8 @@ struct Seg<'a> {
 const BREATHY_ABDUCTION: f64 = 0.1;
 /// ... and of a devoiced vowel: a voiceless fricative's
 const DEVOICED_ABDUCTION: f64 = 0.3;
+/// Where in a short sung stop the folds start to part (0..1 of its length).
+const SUNG_FOLDS_PART: f64 = 0.55;
 /// How far into its sound a tone is reached (s): the pitch of speech arrives late, a peak near the end of its mora.
 const TONE_LATE: f64 = 0.04;
 /// how long past its release a breathy-voiced stop's folds stay apart (s), at most to the end of
@@ -1028,6 +1037,9 @@ pub fn plan_timed<'a>(input: impl Iterator<Item = TimedSegment<'a>>, o: &PlanOpt
             Manner::Stop if pre_placed_behind_closure(&segs, i) => add_oral(&def.targets, t0 + js_min(PLACED_CLOSURE_DELAY, js_max(0.0, dur - 0.03)), t1, 1.55, def.ipa),
             Manner::Stop => add_oral(&def.targets, t0 + js_min(stop_closure_delay(def.place, prev_seg), js_max(0.0, dur - 0.03)), t1, 1.55, def.ipa),
             Manner::Nasal => add_oral(&def.targets, t0 + js_min(nasal_closure_delay(def.place), js_max(0.0, dur - 0.03)), t1, 1.55, def.ipa),
+            // a light one (`short_ramp`): the tip strikes later, lets go sooner and moves less fast, so it brushes the
+            // ridge instead of resting on it for 35 ms
+            Manner::Tap if s.short_ramp == Some(true) => add_oral(&def.targets, t0 + 0.008, t1 - 0.004, 1.8, def.ipa),
             Manner::Tap => add_oral(&def.targets, t0, t1, 2.8, def.ipa),
             Manner::Trill => {
                 // driven trill: the articulator strikes the place and is pulled back between
@@ -1144,7 +1156,9 @@ pub fn plan_timed<'a>(input: impl Iterator<Item = TimedSegment<'a>>, o: &PlanOpt
                 // breathy tail. Other front ends (including Mandarin's compressed fast-song VOT)
                 // keep the standard 45 ms ramp.
                 let (open_frac, ramp_out) = match (aspirated, s.short_ramp == Some(true), s.vot) {
-                    (true, true, Some(v)) if v < ramp_vot => (0.10, js_max(0.010, 0.045 * (v / ramp_vot))),
+                    // sung, not until the tongue has shut: parted at 0.1 they blew through the closing
+                    // tongue, and た had an [s] before it, as loud at 3 kHz as the vowel
+                    (true, true, Some(v)) if v < ramp_vot => (if o.sung == Some(true) { SUNG_FOLDS_PART } else { 0.10 }, js_max(0.010, 0.045 * (v / ramp_vot))),
                     (true, _, _) => (0.25, 0.045),
                     (false, _, _) => (0.25, 0.02),
                 };

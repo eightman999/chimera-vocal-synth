@@ -33,6 +33,28 @@ pub const FRICATION_FADE_AREA: f64 = 0.9;
 /// The band the teeth source's Re² gain was levelled on (Hz).
 const TEETH_LEVEL_HZ: f64 = 5000.0;
 const TEETH_HIGHPASS_HZ: f64 = 1200.0;
+/// The natural voice's jet from a tongue-body constriction (か, ひ): it runs on along the palate, and most of its
+/// noise is made there (Shadle's "wall source"), not at the constriction. The other sources sit within 1 cm
+/// of it, which is the closed end of the cavity in front, where a source hardly moves the air at that cavity's
+/// resonance: ひ was 20 dB short at 2-4 kHz, and か's burst was all above 4 kHz, as た's is. `WALL_REACH` (cm, body
+/// scale 1), the gain and the band were fitted to か き く け against a Japanese singer (PJS); ひ then came
+/// within 8 dB of his in every band from 1 kHz up without being fitted (hill-climb log, "the consonants stick out").
+const WALL_REACH: f64 = 4.0;
+const WALL_GAIN: f64 = 6e-6;
+const WALL_BAND_HZ: (f64, f64) = (2200.0, 700.0);
+/// How far behind the teeth a constriction is a tongue body's (cm, fading in), and how open it may be (cm²,
+/// fading out).
+const WALL_BEHIND: (f64, f64) = (2.2, 3.0);
+const WALL_AREA: (f64, f64) = (0.25, 1.0);
+/// The natural voice's tongue body lets go at this rate (cm²/s) until [`BODY_LETS_GO`] cm² (and twice it):
+/// Stevens gives 100, 50 and 25 for the lips, the tip and the body. At the tip's 45 か's burst was over in 6 ms.
+const BODY_RELEASE_RATE: f64 = 25.0;
+const BODY_LETS_GO: f64 = 0.2;
+/// ... and its tip shuts at this rate (cm²/s), not at `seal_rate`: た hissed for 30 ms before it closed, 50 dB
+/// over the singer at 3 kHz. The body's closing clicks at this rate, so it keeps `seal_rate`.
+const TIP_SEAL_RATE: f64 = 12.0;
+/// The tongue's tip starts this far behind the teeth (cm).
+const TIP_BEHIND: f64 = 2.2;
 
 #[derive(Clone, Copy, Debug)]
 pub struct NoiseGains {
@@ -102,6 +124,8 @@ pub struct HumanAirway {
     pub aspiration_scale: f64,
     /// Conversion from steady flow to turbulent pressure as the folds part.
     pub(super) steady_jet_scale: f64,
+    /// 0..1, how much of the natural voice's tongue this has: `VoiceSource::natural`
+    pub(super) natural: f64,
     /// areas committed at the start of the current control step (slew-limit baseline)
     base: Option<[Vec<f64>; 4]>,
     base_dt: f64,
@@ -219,6 +243,7 @@ impl HumanAirway {
             lip_open_rate: 7.0,
             aspiration_scale: 1.0,
             steady_jet_scale: 1.0,
+            natural: 0.0,
             base: None,
             base_dt: 0.0,
             noise_list: Vec::with_capacity(8),
@@ -285,7 +310,12 @@ impl HumanAirway {
             // and in the last part slowing with √A, so the area (and the jet through it, ∝ A) comes
             // to rest at the seal instead of stopping dead: at a constant rate the flow's slope
             // dropped to zero at once, a step in the radiated pressure (an audible click)
-            let close_r = |area: f64| -> f64 {
+            let nat = self.natural;
+            // the mouth's sections from here on are the tongue tip's
+            let tip_from = (self.or_areas.len() as f64 * (1.0 - (f.lip_s - f.teeth_s + TIP_BEHIND * self.body.scale) / or_len)) as usize;
+            let tip_seal_r = seal_r + (TIP_SEAL_RATE * k2 - seal_r) * nat;
+            let close_r = |tip: bool, area: f64| -> f64 {
+                let seal_r = if tip { tip_seal_r } else { seal_r };
                 if area < ease {
                     return seal_r * sqrt(js_max(0.0, area) / ease);
                 }
@@ -300,29 +330,39 @@ impl HumanAirway {
             };
             let lip_r = self.lip_open_rate * k2;
             // opening rate of section i at area A: the sections ahead of the teeth are the lips'
-            let open_rate = |i: usize, lips_from: usize, area: f64| -> f64 { if i < lips_from { open_r } else { lip_r + (open_r - lip_r) * smooth(lo, 2.0 * lo, area) } };
-            let clamp_arr = |cur: &mut [f64], old: &[f64], mins: &mut [f64], old_mins: &[f64], lips_from: usize| {
+            let body_r = open_r + (BODY_RELEASE_RATE * k2 - open_r) * nat;
+            let lets_go = BODY_LETS_GO * k2;
+            let open_rate = |i: usize, tip_from: usize, lips_from: usize, area: f64| -> f64 {
+                if i < tip_from {
+                    body_r + (open_r - body_r) * smooth(lets_go, 2.0 * lets_go, area)
+                } else if i < lips_from {
+                    open_r
+                } else {
+                    lip_r + (open_r - lip_r) * smooth(lo, 2.0 * lo, area)
+                }
+            };
+            let clamp_arr = |cur: &mut [f64], old: &[f64], mins: &mut [f64], old_mins: &[f64], tip_from: usize, lips_from: usize| {
                 for i in 0..cur.len() {
                     let d = cur[i] - old[i];
                     if d > 0.0 {
-                        let lim = (open_rate(i, lips_from, old[i]) + gain * cur[i]) * dt;
+                        let lim = (open_rate(i, tip_from, lips_from, old[i]) + gain * cur[i]) * dt;
                         if d > lim {
                             cur[i] = old[i] + lim;
                         }
                     } else {
-                        let lim = (close_r(old[i]) + gain * old[i]) * dt;
+                        let lim = (close_r(i >= tip_from, old[i]) + gain * old[i]) * dt;
                         if d < -lim {
                             cur[i] = old[i] - lim;
                         }
                     }
                     let dm = mins[i] - old_mins[i];
                     if dm > 0.0 {
-                        let lim_m = (open_rate(i, lips_from, old_mins[i]) + gain * mins[i]) * dt;
+                        let lim_m = (open_rate(i, tip_from, lips_from, old_mins[i]) + gain * mins[i]) * dt;
                         if dm > lim_m {
                             mins[i] = old_mins[i] + lim_m;
                         }
                     } else {
-                        let lim_m = (close_r(old_mins[i]) + gain * old_mins[i]) * dt;
+                        let lim_m = (close_r(i >= tip_from, old_mins[i]) + gain * old_mins[i]) * dt;
                         if dm < -lim_m {
                             mins[i] = old_mins[i] - lim_m;
                         }
@@ -335,9 +375,9 @@ impl HumanAirway {
                     }
                 }
             };
-            clamp_arr(&mut self.ph_areas, &base[0], &mut self.ph_min, &base[2], usize::MAX);
+            clamp_arr(&mut self.ph_areas, &base[0], &mut self.ph_min, &base[2], 0, usize::MAX);
             let lips_from = (self.or_areas.len() as f64 * (1.0 - (f.lip_s - f.teeth_s) / or_len)) as usize;
-            clamp_arr(&mut self.or_areas, &base[1], &mut self.or_min, &base[3], lips_from);
+            clamp_arr(&mut self.or_areas, &base[1], &mut self.or_min, &base[3], tip_from, lips_from);
         }
         // A pose past the expected extremes (the tongue pressed into the floor of the mouth moves
         // the pharynx/oral split forward: issue #50, a 5.3 cm oral tube) made sections shorter than
@@ -401,9 +441,18 @@ impl HumanAirway {
             let bwd = to_branch(0.max(min_i - off));
             if src >= 0 && fwd >= 0 && bwd >= 0 {
                 list.push(NoiseSpec::new(src as usize, fwd as usize, bwd as usize, g.constriction * w_area).band(2600.0, 350.0));
-                // obstacle source: a narrow anterior jet impinging on the incisors (sibilants)
                 let s_min = if min_i < n_ph_i { (min_i as f64 + 0.5) * dx_ph } else { self.ph_len + ((min_i - n_ph_i) as f64 + 0.5) * dx_or };
                 let behind = (f.teeth_s - s_min) / self.body.scale;
+                // the palate the tongue body's jet runs along
+                let w_wall = self.natural * smooth(WALL_BEHIND.0, WALL_BEHIND.1, behind) * (1.0 - smooth(WALL_AREA.0 * k2, WALL_AREA.1 * k2, min_a));
+                if w_wall > 1e-3 && min_i >= n_ph_i - 1 {
+                    let reach = js_max(1.0, js_round((WALL_REACH * self.body.scale) / dx)) as isize;
+                    let wall = to_branch((n_tot - 2).min(min_i + reach));
+                    if wall >= 0 && wall != fwd {
+                        list.push(NoiseSpec::new(src as usize, wall as usize, bwd as usize, WALL_GAIN * w_wall).band(WALL_BAND_HZ.0, WALL_BAND_HZ.1));
+                    }
+                }
+                // obstacle source: a narrow anterior jet impinging on the incisors (sibilants)
                 // a jet that leaves its channel at the teeth doesn't strike them: /θ/'s narrowest section
                 // sits 0.7-0.9 cm behind them, /s/'s 1.8-1.9 (hill-climb log, experiment 30)
                 let w_dist = smooth(1.0, 1.5, behind) * (1.0 - smooth(2.6, 4.0, behind));

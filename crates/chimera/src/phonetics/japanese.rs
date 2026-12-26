@@ -335,16 +335,24 @@ fn consonant(ipa: &str) -> Segment {
     Segment { aspirated: vot.map(|_| true), vot, ..Segment::new(ipa) }
 }
 
-/// A voiceless stop between vowels: the folds part less, and shut as the closure opens. The release is 28 ms for k
-/// and 18 for p and t (the median bursts of spontaneous speech are 25 and 16, and a singer's 20 and 14).
+/// A voiceless stop between vowels: the folds part less, and shut as the closure opens. The voice follows the
+/// burst by 21 ms for k and 9-13 for p and t with these; a singer's by 14-25 and 9-13 (PJS). At 28 and 18 it
+/// took 33 and 20. It is held as long as his: the voice is off 84, 76 and 81 ms for k, t and p, and at the 40-60 a
+/// sung stop has otherwise, a woman's ぱ stopped hers for half as long.
 fn medial_stop(ipa: &str) -> Segment {
-    Segment { aspirated: Some(true), vot: Some(if ipa == "k" { 0.028 } else { 0.018 }), short_ramp: Some(true), abduction_scale: Some(0.42), ..Segment::new(ipa) }
+    let (dur, vot) = match ipa {
+        "k" => (0.082, 0.018),
+        "p" => (0.088, 0.012),
+        _ => (0.076, 0.012),
+    };
+    Segment { aspirated: Some(true), dur: Some(dur), vot: Some(vot), short_ramp: Some(true), abduction_scale: Some(0.35), ..Segment::new(ipa) }
 }
 
 /// The consonant a singer makes between two vowels, where it isn't the one that starts a word: the voice hardly
-/// stops for it. [ɣ] and [β], the usual が and ば between vowels, are nearer PJS's singer than the closed stops. ら keeps
-/// its tap: a short [l] measured nearer his (hill-climb log, "Sung か came in late"), but the user
-/// chose the tap. The voiceless ones part the folds for less time: さ kept the voice off 138 ms to his 110, し 158 to 114,
+/// stops for it. [ɣ] and [β], the usual が and ば between vowels, are nearer PJS's singer than the closed stops, and so
+/// are [ʑ] for じ (his voice goes on through it; ours stopped) and a わ and や made with less of the lips and tongue.
+/// ら keeps its tap, a light one: a short [l] measured nearer his (hill-climb log, "Sung か came in late"), but
+/// the user chose the tap. The voiceless ones part the folds for less time: さ kept the voice off 138 ms to his 110, し 158 to 114,
 /// ふ 150 to 82.
 fn between_vowels(ipa: &str) -> Option<Segment> {
     let (say, dur, abduction_scale) = match ipa {
@@ -358,7 +366,10 @@ fn between_vowels(ipa: &str) -> Option<Segment> {
         "ɸ" => ("ɸ", Some(0.05), Some(0.8)),
         "ts" => ("ts", Some(0.085), None),
         "tɕ" => ("tɕ", Some(0.085), None),
-        "dʑ" => ("dʑ", Some(0.06), None),
+        "dʑ" => ("ʑ", Some(0.06), None),
+        "w" => ("w\u{31c}", None, None),
+        "j" => ("j\u{31e}", None, None),
+        "ɾ" => return Some(Segment { short_ramp: Some(true), ..Segment::new("ɾ") }),
         _ => return None,
     };
     Some(Segment { dur, abduction_scale, ..Segment::new(say) })
@@ -468,7 +479,7 @@ pub fn word_syllables(word: &str) -> Vec<Syllable> {
                     let voice_lag = voice_lag(&segs);
                     // (not after っ: its closure is meant to be long, and っ's own note is before it)
                     let onset_share = (!geminate && !segs.is_empty()).then_some(ONSET_SHARE);
-                    out.push(Syllable { text: src.clone(), onset: segs, linked_onset, voice_lag, onset_share, nucleus: Segment::new(vowel), ..Default::default() });
+                    out.push(Syllable { text: src.clone(), onset: segs, linked_onset, voice_lag, onset_share, nucleus: Segment::new(sung_vowel(vowel)), ..Default::default() });
                     head = Some(out.len() - 1);
                     last_vowel = Some(vowel);
                     sings_vowel = true;
@@ -627,10 +638,21 @@ fn is_voiceless(ipa: &str) -> bool {
     matches!(ipa, "p" | "t" | "t̪" | "k" | "s" | "ɕ" | "h" | "ç" | "ɸ" | "ts" | "tɕ")
 }
 
-/// The vowels as said. え and お are Japanese's own, more open than [e o]; a song keeps [e o], which the sung
-/// mouth opens further than these.
+/// The vowels as sung: い, え and お are Japanese's own. On [i e o] a song had an い as open as an American's,
+/// and an お opened toward [ɔ] (the English rule, `planner::open_neighbour`) until it was half-way to あ.
+fn sung_vowel(v: &str) -> &str {
+    match v {
+        "i" => "i\u{31d}",
+        "e" => "e̞",
+        "o" => "o\u{31d}",
+        _ => v,
+    }
+}
+
+/// The vowels as said. え and お are more open than [e o], お more than the sung one.
 fn spoken_vowel(v: &str) -> &str {
     match v {
+        "i" => "i\u{31d}",
         "e" => "e̞",
         "o" => "o̞",
         _ => v,
@@ -766,7 +788,7 @@ fn say_word(typed: &str) -> (Vec<Said>, bool) {
 /// Tokyo rule, not in two morae running, nor on the mora the pitch falls after.
 fn devoice(ms: &mut [Said], accents: &[bool], question: bool) {
     for i in 0..ms.len() {
-        let close = matches!(ms[i].rhyme.ipa.as_str(), "i" | "ɯ̠");
+        let close = matches!(ms[i].rhyme.ipa.as_str(), "i\u{31d}" | "ɯ̠");
         let before = ms[i].onset.last().is_some_and(|c| is_voiceless(&c.ipa));
         let after = match ms.get(i + 1) {
             Some(m) => m.onset.first().is_some_and(|c| is_voiceless(&c.ipa)),

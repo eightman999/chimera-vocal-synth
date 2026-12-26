@@ -29,7 +29,7 @@ fn only_a_linked_single_stop_takes_the_short_release() {
         n[1].syl.onset[0].dur = Some(0.090);
         assert_eq!(linked(&n, 1.), 0);
     }
-    for text in ["あった", "ほんとう", "てんき", "あっか", "さんば", "まよわない"] {
+    for text in ["あった", "ほんとう", "てんき", "あっか", "さんば", "まもない"] {
         let n = notes(text, 60., 0.4);
         let ordinary = plan(&n, 0.);
         assert_eq!(plan(&n, 1.).segments, ordinary.segments, "{text}");
@@ -65,7 +65,7 @@ fn a_fast_stop_borrows_time_without_delaying_the_next_beat() {
         let beat = o.t0 + (k + 1) as f64 * 0.125;
         assert!(s.t0 >= beat - 0.050001 && s.t1 < beat && s.t1 > beat - 0.018);
     }
-    let last = p.segments.iter().find(|s| s.ipa == "i").unwrap();
+    let last = p.segments.iter().find(|s| s.ipa == "i\u{31d}").unwrap();
     assert!((last.t0 - (o.t0 + 0.5)).abs() < 1e-8);
 }
 

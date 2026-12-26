@@ -643,6 +643,7 @@ impl HumanVoice {
         }
         g.natural = nat;
         self.airway.aspiration_scale *= 1.0 - NAT_LESS_ASPIRATION * nat;
+        self.airway.natural = nat;
         g.growl = clamp(s.growl, 0.0, 1.0);
         // a singer at ease has loose cheeks: firm walls left the first formant ringing too long
         self.airway.set_cheeks(nat + clamp(s.cheeks, 0.0, 1.0));
@@ -859,12 +860,13 @@ impl HumanVoice {
         }
         // The steady jet can develop when the folds no longer interrupt
         // it. Use the adduction gate's range in cm². The upper gain
-        // (~8 dB) is a conservative estimate from sung fricatives.
+        // was 8 dB, by estimate; against a singer's vowels it left
+        // さ し つ じ 10-20 dB too loud over 2 kHz (hill-climb log).
         // A sealed stop still has no flow to generate noise.
         self.airway.steady_jet_scale = if nat > 0.0 && self.score_f0.is_some() {
             let spread = self.glottis.params.abduction - self.base_abduction;
             let released = smoothstep(0.08, 0.22, spread) * (1.0 - self.glottis.voicing);
-            1.0 + 1.5 * self.glottis.natural_mix() * released
+            1.0 + 0.5 * self.glottis.natural_mix() * released
         } else {
             1.0
         };

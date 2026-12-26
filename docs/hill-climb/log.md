@@ -3531,3 +3531,31 @@ VocalSet's nine women and eleven men, there were three causes in the voice and o
 |---|---|---|---|---|---|---|
 | women | 6.2 | 7.3 (was 10.2) | 7.1 | 7.0 | 7.4 | 7.7 |
 | men | 6.0 | 7.0 (was 10.8) | 6.2 | 6.7 | 6.6 | 6.9 |
+
+### The consonants stick out
+
+"The diction or the consonants don't satisfy me", then "the consonants may be too strong". Every consonant after あ and え
+before every vowel, sung by the male voice, against PJS's man (medians of 6 ms and 20 ms frames, dB re the vowel).
+
+| loudness to the ear (BS.1770) re the next vowel | さ | し | つ | ち | じ | ら | や | わ |
+|---|---|---|---|---|---|---|---|---|
+| him | -4 | -1 | 2 | 1 | -2 | 1 | 2 | -1 |
+| heard | -2 | 3 | -2 | 3 | 3 | -7 | -5 | -7 |
+| now | -6 | 0 | -4 | 0 | -5 | -2 | -2 | -4 |
+
+- **Too strong was right.** Over 2 kHz さ し つ じ had 10-20 dB more than he has, partly because our vowels have less there. The
+  natural voice's steady jet is a third of what it was (gain 1.5 -> 0.5). Without it さ is too weak; a constriction nearer the teeth made さ
+  7-14 dB too weak and voiced.
+- **た and か hissed before they closed**, 30 ms of [s] as loud at 3 kHz as the vowel: the folds parted at a tenth of the stop, while the
+  tongue was still closing. They part at 0.55 when sung, and the tip shuts at 12 cm2/s, not 45.
+- **か's burst was た's**, all above 4 kHz, and ひ was 20 dB short at 2-4 kHz. Both jets come from the tongue's body and
+  run along the palate, where the noise is made (Shadle's wall source); ours was made at the constriction, the closed end of the cavity
+  in front, which hardly hears it. A source 4 cm on, fitted to か き く け, put ひ within 8 dB of his in every band from 1 kHz unfitted. The body
+  lets go at 25 cm2/s (Stevens), the tip still at 45. か is still 13-18 dB short of his at 2-3 kHz.
+- **The voice came 20-33 ms after a burst**, his 10-15: now 21 for k and 9-13 for p and t.
+- **A stop's silence was short**: 40-60 ms to his 76-84 once the folds parted later. か た ぱ are held 82, 76 and 88 ms.
+- **じ stopped the voice** (30 dB down, his 13): [ʑ] between vowels. ら や わ dipped 5-10 dB too far: a light tap, and looser [j̞] and [w̜].
+- **い え お were not Japanese.** Sung い had an American's openness and お opened half-way to あ: their own targets now ([i̝], [e̞], [o̝]),
+  and the tongue stays at the palate when the mouth opens for them.
+- **Left:** nasals and voiced consonants are 15-25 dB under his at 3-4 kHz, where his ring is; our vowels are duller than his.
+  From one man, his habits and Japanese's can't be told apart. No recogniser has judged any of this, and plain speech (natural 0) is as it was.

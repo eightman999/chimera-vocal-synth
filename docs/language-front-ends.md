@@ -168,12 +168,12 @@ chosen. It is not the song read faster:
 | | Sung | Spoken |
 |---|---|---|
 | Time | the notes' | 150 ms a mora, a consonant and its vowel sharing it (Corpus of Spontaneous Japanese's medians, slowed to a reading rate) |
-| え お | [e o], opened by the sung mouth | [e̞ o̞]: F1 549 and 593 Hz in men, 588 and 681 in women |
+| い え お | [i̝ e̞ o̝], targets of their own, the tongue staying at the palate as the mouth opens | [e̞ o̞]: F1 549 and 593 Hz in men, 588 and 681 in women |
 | い う between voiceless consonants, or ending a statement after one | voiced: the note is there to sing | whispered: です [des], した [ɕta] |
 | せんせい | se-n-se-i | [seː] at the end |
 | っ | the vowel goes on, then a long closure | the closure 2.4-2.6 times a single one, the vowel before it 1.25 times |
 | Stops | k 50 ms, p t 35 at the start of a word, 28 and 18 inside one, the voice in on the beat | the same |
-| Between vowels | は [ɦ], が [ɣ], ば [β], ら the tap, and さ し ふ ち つ じ shorter: the voice hardly stops (one Japanese singer's, PJS). At the start of a phrase and after ん っ, as written | as written |
+| Between vowels | は [ɦ], が [ɣ], ば [β], じ [ʑ], や [j̞], わ [w̜], ら a light tap, and さ し ふ ち つ shorter: the voice hardly stops (one Japanese singer's, PJS). At the start of a phrase and after ん っ, as written | as written |
 | Pitch | the tune | Tokyo: low then high, falling after the accent |
 
 **There is no accent dictionary.** A word is flat unless an apostrophe marks the mora its pitch falls

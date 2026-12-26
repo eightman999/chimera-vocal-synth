@@ -279,6 +279,9 @@ fn base() -> Vec<PhonemeDef> {
         c("pf", "voiceless labiodental affricate", M::Affricate, Voiceless, "labiodental", t(BILABIAL), &LIPS, 0.14).rel("f"),
         // approximants, laterals, taps, trills
         c("w", "labial-velar approximant", M::Approximant, Voiced, "labial-velar", t(&[(LipAp, 0.28), (LipProt, 1.0), (LipWidth, 0.05), (TbX, 2.45), (TbY, 7.45), FJ]), &[LipAp, LipProt, LipWidth, TbX, TbY, Jaw], 0.06),
+        // Japanese わ and や between vowels: the lips and the tongue go part of the way
+        c("w\u{31c}", "less rounded labial-velar approximant", M::Approximant, Voiced, "labial-velar", t(&[(LipAp, 0.6), (LipProt, 0.3), (LipWidth, 0.35), (TbX, 2.45), (TbY, 7.0), FJ]), &[LipAp, LipProt, LipWidth, TbX, TbY, Jaw], 0.06),
+        c("j\u{31e}", "lowered palatal approximant", M::Approximant, Voiced, "palatal", t(&[(TbX, 3.8), (TbY, 7.65), (Jaw, 0.25)]), &BODY_JAW, 0.055),
         c("ʋ", "labiodental approximant", M::Approximant, Voiced, "labiodental", t(&[(Labiodental, 0.9), (LipAp, 0.25)]), &[Labiodental, LipAp], 0.06),
         c("ɹ", "alveolar approximant", M::Approximant, Voiced, "postalveolar", t(&[(TtX, 5.35), (TtY, 9.35), (TtCurl, 0.85), (LipProt, 0.5), (LipWidth, 0.3), (Root, -0.6), (TbX, 2.3), (TbY, 7.1)]), &[TtX, TtY, TtCurl, LipProt, LipWidth, Root], 0.065),
         c("ɻ", "retroflex approximant", M::Approximant, Voiced, "retroflex", t(&[(TtX, 5.4), (TtY, 9.55), (TtCurl, 1.0)]), TIP_CURL, 0.065),
