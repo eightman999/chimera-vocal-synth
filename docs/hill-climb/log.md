@@ -3415,7 +3415,8 @@ longer tube. More high-frequency loss: 0.1–0.2 dB. For い and え, lips round
 **The CSD woman** (twelve songs, `"preset": "solo"`) agrees above 5 kHz (/i e/ +8 → 0), but her 2.5–3.1 kHz is still 6–14 dB under ours on え and い:
 she sings lighter than VocalSet's trained voices.
 
-**Regression.** `natural_voice.rs`: `a_mans_ring_is_below_three_and_a_half_kilohertz` (his 2.4–3.2 over his 3.5–4.3 kHz: −0.2 dB before, +15–17 now, men's 12–22) and
+**Regression.** `natural_voice.rs`: `a_mans_ring_is_below_three_and_a_half_kilohertz` (his 2.4–3.2 over his 3.5–4.3 kHz: −0.2 dB before, +15–17 now; the men's average is 13–22 by vowel and pitch,
+single men 5–34 in the middle 80 %) and
 `a_singers_voice_is_not_hoarse` fail on the old engine. `a_womans_ring_is_where_a_singers_is` became `the_ring_is_where_singers_have_it`, for both.
 `each_preset_raises_the_ring…` asks classical for 5 dB instead of 7.5 in 2.4–3.4 kHz: F3 of /e i/ now falls below that band.
 Geometry re-blessed (only cases with a narrowed epilarynx); speech goldens untouched. 622 Rust and 156 bun tests and e2e pass; 21.3 % of a core, as before.

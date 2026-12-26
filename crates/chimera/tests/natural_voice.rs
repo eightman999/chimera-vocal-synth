@@ -149,7 +149,8 @@ fn held_spectrum(body: chimera::anatomy::human::BodyMix, name: BodyName, vowel: 
 
 #[test]
 fn a_mans_ring_is_below_three_and_a_half_kilohertz() {
-    // Eleven men's 2.4-3.2 kHz is 12-22 dB over their 3.5-4.3 (VocalSet). Ours had the two level: a spoken larynx
+    // Eleven men's 2.4-3.2 kHz is on average 13-22 dB over their 3.5-4.3, by vowel and pitch (VocalSet; one man in ten
+    // is under 5). Ours had the two level: a spoken larynx
     // tube, and folds that shut as softly as a woman's (hill-climb log, "twenty singers").
     for v in ["i", "e", "a", "o"] {
         let mut d = 0.0;
