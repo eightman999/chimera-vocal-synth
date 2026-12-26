@@ -151,7 +151,7 @@ fn voice_off(x: &[f32], beat: f64) -> Option<(f64, f64)> {
     best.map(|(a, b)| (a as f64, b as f64))
 }
 
-/// か kept the voice off 118 ms and gave it back 85 ms after the beat, し 158 ms, and ら が ば stopped it for up to
+/// か kept the voice off 118 ms and gave it back 85 ms after the beat, し 158 ms, and が ば stopped it for up to
 /// 60 ms, where a Japanese singer's (PJS, 99 songs) stop it 84, 114 and not at all and his vowels start on the beat.
 #[test]
 fn a_consonant_between_vowels_stops_the_voice_no_longer_than_a_singers() {
@@ -163,7 +163,9 @@ fn a_consonant_between_vowels_stops_the_voice_no_longer_than_a_singers() {
             let off = voice_off(&x, START + 0.45);
             println!("{name} {kana} {off:?}, the singer's {his} ms");
             let (a, b) = off.unwrap_or((0., 0.));
-            assert!(b - a <= his + if his > 0. { 28. } else { 8. }, "{name} {kana}: off for {} ms, his {his}", b - a);
+            // (ら is a tap by the user's choice, so it does shut for a moment)
+            let more = if his > 0. { 28. } else if kana == "ら" { 20. } else { 8. };
+            assert!(b - a <= his + more, "{name} {kana}: off for {} ms, his {his}", b - a);
             assert!(b <= 10., "{name} {kana}: back {b} ms after the beat");
             assert!(his == 0. || b - a > 0.5 * his, "{name} {kana}: the voice runs through it");
         }

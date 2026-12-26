@@ -3485,7 +3485,7 @@ scores were sung by the male voice (preset pop) and both recordings measured the
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | him | 84 | 110 | 114 | 76 | 110 | 112 | 82 | 81 | 0 | 0 | 0 | 2 | 6 | 60 |
 | before | 118 | 140 | 158 | 86 | 130 | 142 | 148 | 122 | 116 | 19 | 54 | 52 | 30 | 106 |
-| now | 96 | 120 | 126 | 84 | 103 | 116 | 108 | 84 | 0 | 0 | 0 | 0 | 28 | 80 |
+| now | 96 | 120 | 126 | 84 | 104 | 117 | 108 | 84 | 0 | 18 | 0 | 0 | 28 | 80 |
 
 - **か's voice came 83 ms after its burst**, where his comes after 20, and after the beat by as much: k was sung with
   70 ms of breath everywhere. Only た had the short release inside a word; か and ぱ have it now, and at the start of
@@ -3493,10 +3493,10 @@ scores were sung by the male voice (preset pop) and both recordings measured the
   lost them, and no recogniser has judged this.
 - **Every consonant now says how late its voice is** (`Syllable::voice_lag`, as Mandarin's do), so vowels start on
   the beat, where his do within 13 ms.
-- **は ら が ば between vowels are [ɦ], a short [l], [ɣ], [β].** The deepest point of ら, six bands from 90 Hz to 8 kHz:
+- **は が ば between vowels are [ɦ], [ɣ], [β].** ら was a short [l] too (35fd5fd, 158a006). The user chose the
+  tap back, for ら alone. It is on the beat now: -7 dB 4 ms after it and -2 at 16, where it was -16 and -20. Measured, the [l] was nearer: the deepest point of ら, six bands from 90 Hz to 8 kHz:
   he -5 -16 -11 -12 -15 -11 dB, the tap -19 -37 -30 -28 -35 -33, the [l] -5 -17 -9 -3 -7 -11. A 12 ms tap was hardly
-  better (-16 -31 -21 -18 -26 -26). A listener once rated the tap close to ACE Studio's singers, so this is the
-  change to listen for. The tap stays at the start of a phrase and after ん.
+  better (-16 -31 -21 -18 -26 -26). An earlier listener also rated the tap close to ACE Studio's singers.
 - **A catch breath was 50 ms short** before a phrase that starts with か: its consonant now starts that much earlier,
   and the time came from the breath. The note before gives it, as inside a phrase. Mandarin gains the same.
 - し with its folds half open (0.5, as さ after a word space) let the voice through at -17 to -24 dB, toward じ: 0.8.
@@ -3508,7 +3508,7 @@ scores were sung by the male voice (preset pop) and both recordings measured the
 - The pitch was already on time: halfway to the next note 28-44 ms before its vowel, his 24-46.
 - **Left:** だ closes 9-19 dB deeper than his. From one singer, his habits and Japanese's
   can't be told apart; CSD's Korean woman, in English, stops her voice for b, g and d (62, 64 and 35 ms), so the soft
-  が ば ら stay Japanese's alone.
+  が ば stay Japanese's alone.
 - **Not taken from him:** his 13-27 dB more at 3.1-4.3 kHz than the voice's. He has nearly the same reading aloud
   (+1.9 dB sung), so it is this man or his microphone.
 

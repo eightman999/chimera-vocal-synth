@@ -342,16 +342,15 @@ fn medial_stop(ipa: &str) -> Segment {
 }
 
 /// The consonant a singer makes between two vowels, where it isn't the one that starts a word: the voice hardly
-/// stops for it. Against PJS's singer (bands from 90 Hz to 8 kHz, dB under the vowels beside it): ら's tap fell to
-/// -19..-37 where his is at -5..-16, and a short [l] at -3..-17; [ɣ] and [β], the usual が and ば between vowels,
-/// are nearer his than the closed stops. The voiceless ones part the folds for less time: さ kept the voice off 138 ms
-/// to his 110, し 158 to 114, ふ 150 to 82.
+/// stops for it. [ɣ] and [β], the usual が and ば between vowels, are nearer PJS's singer than the closed stops. ら keeps
+/// its tap: a short [l] measured nearer his (hill-climb log, "Sung か came in late"), but the user
+/// chose the tap. The voiceless ones part the folds for less time: さ kept the voice off 138 ms to his 110, し 158 to 114,
+/// ふ 150 to 82.
 fn between_vowels(ipa: &str) -> Option<Segment> {
     let (say, dur, abduction_scale) = match ipa {
         "t" => return Some(medial_stop("t̪")),
         "k" | "p" => return Some(medial_stop(ipa)),
         "h" => ("ɦ", None, None),
-        "ɾ" => ("l", Some(0.045), None),
         "g" => ("ɣ", Some(0.05), None),
         "b" => ("β", Some(0.045), None),
         "s" => ("s", Some(0.065), Some(0.7)),
