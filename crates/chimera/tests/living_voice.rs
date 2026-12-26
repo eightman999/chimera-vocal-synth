@@ -7,7 +7,7 @@ use chimera::engine::Engine;
 use chimera::math::midi_to_hz;
 use chimera::phonetics::planner::vowel_artic;
 use chimera::phonetics::japanese::word_syllables;
-use chimera::phonetics::sing::{STYLES, SongOptions, SungNote, passaggio, plan_song, singer_preset};
+use chimera::phonetics::sing::{SongOptions, SungNote, passaggio, plan_song, singer_preset};
 use chimera::voice::human_voice::{HumanVoice, SourcePatch, VoiceTelemetry};
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
@@ -200,9 +200,9 @@ fn a_breath_is_drawn_and_heard_before_the_next_entry() {
 }
 
 /// "The breath is far too loud": in pop it stood 13-15 dB under the voice to the ear, where PJS's singer's stands 25 (10-90
-/// %: 38-18). It had been set by its level in dB, on gaps so short that their edges were what was measured.
+/// %: 38-18). So it is silent until `inhale` is turned up, and at 0.25 still under his. It had been set by its level in dB, on gaps so short that their edges were what was measured.
 #[test]
-fn no_styles_breath_is_louder_than_a_singers() {
+fn a_breath_turned_up_a_little_is_under_a_singers() {
     // the ear's weighting (BS.1770, 48 kHz)
     let weighted = |x: &[f64]| {
         let mut y = x.to_vec();
@@ -217,24 +217,25 @@ fn no_styles_breath_is_louder_than_a_singers() {
         }
         y
     };
-    for style in STYLES.iter().filter(|s| singer_preset(s).inhale > 0.0) {
+    for inhale in [0.0, 0.25] {
         for (body, midi) in [(BodyMix::MALE, 55.0), (BodyMix::FEMALE, 64.0)] {
             // a phrase as it is sung, from 0.6 s: the breath before it has 0.2 s to itself
-            let s = singer_preset(style);
+            let s = singer_preset("pop");
             let notes: Vec<SungNote> = word_syllables("あるかな").into_iter().map(|syl| SungNote { midi, beats: 0.5, syl }).collect();
             let o = SongOptions {
-                body, bpm: 60.0, t0: 0.6, style: style.to_string(), natural: s.natural, support: s.support, openness: s.openness, posture: Some(s.posture),
+                body, bpm: 60.0, t0: 0.6, style: "pop".into(), natural: s.natural, support: s.support, openness: s.openness, posture: Some(s.posture),
                 accent: s.accent, meter: 4.0, pitch_adapt: s.pitch_adapt, register: s.register, ..Default::default()
             };
             let mut v = HumanVoice::new(FS, body.body(), 2);
-            v.set_source(&SourcePatch { f0: Some(midi_to_hz(midi)), voiced: Some(true), natural: Some(s.natural), lungs: Some(s.lungs), strain: Some(s.strain), raw: Some(s.raw), inhale: Some(s.inhale), ..NONE });
+            v.set_source(&SourcePatch { f0: Some(midi_to_hz(midi)), voiced: Some(true), natural: Some(s.natural), lungs: Some(s.lungs), strain: Some(s.strain), raw: Some(s.raw), inhale: Some(inhale), ..NONE });
             v.schedule(&plan_song(&notes, &o).gestures);
             let mut out = vec![0f32; (2.6 * FS) as usize];
             out.chunks_mut(128).for_each(|b| v.render(b));
             let x = weighted(&out.into_iter().map(f64::from).collect::<Vec<_>>());
             let breath = (0..40).map(|k| 0.05 + 0.01 * k as f64).map(|t| level(&x, t, t + 0.05)).fold(f64::MIN, f64::max) - level(&x, 0.65, 2.5);
-            println!("{style} {midi}: {breath:.1} dB");
-            assert!((-55.0..-25.0).contains(&breath), "{style} {midi}: the breath is {breath:.1} dB re the voice, a singer's -25");
+            println!("inhale {inhale}, {midi}: {breath:.1} dB");
+            let under = if inhale == 0.0 { f64::MIN..-60.0 } else { -45.0..-25.0 };
+            assert!(under.contains(&breath), "inhale {inhale}, {midi}: the breath is {breath:.1} dB re the voice, a singer's -25");
         }
     }
 }

@@ -633,8 +633,8 @@ fn source_patch(j: Option<&serde_json::Value>) -> Result<SourcePatch, String> {
 /// (`SongOptions::meter`, `bar_pos`, `accent`); rests count as beats.
 /// `"lungs"` (0..1; the preset's, 1, or 0 without one, a bottomless breath) is `VoiceSource::lungs`: the voice
 /// spends real air and breathes in where the breath is off; `"support"` is also its
-/// `lung_support`. `"strain"`, `"raw"` and `"inhale"` (each 0..1, the preset's or 0) are `VoiceSource`'s: what a note
-/// outside the range does to the voice, how unsteady it is, and how loud it breathes in. `"catchBreath"` (0..1, 0 by default) is `SongOptions::catch_breath`: a breath
+/// `lung_support`. `"strain"` and `"raw"` (0..1, the preset's or 0) and `"inhale"` (0..1, 0 by default) are
+/// `VoiceSource`'s: what a note outside the range does to the voice, how unsteady it is, and how loud it breathes in. `"catchBreath"` (0..1, 0 by default) is `SongOptions::catch_breath`: a breath
 /// stolen from the end of a phrase that runs into the next.
 /// `"vibratoPulse"` (0..1, 0 by default) is `VoiceSource::vibrato_pulse`: the lung pressure and the
 /// folds' tension swing with the vibrato, and its extent and rate wander. `"vibratoShape"` (0..1, 0
@@ -712,7 +712,7 @@ pub fn notes(ctx: &Ctx, a: &[String]) -> Result<(), String> {
     let lungs = j["lungs"].as_f64().unwrap_or(defaults.lungs);
     let strain = j["strain"].as_f64().unwrap_or(defaults.strain);
     let unsteady = j["raw"].as_f64().unwrap_or(defaults.raw);
-    let inhale = j["inhale"].as_f64().unwrap_or(defaults.inhale);
+    let inhale = j["inhale"].as_f64().unwrap_or(0.0);
     let catch_breath = j["catchBreath"].as_f64().unwrap_or(defaults.catch_breath);
     let vibrato_pulse = j["vibratoPulse"].as_f64().unwrap_or(defaults.vibrato_pulse);
     let vibrato_shape = j["vibratoShape"].as_f64().unwrap_or(defaults.vibrato_shape);

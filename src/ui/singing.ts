@@ -81,7 +81,7 @@ interface SingState {
   strain: number;
   /** how unsteady the voice is, 0..1: rough starts and ends, patches of hoarseness (0: none) */
   raw: number;
-  /** how loud the breath between phrases is, 0..1 (0: silent) */
+  /** how loud the breath between phrases is, 0..1 (0, until it is turned up: silent; no style changes it) */
   inhale: number;
   /** how much of a phrase's last note is cut for a breath (planned songs) */
   catchBreath: number;
@@ -140,7 +140,7 @@ const unit = (x: unknown, d: number) => (typeof x === "number" && x >= 0 && x <=
 /** Open new web sessions on Solo. Keep saved overrides, including zeros on an older singer.
  *  The plugin gets its settings from the host project and has no singer presets. */
 function kept() {
-  const d = { lyrics: DEFAULT_LYRICS, lang: "en" as Lang, dialect: "neutro" as DialectPreset, tune: TUNES[0].id, tempo: 1, key: 0, meter: 4, nasal: 0, ...singerPreset(inPlugin ? "speech" : "solo") };
+  const d = { lyrics: DEFAULT_LYRICS, lang: "en" as Lang, dialect: "neutro" as DialectPreset, tune: TUNES[0].id, tempo: 1, key: 0, meter: 4, nasal: 0, inhale: 0, ...singerPreset(inPlugin ? "speech" : "solo") };
   if (inPlugin) return d;
   try {
     const k = JSON.parse(localStorage.getItem(KEPT) ?? "null") as Record<string, unknown> | null;
@@ -167,7 +167,7 @@ function kept() {
       lungs: "raw" in k ? unit(k.lungs, preset.lungs) : preset.lungs,
       strain: unit(k.strain, preset.strain),
       raw: unit(k.raw, preset.raw),
-      inhale: unit(k.inhale, preset.inhale),
+      inhale: unit(k.inhale, d.inhale),
       catchBreath: unit(k.catchBreath, preset.catchBreath),
       kobushi: unit(k.kobushi, preset.kobushi),
       shakuri: unit(k.shakuri, preset.shakuri),

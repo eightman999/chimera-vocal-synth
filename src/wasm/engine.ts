@@ -27,7 +27,6 @@ interface SingerPreset {
   lungs: number;
   strain: number;
   raw: number;
-  inhale: number;
 }
 
 /**

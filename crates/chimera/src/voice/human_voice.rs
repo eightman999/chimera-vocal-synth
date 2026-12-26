@@ -470,8 +470,8 @@ const CRACK_FROM: f64 = 0.3;
 const CRACK_RATE: f64 = 1.5;
 /// The breath in: the suction (cmH₂O), the folds' gap (cm²), how fast it starts and stops (s), and how many times louder
 /// than the folds' own its noise is at `inhale` 1 (the throat and the mouth, which the model has no jets in, make most of
-/// it): 15 dB under the voice to the ear, more than PJS's singer's loudest (his median 25 under, 10-90 %: 38-18). The styles
-/// stand 27 or more under it; it is less for a smaller body, whose voice is softer. The dial turns the noise alone: with less suction the jet falls under its threshold and stops.
+/// it): 15 dB under the voice to the ear, more than PJS's singer's loudest (his median 25 under, 10-90 %: 38-18). At 0.25
+/// it stands 27 or more under; it is less for a smaller body, whose voice is softer. The dial turns the noise alone: with less suction the jet falls under its threshold and stops.
 const INHALE_PRESSURE: f64 = 5.0;
 const INHALE_GAP: f64 = 0.45;
 const INHALE_TAU: (f64, f64) = (0.07, 0.012);

@@ -67,12 +67,12 @@ hand. They are not measurements of a singer.
 | Lowest, Highest | notes | The range this person sings with ease. Until you set it, it follows the body and the folds: A2–E4 for the average man, G3–C♯5 for the woman. Move both and the change to head voice moves too; widen it, as training does, and it stays |
 | Strain | 0–100 % | What a note outside that range costs. Above it the voice presses, the larynx climbs and the sound roughens. Below it the voice slackens and weakens |
 | Raw | 0–100 % | How unsteady the voice is: rough starts and ends, no two alike, patches of hoarseness, more of it short of air. 50 % is about one untrained-sounding pop singer we measured, 100 % is husky. With Strain as well, high notes crack now and then |
-| Inhale | 0–100 % | How loud the breath before the next phrase is. The styles use 10–25 %; 100 % is a gasp |
+| Inhale | 0–100 % | How loud the breath before the next phrase is. 0, silent, until you turn it up, whatever the style. 25 % is a little under a real singer's, 100 % is a gasp |
 
 The lungs are finite in Sing. **Singer → Lungs** sets how much of a real
 person's air they hold (4.8 L for the man, 3.5 for the woman, 100 %). At 0 the
 breath never ends. A voice that runs short loses pressure and, with Raw, turns
-hoarse. Each singing style starts you with its own Strain, Raw and Inhale: more
+hoarse. Each singing style starts you with its own Strain and Raw: more
 in pop, enka and anime, less in opera, sacred and choral.
 
 A build dial rebuilds the voice when it rests, which stops the song. Speak uses
