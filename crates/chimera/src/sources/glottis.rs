@@ -110,11 +110,12 @@ pub const CLOSING_EFFORT: (f64, f64) = (0.15, 0.5);
 /// singers"): one source for both sexes left him 7-13 dB short at 2-3 kHz. A woman's thin folds touch softly at
 /// any effort: the share of the closure's sharpness they keep, and the skew they lose. A man's thick ones,
 /// driven, shut from the bottom up, firm and early: what they add to the sharpness and the skew.
-/// Both fade toward the head register, which softens the folds itself.
-const THIN_SOFT: (f64, f64) = (0.35, 0.035);
+/// Both fade toward the head register, which softens the folds itself. Hers were refitted to her first harmonic
+/// (nine women's scales, A3-E4: 7-9 dB over the second; ours had 1, a man's folds in a woman's throat).
+const THIN_SOFT: (f64, f64) = (0.5, 0.08);
 const THICK_FIRM: (f64, f64) = (0.47, 0.065);
 /// The open quotient added once the folds are driven: a woman's (the leak had held up her first harmonic) and a man's.
-const SHUT_OPEN_PHASE: (f64, f64) = (0.09, -0.08);
+const SHUT_OPEN_PHASE: (f64, f64) = (0.16, -0.08);
 /// Maximum delay between anterior and posterior closure, in cycles.
 const CONTACT_LAG: f64 = 0.055;
 /// Additional slow 1/f pitch drift (cents) at `natural` 1.

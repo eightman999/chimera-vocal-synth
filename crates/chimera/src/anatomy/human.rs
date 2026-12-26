@@ -298,10 +298,13 @@ pub const BODY_CHILD: HumanBody = HumanBody { name: "Child", scale: 0.74, pharyn
 
 /// How much longer a singer's tube above the folds is (a share of its length): Solo makes a man's 2.4 cm
 /// 3.2 cm. Fitted to 20 singers' spectra (hill-climb log, "twenty singers"): at the spoken length his
-/// ring was at 3.5 kHz, where theirs is at 2.5-3.2. It goes with the larynx down, not with a high one (pop,
-/// anime), and the hardest twang draws the larynx up again (with it the last quarter of the Ring
-/// control took the ring away).
+/// ring was at 3.5 kHz, where theirs is at 2.5-3.2. It comes in with the narrowing itself, by
+/// [`RING_DRAWN`], and the hardest twang draws the larynx up again (with it the last quarter of the
+/// Ring control took the ring away). It used to need a low larynx too, which left pop and anime a
+/// ring at 3.9 kHz in a man, where a woman's belongs, and 4.4 in a woman, where nobody has one.
 const RING_TUBE: f64 = 0.35;
+/// The epilarynx narrowing at which the tube is fully drawn out.
+const RING_DRAWN: f64 = 0.4;
 
 /// The three human bodies by their short names.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -1410,7 +1413,7 @@ impl HumanVocalTract {
 
     /// The epilarynx's length (cm). A singer's is longer ([`RING_TUBE`]); speech (epilarynx 0) is as it was.
     fn epi_len(body: &HumanBody, a: &HumanArtic) -> f64 {
-let drawn = (smoothstep(0.0, 0.65, a.epilarynx) - smoothstep(0.7, 1.0, a.epilarynx)) * (1.0 - smoothstep(-0.4, 0.2, a.larynx));
+        let drawn = smoothstep(0.0, RING_DRAWN, a.epilarynx) - smoothstep(0.7, 1.0, a.epilarynx);
         2.4 * body.scale * body.pharynx * (1.0 + RING_TUBE * drawn)
     }
 

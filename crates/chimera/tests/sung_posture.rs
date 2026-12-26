@@ -82,7 +82,7 @@ fn measure(patch: &ArticPatch) -> (Vec<f64>, f64) {
 #[test]
 fn each_preset_raises_the_ring_and_keeps_the_vowels() {
     // (style, least ring gain dB, highest F4 Hz, how far F4 may rise Hz, F1 share, F2 share)
-    for (style, ring_min, f4_max, f4_rise, f1_share, f2_share) in [("choral", 3.0, 3650.0, 0.0, 0.10, 0.08), ("classical", 5.0, 3300.0, 0.0, 0.10, 0.08), ("pop", 0.5, 4000.0, 20.0, 0.02, 0.03), ("kayo", 0.7, 4000.0, 0.0, 0.02, 0.02), ("enka", 2.5, 3700.0, 0.0, 0.08, 0.05)] {
+    for (style, ring_min, f4_max, f4_rise, f1_share, f2_share) in [("choral", 3.0, 3650.0, 0.0, 0.10, 0.08), ("classical", 5.0, 3300.0, 0.0, 0.10, 0.08), ("pop", 3.0, 3500.0, 0.0, 0.06, 0.06), ("kayo", 3.0, 3500.0, 0.0, 0.06, 0.06), ("enka", 2.5, 3500.0, 0.0, 0.08, 0.06)] {
         let p = style_posture(style, 1.0, 0.0).unwrap();
         for v in VOWELS {
             let plain = sung_vowel_artic(v, "male".into(), 1.0).unwrap();
@@ -120,16 +120,15 @@ fn the_vowels_share_one_larynx_and_the_ring() {
     for g in vowel_gestures(&plan.gestures, &VOWELS) {
         assert!((g.targets.get(ArticKey::Larynx).unwrap() + 0.2).abs() < 1e-9 && g.targets.get(ArticKey::Epilarynx) == Some(0.6), "enka /{}/", g.label_str());
     }
-    // kayo keeps each vowel's own larynx; pop raises each 0.4 of the way to +0.6, so the vowels
-    // keep their own order (+0.06..+0.8 becomes +0.28..+0.72)
+    // pop takes each vowel's own larynx 0.8 of the way to rest and kayo half-way, so the vowels keep their order
     let plain = plan_song(&phrase(), &opts("", None, 0.0));
     let (kayo, pop) = (plan_song(&phrase(), &opts("kayo", None, 0.0)), plan_song(&phrase(), &opts("pop", None, 0.0)));
     for ((a, k), p) in vowel_gestures(&plain.gestures, &VOWELS).iter().zip(vowel_gestures(&kayo.gestures, &VOWELS)).zip(vowel_gestures(&pop.gestures, &VOWELS)) {
         let own = a.targets.get(ArticKey::Larynx).unwrap();
-        assert_eq!(k.targets.get(ArticKey::Larynx), Some(own));
-        assert!((p.targets.get(ArticKey::Larynx).unwrap() - (own + 0.4 * (0.6 - own))).abs() < 1e-9, "pop /{}/", p.label_str());
-        assert_eq!(k.targets.get(ArticKey::Epilarynx), Some(0.45));
-        assert_eq!(p.targets.get(ArticKey::Epilarynx), Some(0.45));
+        assert!((k.targets.get(ArticKey::Larynx).unwrap() - 0.5 * own).abs() < 1e-9, "kayo /{}/", k.label_str());
+        assert!((p.targets.get(ArticKey::Larynx).unwrap() - 0.2 * own).abs() < 1e-9, "pop /{}/", p.label_str());
+        assert_eq!(k.targets.get(ArticKey::Epilarynx), Some(0.65));
+        assert_eq!(p.targets.get(ArticKey::Epilarynx), Some(0.65));
     }
 }
 

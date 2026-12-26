@@ -742,13 +742,13 @@ const CHORAL_EPILARYNX: f64 = 0.6;
 const CLASSICAL_LARYNX: f64 = -0.8;
 /// The classical epilarynx narrowing.
 const CLASSICAL_EPILARYNX: f64 = 0.8;
-/// Pop's larynx, slightly raised (one teacher's source describes J-pop as a high larynx and hyoid,
-/// thin and bright; another says "natural"), pulled only part of the way ([`POP_PULL`]) from each
-/// vowel's own (+0.06..+0.8).
-const POP_LARYNX: f64 = 0.6;
-const POP_PULL: f64 = 0.4;
-/// Pop's light ring (kayōkyoku's too, which keeps each vowel's own larynx).
-const POP_EPILARYNX: f64 = 0.45;
+/// Pop's larynx: at rest, neither raised nor lowered ("natural", as one teacher has it), pulled most of the way
+/// ([`POP_PULL`]) from each vowel's own (+0.06..+0.8). At +0.6 (another's "high larynx and hyoid, thin and
+/// bright") a man's vowels and ring were at a woman's, and nothing but the pitch told them apart.
+const POP_LARYNX: f64 = 0.0;
+const POP_PULL: f64 = 0.8;
+/// Pop's ring (kayōkyoku's too, which goes only half-way to that larynx).
+const POP_EPILARYNX: f64 = 0.65;
 /// Enka: an open throat (the larynx a little low, the root forward) with a forward, bright ring.
 const ENKA_LARYNX: f64 = -0.2;
 const ENKA_ROOT: f64 = 0.2;
@@ -763,9 +763,9 @@ const NASAL_PORT: f64 = 0.1;
 ///   forward, the epilarynx [`CHORAL_EPILARYNX`]: the ring band +6..+12 dB, F4 3.0-3.3 kHz.
 /// - "classical": [`CLASSICAL_LARYNX`], the root, [`CLASSICAL_EPILARYNX`]: +6..+11 dB, F3 2.1-2.6
 ///   and F4 2.8-3.0 kHz, the singer's formant cluster.
-/// - "pop": the larynx pulled [`POP_PULL`] of the way to [`POP_LARYNX`] (slightly raised),
-///   [`POP_EPILARYNX`].
-/// - "kayo" (kayōkyoku): each vowel's own larynx, [`POP_EPILARYNX`].
+/// - "pop": the larynx pulled [`POP_PULL`] of the way to [`POP_LARYNX`], [`POP_EPILARYNX`]: the ring
+///   band +4..+8 dB, F4 3.2-3.4 kHz in a man.
+/// - "kayo" (kayōkyoku): half of the way, the root a little forward, [`POP_EPILARYNX`].
 /// - "enka": [`ENKA_LARYNX`] for every vowel, the root [`ENKA_ROOT`] forward, [`ENKA_EPILARYNX`].
 /// - "solo" and "opera": more ring than choral singing (Rossing, Sundberg & Ternström,
 ///   1986, PMID 3722607). The amounts are design choices, as are the more restrained
@@ -783,12 +783,12 @@ pub fn style_posture(style: &str, amount: f64, nasal: f64) -> Option<SungPosture
         "choral" => (CHORAL_LARYNX, 1.0, SUNG_ROOT, CHORAL_EPILARYNX),
         "classical" => (CLASSICAL_LARYNX, 1.0, SUNG_ROOT, CLASSICAL_EPILARYNX),
         "pop" => (POP_LARYNX, POP_PULL, 0.0, POP_EPILARYNX),
-        "kayo" => (0.0, 0.0, 0.0, POP_EPILARYNX),
+        "kayo" => (POP_LARYNX, 0.5, 0.1, POP_EPILARYNX),
         "enka" => (ENKA_LARYNX, 1.0, ENKA_ROOT, ENKA_EPILARYNX),
         "opera" => (CLASSICAL_LARYNX, 1.0, SUNG_ROOT, 0.82),
         "sacred" => (-0.55, 1.0, SUNG_ROOT, 0.66),
         "solo" => (-0.7, 0.9, 0.5, 0.76),
-        "anime" => (0.75, 0.65, 0.0, 0.62),
+        "anime" => (0.25, 0.65, 0.0, 0.68),
         _ => (0.0, 0.0, 0.0, 0.0),
     };
     let p = SungPosture { larynx, pull: pull * a, root: root * a, epilarynx: epilarynx * a, velum: NASAL_PORT * n };

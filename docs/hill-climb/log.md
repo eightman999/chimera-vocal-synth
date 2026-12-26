@@ -3513,3 +3513,21 @@ scores were sung by the male voice (preset pop) and both recordings measured the
   (+1.9 dB sung), so it is this man or his microphone.
 
 632 Rust tests, 158 bun tests, the build, the types and the browser run pass. Not listened to.
+
+### A man and a woman sounded alike
+
+"There's hardly any difference between the sexes", heard on the six songs. Measured at the same notes against
+VocalSet's nine women and eleven men, there were three causes in the voice and one in the songs.
+
+- **The ring of a man's pop and anime was a woman's.** The narrow tube above the folds got its singer's length only
+  with a low larynx, so with their high one a man's ring was at 3.9 kHz and hers at 4.4, where nobody has one. It is drawn out by
+  the narrowing itself now (`RING_DRAWN`), and pop and anime stand on a larynx near rest: his 3.2-3.4 kHz, hers 3.6-3.8.
+- **Her folds shut like his.** Between A3 and E4 a woman's first harmonic is 7-9 dB over her second; ours had 1.
+  Softer contact and a longer open phase (`THIN_SOFT`, `SHUT_OPEN_PHASE`): 5.7 there and 8.0 above, his -2..-5 as the men's.
+- **The songs blend the sexes**: their altos and tenors are 0.64-0.99 of one and the rest of the other. Not changed here; it is the
+  scripts', for the next recording.
+
+| rms from the singers, a e i o u (dB; one singer from the rest: 7.0 / 7.8) | solo | pop | choral | enka | anime | kayo |
+|---|---|---|---|---|---|---|
+| women | 6.2 | 7.3 (was 10.2) | 7.1 | 7.0 | 7.4 | 7.7 |
+| men | 6.0 | 7.0 (was 10.8) | 6.2 | 6.7 | 6.6 | 6.9 |
