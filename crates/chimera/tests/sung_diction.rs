@@ -69,6 +69,20 @@ fn a_fast_stop_borrows_time_without_delaying_the_next_beat() {
     assert!((last.t0 - (o.t0 + 0.5)).abs() < 1e-8);
 }
 
+/// 女の子's がれて(い)る and 一詩人's よ(い)し: with whole consonants a sixteenth had 20-60 ms of vowel, its pitch a semitone
+/// toward the next note's and its い voiceless.
+#[test]
+fn a_sixteenth_keeps_its_vowel() {
+    for natural in [0.5, 1.] {
+        let o = SongOptions { body: "male".into(), bpm: 60., t0: 0.35, natural, ..Default::default() };
+        for text in ["あしかるをしく", "んくちきゃひび"] {
+            let p = plan_song(&notes(text, 60., 0.125), &o);
+            let vowels: Vec<f64> = p.segments.iter().filter(|s| s.kind == "vowel").map(|s| s.t1 - s.t0).collect();
+            assert!(vowels.len() >= 5 && vowels.iter().all(|v| *v > 0.066), "{natural} {text}: {vowels:.3?}");
+        }
+    }
+}
+
 const FS: f64 = 48000.;
 const START: f64 = 0.35;
 const SINGERS: [(&str, HumanBody, f64); 2] = [("male", BODY_MALE, 55.), ("female", BODY_FEMALE, 64.)];

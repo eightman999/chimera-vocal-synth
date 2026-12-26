@@ -864,7 +864,8 @@ fn link_onsets(notes: &mut [SungNote], body: BodyMix, natural: f64) {
             let long = syl.onset[0].vot.unwrap_or(short);
             alt.vot = Some(short + (1.0 - natural) * (long - short));
             syl.voice_lag = alt.vot;
-            syl.onset_share.get_or_insert(1.0 - 0.6 * natural);
+            let share = 1.0 - 0.6 * natural;
+            syl.onset_share = Some(syl.onset_share.map_or(share, |s| js_min(s, share)));
         }
         alt.abduction_scale = alt.abduction_scale.map(|scale| 1.0 - (1.0 - scale) * natural);
         let full = cdur(&syl.onset[0].ipa, body, 0.8);

@@ -3485,7 +3485,7 @@ scores were sung by the male voice (preset pop) and both recordings measured the
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | him | 84 | 110 | 114 | 76 | 110 | 112 | 82 | 81 | 0 | 0 | 0 | 2 | 6 | 60 |
 | before | 118 | 140 | 158 | 86 | 130 | 142 | 148 | 122 | 116 | 19 | 54 | 52 | 30 | 106 |
-| now | 96 | 122 | 130 | 84 | 108 | 116 | 107 | 86 | 0 | 0 | 0 | 0 | 28 | 78 |
+| now | 96 | 120 | 126 | 84 | 103 | 116 | 108 | 84 | 0 | 0 | 0 | 0 | 28 | 80 |
 
 - **か's voice came 83 ms after its burst**, where his comes after 20, and after the beat by as much: k was sung with
   70 ms of breath everywhere. Only た had the short release inside a word; か and ぱ have it now, and at the start of
@@ -3500,11 +3500,16 @@ scores were sung by the male voice (preset pop) and both recordings measured the
 - **A catch breath was 50 ms short** before a phrase that starts with か: its consonant now starts that much earlier,
   and the time came from the breath. The note before gives it, as inside a phrase. Mandarin gains the same.
 - し with its folds half open (0.5, as さ after a word space) let the voice through at -17 to -24 dB, toward じ: 0.8.
-- **Left:** い and う in fast notes between voiceless consonants (くし, きち): of the 27 under 110 ms, 10 still lose their voice,
-  eight of them at 72 ms or less. His do in 15 % of those under 100. だ closes 9-19 dB deeper than his. From one singer, his habits and Japanese's
+- **A consonant takes at most 0.45 of the time since the vowel before** (`Syllable::onset_share`; Mandarin's is 0.55).
+  The first version had whole consonants, and three of the six recorded songs failed their pitch checks on notes of
+  0.12-0.17 s: the next consonant, sung at the next note's pitch, left い 20-60 ms (102-119 cents off) and one を no
+  pitch at all. The cap also gives back the voice of a short い or う between voiceless consonants (くし, きち): under 100 ms, -11 dB before and 47 %
+  lost, now -3 dB and 18 %, as his (-3 dB, 15 %).
+- The pitch was already on time: halfway to the next note 28-44 ms before its vowel, his 24-46.
+- **Left:** だ closes 9-19 dB deeper than his. From one singer, his habits and Japanese's
   can't be told apart; CSD's Korean woman, in English, stops her voice for b, g and d (62, 64 and 35 ms), so the soft
   が ば ら stay Japanese's alone.
 - **Not taken from him:** his 13-27 dB more at 3.1-4.3 kHz than the voice's. He has nearly the same reading aloud
   (+1.9 dB sung), so it is this man or his microphone.
 
-631 Rust tests, 158 bun tests, the build, the types and the browser run pass. Not listened to.
+632 Rust tests, 158 bun tests, the build, the types and the browser run pass. Not listened to.

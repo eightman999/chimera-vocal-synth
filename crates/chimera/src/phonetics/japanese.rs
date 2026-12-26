@@ -365,6 +365,11 @@ fn between_vowels(ipa: &str) -> Option<Segment> {
     Some(Segment { dur, abduction_scale, ..Segment::new(say) })
 }
 
+/// The most of a short note's time its next consonant may take, the wait for the voice included. A consonant's own
+/// length leaves a sixteenth (0.12 s) so little vowel that its pitch is already the next note's. Between vowels
+/// 0.15-0.2 s apart PJS's singer gives voiceless consonants 0.49 of the time and voiced ones 0.32.
+const ONSET_SHARE: f64 = 0.45;
+
 /// How long the voice comes in after a consonant is over (s, `Syllable::voice_lag`), so that it can come in on
 /// the beat: with none, か's came in 80 ms late and さ's 35. A Japanese singer's vowels start on the beat within
 /// 13 ms, whatever the consonant and however long it is (PJS).
@@ -462,7 +467,9 @@ pub fn word_syllables(word: &str) -> Vec<Syllable> {
                         _ => None,
                     };
                     let voice_lag = voice_lag(&segs);
-                    out.push(Syllable { text: src.clone(), onset: segs, linked_onset, voice_lag, nucleus: Segment::new(vowel), ..Default::default() });
+                    // (not after っ: its closure is meant to be long, and っ's own note is before it)
+                    let onset_share = (!geminate && !segs.is_empty()).then_some(ONSET_SHARE);
+                    out.push(Syllable { text: src.clone(), onset: segs, linked_onset, voice_lag, onset_share, nucleus: Segment::new(vowel), ..Default::default() });
                     head = Some(out.len() - 1);
                     last_vowel = Some(vowel);
                     sings_vowel = true;
