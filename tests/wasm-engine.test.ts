@@ -90,6 +90,23 @@ describe("wasm engine", () => {
       expect(`${k} ${v.some((s, i) => Math.abs(s - plain[i]) > 0.005)}`).toBe(`${k} true`);
       expect(held({ [k]: 0 })).toEqual(plain);
     }
+    // strain, raw and inhale came with layout 8, and the range with engine_set_body's last two arguments
+    expect(held({ raw: 1 }).some((s, i) => Math.abs(s - plain[i]) > 0.005)).toBe(true);
+    const strained = (low: number, high: number) => {
+      const h = (x.engine_new as F)(48000);
+      (x.engine_set_body as F)(h, 0, 0, 1, 1, 1, 0, low, high);
+      const v = new Float64Array(x.memory.buffer, (x.engine_values as F)(h), 32).fill(NaN);
+      v[SOURCE_KEYS.indexOf("f0")] = 330;
+      v[SOURCE_KEYS.indexOf("strain")] = 1;
+      (x.engine_set_source as F)(h);
+      (x.engine_set_gate as F)(h, 1);
+      const out: number[] = [];
+      for (let k = 0; k < 128; k++) out.push(...new Float32Array(x.memory.buffer, (x.engine_render as F)(h, 128), 128));
+      (x.engine_free as F)(h);
+      return out;
+    };
+    const inside = strained(40, 70), over = strained(40, 52);
+    expect(over.some((s, i) => Math.abs(s - inside[i]) > 0.005)).toBe(true);
     const h = (x.engine_new as F)(48000);
     const sections = () => (x.engine_telemetry as F)(h) && (x.engine_n_ph as F)(h) + (x.engine_n_or as F)(h);
     (x.engine_set_body as F)(h, 0, 0, 0.8, 0.8, 1, 0);

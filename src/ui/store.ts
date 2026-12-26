@@ -140,18 +140,22 @@ let buildTimer: ReturnType<typeof setTimeout> | undefined;
 
 /**
  * Sing owns these source controls. Keep them out of Tone presets, other modes and the plugin.
- * A voice type is a person, who speaks with the same folds: Speak then takes `natural` too.
+ * A voice type is a person, who speaks with the same folds: Speak then takes `natural`, `strain` and `raw` too.
  */
 function applySingVoice() {
   if (inPlugin) return;
   const sing = useSing.getState();
   const { mode, voiceType } = useStore.getState();
   const singing = mode === "sing";
+  const person = singing || (mode === "speak" && !!voiceType);
   engine.setSource({
-    natural: singing || (mode === "speak" && voiceType) ? sing.natural : 0,
+    natural: person ? sing.natural : 0,
     lungs: singing ? sing.lungs : 0,
     lungSupport: singing ? sing.support : 0,
     vibratoPulse: singing ? sing.vibratoPulse : 0,
+    strain: person ? sing.strain : 0,
+    raw: person ? sing.raw : 0,
+    inhale: singing ? sing.inhale : 0,
   });
 }
 
@@ -519,5 +523,5 @@ engine.onRebuilt(() => {
 
 // the singer follows the Sing store's values (and the mode, in setMode)
 useSing.subscribe((s, p) => {
-  if (s.natural !== p.natural || s.lungs !== p.lungs || s.support !== p.support || s.vibratoPulse !== p.vibratoPulse) applySingVoice();
+  if (s.natural !== p.natural || s.lungs !== p.lungs || s.support !== p.support || s.vibratoPulse !== p.vibratoPulse || s.strain !== p.strain || s.raw !== p.raw || s.inhale !== p.inhale) applySingVoice();
 });

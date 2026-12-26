@@ -9,7 +9,7 @@ use chimera::voice::human_airway::HumanAirway;
 use chimera::voice::human_voice::SourcePatch;
 use chimera::voice::types::{voice_type, voice_types};
 
-const T: BodyTraits = BodyTraits { size: 1.0, throat: 1.0, folds: 1.0, sinuses: 0.0 };
+const T: BodyTraits = BodyTraits { size: 1.0, throat: 1.0, folds: 1.0, sinuses: 0.0, low: 0.0, high: 0.0 };
 
 /// A held vowel at `fs`, in blocks of `block`: the second after the first half.
 fn held(fs: f64, body: BodyMix, vowel: &str, p: &SourcePatch, block: usize) -> Vec<f64> {
@@ -56,10 +56,10 @@ fn near(x: &[f64], f: f64) -> f64 {
 fn a_build_clamps_round_trips_and_is_nothing_by_default() {
     assert_eq!(BodyMix::MALE.with_traits(T), BodyMix::MALE);
     assert_eq!(serde_json::to_string(&BodyMix::FEMALE).unwrap(), r#"{"female":1.0,"child":0.0}"#, "a plain body's JSON is as it was");
-    let b = BodyMix::new(0.3, 0.1).with_traits(BodyTraits { size: 1.1, throat: 0.9, folds: 1.3, sinuses: 0.5 });
+    let b = BodyMix::new(0.3, 0.1).with_traits(BodyTraits { size: 1.1, throat: 0.9, folds: 1.3, sinuses: 0.5, low: 41.0, high: 60.0 });
     assert_eq!(serde_json::from_str::<BodyMix>(&serde_json::to_string(&b).unwrap()).unwrap(), b);
-    let wild = BodyMix::MALE.with_traits(BodyTraits { size: 9.0, throat: f64::NAN, folds: 0.0, sinuses: -1.0 });
-    assert_eq!(wild.traits, BodyTraits { size: 1.2, throat: 1.0, folds: 0.6, sinuses: 0.0 });
+    let wild = BodyMix::MALE.with_traits(BodyTraits { size: 9.0, throat: f64::NAN, folds: 0.0, sinuses: -1.0, low: 3.0, high: f64::NAN });
+    assert_eq!(wild.traits, BodyTraits { size: 1.2, throat: 1.0, folds: 0.6, sinuses: 0.0, low: 28.0, high: 0.0 });
     assert!((default_f0(BodyMix::MALE.with_traits(BodyTraits { folds: 1.25, ..T })) - 88.0).abs() < 1e-9);
 }
 
@@ -92,8 +92,8 @@ fn every_build_holds_at_every_device_rate() {
     for (k, body) in [BodyMix::MALE, BodyMix::CHILD].into_iter().enumerate() {
         for size in [0.8, 1.2] {
             for throat in [0.8, 1.25] {
-                let b = body.with_traits(BodyTraits { size, throat, folds: if size < 1.0 { 0.6 } else { 1.5 }, sinuses: 1.0 });
-                let p = SourcePatch { cheeks: Some(1.0), growl: Some(1.0), falsetto: Some(0.5), ..natural(default_f0(b).min(500.0)) };
+                let b = body.with_traits(BodyTraits { size, throat, folds: if size < 1.0 { 0.6 } else { 1.5 }, sinuses: 1.0, ..T });
+                let p = SourcePatch { cheeks: Some(1.0), growl: Some(1.0), falsetto: Some(0.5), strain: Some(1.0), raw: Some(1.0), lungs: Some(1.0), inhale: Some(1.0), ..natural(default_f0(b).min(500.0)) };
                 let reference = rms(&held(48000.0, b, "ɑ", &p, 128));
                 assert!(reference > 1e-3, "{b:?} is silent");
                 for fs in [8000.0, 16000.0, 32000.0] {

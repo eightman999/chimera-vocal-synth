@@ -50,7 +50,7 @@ export interface HumanArtic {
 /**
  * A body between the three calibrated ones (mirrors the engine's BodyMix): `female` from the adult
  * male (0) to the adult female (1), `child` from adult (0) to child (1). The rest is one person's
- * build on top of that average (the engine's BodyTraits; left out: 1, 1, 1 and 0).
+ * build on top of that average (the engine's BodyTraits; left out: 1, 1, 1 and 0s).
  */
 export interface BodyMix {
   female: number;
@@ -63,6 +63,9 @@ export interface BodyMix {
   folds?: number;
   /** the extra paranasal sinuses, 0..1 */
   sinuses?: number;
+  /** the lowest and highest notes (MIDI) this person sings with ease (0 or left out: what the build gives, `rangeOf` in src/ui/body.ts) */
+  low?: number;
+  high?: number;
 }
 
 /** A person to start from: a build, a way of using the folds and a singing style. */
@@ -93,6 +96,8 @@ export interface HumanBody {
   openPhase: number;
   /** how far the extra paranasal sinuses open into the nose, 0..1 */
   sinuses: number;
+  /** the lowest and highest notes (MIDI) sung with ease */
+  range: [number, number];
 }
 
 export interface ArticSpec {
@@ -167,6 +172,12 @@ export interface VoiceSource {
   falsetto: number;
   /** 0..1 the false folds swing at a half or a third of the voice's rate: a growl, enka's unari */
   growl: number;
+  /** 0..1 how much the voice shows a note outside its range (BodyMix low and high): pressed and pushed above it, slack and weak below */
+  strain: number;
+  /** 0..1 the unsteadiness of a living voice: rough starts and ends, patches of hoarseness, more of it short of air */
+  raw: number;
+  /** 0..1 how loud the breath between phrases is drawn; only with lungs > 0 */
+  inhale: number;
 }
 
 export interface VoiceTelemetry {

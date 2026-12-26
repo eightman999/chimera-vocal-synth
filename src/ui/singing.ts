@@ -77,6 +77,12 @@ interface SingState {
   pitchAdapt: number;
   /** how much air the lungs hold (0: off, endless air) */
   lungs: number;
+  /** how much a note outside the singer's range shows, 0..1 (0: every note alike) */
+  strain: number;
+  /** how unsteady the voice is, 0..1: rough starts and ends, patches of hoarseness (0: none) */
+  raw: number;
+  /** how loud the breath between phrases is, 0..1 (0: silent) */
+  inhale: number;
   /** how much of a phrase's last note is cut for a breath (planned songs) */
   catchBreath: number;
   /** pitch ornaments the planner adds, each 0..1 (0: none): a turn before a note change, a scoop into a
@@ -112,6 +118,9 @@ interface SingState {
   setRegister: (x: number) => void;
   setPitchAdapt: (x: number) => void;
   setLungs: (x: number) => void;
+  setStrain: (x: number) => void;
+  setRaw: (x: number) => void;
+  setInhale: (x: number) => void;
   setCatchBreath: (x: number) => void;
   setKobushi: (x: number) => void;
   setShakuri: (x: number) => void;
@@ -131,7 +140,7 @@ const unit = (x: unknown, d: number) => (typeof x === "number" && x >= 0 && x <=
 /** Open new web sessions on Solo. Keep saved overrides, including zeros on an older singer.
  *  The plugin gets its settings from the host project and has no singer presets. */
 function kept() {
-  const d = { lyrics: DEFAULT_LYRICS, lang: "en" as Lang, dialect: "neutro" as DialectPreset, tune: TUNES[0].id, tempo: 1, key: 0, meter: 4, nasal: 0, lungs: 0, ...singerPreset(inPlugin ? "speech" : "solo") };
+  const d = { lyrics: DEFAULT_LYRICS, lang: "en" as Lang, dialect: "neutro" as DialectPreset, tune: TUNES[0].id, tempo: 1, key: 0, meter: 4, nasal: 0, ...singerPreset(inPlugin ? "speech" : "solo") };
   if (inPlugin) return d;
   try {
     const k = JSON.parse(localStorage.getItem(KEPT) ?? "null") as Record<string, unknown> | null;
@@ -154,7 +163,11 @@ function kept() {
       nasal: unit(k.nasal, d.nasal),
       register: unit(k.register, preset.register),
       pitchAdapt: unit(k.pitchAdapt, preset.pitchAdapt),
-      lungs: unit(k.lungs, d.lungs),
+      // (a singer kept from before the living voice has the old default, endless air)
+      lungs: "raw" in k ? unit(k.lungs, preset.lungs) : preset.lungs,
+      strain: unit(k.strain, preset.strain),
+      raw: unit(k.raw, preset.raw),
+      inhale: unit(k.inhale, preset.inhale),
       catchBreath: unit(k.catchBreath, preset.catchBreath),
       kobushi: unit(k.kobushi, preset.kobushi),
       shakuri: unit(k.shakuri, preset.shakuri),
@@ -246,6 +259,9 @@ export const useSing = create<SingState>((set, get) => ({
   setRegister: (x) => set({ register: x }),
   setPitchAdapt: (x) => set({ pitchAdapt: x }),
   setLungs: (x) => set({ lungs: x }),
+  setStrain: (x) => set({ strain: x }),
+  setRaw: (x) => set({ raw: x }),
+  setInhale: (x) => set({ inhale: x }),
   setCatchBreath: (x) => set({ catchBreath: x }),
   setKobushi: (x) => set({ kobushi: x }),
   setShakuri: (x) => set({ shakuri: x }),

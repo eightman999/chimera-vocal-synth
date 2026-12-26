@@ -406,6 +406,19 @@ impl GestureScore {
         self.gestures.iter().filter(move |g| activation(g, t) > 0.0)
     }
 
+    /// When the breath next comes on, after t: the start of the first gesture still to come that asks for any.
+    pub fn next_breath(&self, t: f64) -> Option<f64> {
+        let k = ControlKey::BREATH.index();
+        let mut first = f64::INFINITY;
+        for g in &self.gestures {
+            let from = g.t0 - g.ramp_in;
+            if from > t && from < first && g.targets.0[k] > 0.0 {
+                first = from;
+            }
+        }
+        (first < f64::INFINITY).then_some(first)
+    }
+
     /// Blend for one key at time t.
     pub fn blend(&self, key: impl Into<ControlKey>, t: f64) -> Blended {
         let ki = key.into().index();

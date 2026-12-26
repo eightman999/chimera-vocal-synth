@@ -68,6 +68,11 @@ pub struct GlottisParams {
     /// 0..1: the false folds (or the aryepiglottic folds) swing in the airstream above the voice,
     /// once for every two or three of its cycles, and choke the flow each time (`Growl`)
     pub growl: f64,
+    /// 0..1: how hoarse the folds are now: they shake from cycle to cycle, every other one weaker when it is bad
+    /// ([`HOARSE_JITTER`] and after); the leak that goes with it is in `chink`. 0 changes nothing
+    pub hoarse: f64,
+    /// -1 lax .. 1 pressed, on top of the rest: a voice past the top of its range or under its bottom. 0 changes nothing
+    pub press: f64,
 }
 
 pub const DEFAULT_GLOTTIS: GlottisParams = GlottisParams {
@@ -95,6 +100,8 @@ pub const DEFAULT_GLOTTIS: GlottisParams = GlottisParams {
     vibrato_pulse: 0.0,
     natural: 0.0,
     growl: 0.0,
+    hoarse: 0.0,
+    press: 0.0,
 };
 
 // ---- natural voice closure & organic micro-variation (`GlottisParams::natural`)
@@ -152,6 +159,16 @@ pub const VIB_RATE_WANDER: f64 = 0.035;
 pub const VIB_EXTENT_SD: f64 = 0.05;
 pub const VIB_EXTENT_CORR: f64 = 0.5;
 pub const VIB_EXTENT_MAX: f64 = 0.12;
+
+// ---- hoarseness and strain (`GlottisParams::hoarse`, `press`)
+/// What a wholly hoarse voice adds to the jitter and the shimmer (a healthy voice has 0.5-1 % and is heard as rough
+/// from about 2 % and 1 dB), and to the doubling of the period, from half-way on.
+const HOARSE_JITTER: f64 = 0.032;
+const HOARSE_SHIMMER: f64 = 0.5;
+const HOARSE_DOUBLE: f64 = 0.7;
+/// What pressing takes from the open quotient and adds to the skew. Design values.
+const PRESS_OQ: f64 = 0.10;
+const PRESS_SKEW: f64 = 0.04;
 
 // ---- register: chest (0) to head (1)
 // Head voice and falsetto have a longer open phase, a more gradual closure, a more symmetric pulse
@@ -311,6 +328,15 @@ impl ParametricGlottis {
             (p.open_quotient, p.skew, p.closure_sharpness) = (oq, skew, sharp);
             p.amplitude *= amp;
             p.chink *= chink;
+        }
+        if p.hoarse > 0.0 {
+            p.jitter += HOARSE_JITTER * p.hoarse;
+            p.shimmer += HOARSE_SHIMMER * p.hoarse;
+            p.diplophonia += HOARSE_DOUBLE * js_max(0.0, p.hoarse - 0.5);
+        }
+        if p.press != 0.0 {
+            p.open_quotient -= PRESS_OQ * p.press;
+            p.skew += PRESS_SKEW * p.press;
         }
         self.dp_sm += self.dp_coef * (dp - self.dp_sm);
 

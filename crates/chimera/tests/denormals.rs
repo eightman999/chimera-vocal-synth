@@ -48,15 +48,23 @@ fn lips_shut(e: &mut Engine) {
     e.set_artic(&artic(&[(ArticKey::LipAp, -0.1)]), Some(false));
 }
 
+/// A living voice (`raw`, `strain`, `inhale`) that stops, draws its breath, and is then asked for none of it.
+fn a_raw_voice_let_go(e: &mut Engine) {
+    e.set_source(&SourcePatch { raw: Some(1.0), strain: Some(1.0), lungs: Some(1.0), inhale: Some(1.0), natural: Some(1.0), f0: Some(400.0), ..Default::default() });
+    run(e, 1.0);
+    e.set_gate(0.0);
+}
+
 /// Each leaves some part of the voice with nothing coming into it, then holds still.
 #[cfg(target_arch = "x86_64")]
-fn disturbances() -> [(&'static str, fn(&mut Engine)); 5] {
+fn disturbances() -> [(&'static str, fn(&mut Engine)); 6] {
     [
         ("the jaw and tongue moved once", jaw_and_tongue_moved),
         ("the velum lowered, then raised", velum_lowered_then_raised),
         ("the breath let go", breath_let_go),
         ("the folds parted", folds_parted),
         ("the lips shut", lips_shut),
+        ("a raw voice let go", a_raw_voice_let_go),
     ]
 }
 
@@ -102,6 +110,11 @@ fn no_denormal_states_after_folds_parted() {
 #[test]
 fn no_denormal_states_after_lips_shut() {
     assert_no_denormal_states(lips_shut);
+}
+
+#[test]
+fn no_denormal_states_after_a_raw_voice_let_go() {
+    assert_no_denormal_states(a_raw_voice_let_go);
 }
 
 /// The same, asked of the processor itself: it keeps a flag for having been handed a denormal to

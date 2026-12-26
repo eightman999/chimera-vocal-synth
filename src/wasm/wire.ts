@@ -1,15 +1,15 @@
 /**
- * The engine's binary gesture records (layout version 7, crates/chimera-wasm/src/lib.rs): how
+ * The engine's binary gesture records (layout version 8, crates/chimera-wasm/src/lib.rs): how
  * gestures cross into the wasm engine on the audio thread, where JSON and TextEncoder are out of
  * reach. 296 little-endian bytes per gesture; NaN marks an absent value.
  */
 import type { Gesture } from "./types.ts";
 
-export const LAYOUT_VERSION = 7;
+export const LAYOUT_VERSION = 8;
 export const GESTURE_RECORD = 296;
 
 /** Source patch slots, in engine_set_source order. */
-export const SOURCE_KEYS = ["f0", "glide", "pressure", "breathiness", "tension", "fry", "roughness", "vibratoDepth", "vibratoRate", "drift", "voiced", "brightness", "lungs", "lungSupport", "vibratoPulse", "natural", "cheeks", "falsetto", "growl"];
+export const SOURCE_KEYS = ["f0", "glide", "pressure", "breathiness", "tension", "fry", "roughness", "vibratoDepth", "vibratoRate", "drift", "voiced", "brightness", "lungs", "lungSupport", "vibratoPulse", "natural", "cheeks", "falsetto", "growl", "strain", "raw", "inhale"];
 
 /** Control keys in the engine's order: the 17 articulators, then the source channels. */
 export const CONTROL_KEYS = [

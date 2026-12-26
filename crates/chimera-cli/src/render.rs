@@ -614,7 +614,7 @@ fn source_patch(j: Option<&serde_json::Value>) -> Result<SourcePatch, String> {
 /// A melody from a JSON file: `{"bpm", "lyrics", "notes": [[midi, beats], ...], "preset"?, "natural"?, "vibrato"?, "support"?, "gain"?, "openness"?, "style"?, "posture"?, "nasal"?, "meter"?, "upbeat"?, "accent"?, "kobushi"?, "shakuri"?, "fall"?, "vibratoLate"?, "register"?, "pitchAdapt"?, "lungs"?, "catchBreath"?, "vibratoPulse"?, "vibratoShape"?, "softness"?, "voice"?, "body"?, "source"?}`.
 /// `"voice"` starts from a voice type (`voice::types`: "bass", "boysoprano", …): its build, its
 /// source, its vibrato and its preset. `"body"` is a `BodyMix`, a name or `{"female", "child",
-/// "size", "throat", "folds", "sinuses"}`; without it, the body on the command line or the voice
+/// "size", "throat", "folds", "sinuses", "low", "high"}` (the last two the notes, MIDI, this person sings with ease); without it, the body on the command line or the voice
 /// type's. `"source"` is a `SourcePatch` over all of these: any of the voice's own parameters
 /// (`"pressure"`, `"tension"`, `"breathiness"`, `"cheeks"`, `"falsetto"`, `"growl"`, …).
 /// `"preset"` selects the same starting controls as Sing ("solo", "opera", "sacred", "choral",
@@ -631,9 +631,10 @@ fn source_patch(j: Option<&serde_json::Value>) -> Result<SourcePatch, String> {
 /// `"meter"` (beats in a bar, 0 = none), `"upbeat"` (beats
 /// before the first bar line) and `"accent"` (0..1) give the strong beats a little more pressure
 /// (`SongOptions::meter`, `bar_pos`, `accent`); rests count as beats.
-/// `"lungs"` (0..1; 0, the default, is a bottomless breath) is `VoiceSource::lungs`: the voice
+/// `"lungs"` (0..1; the preset's, 1, or 0 without one, a bottomless breath) is `VoiceSource::lungs`: the voice
 /// spends real air and breathes in where the breath is off; `"support"` is also its
-/// `lung_support`. `"catchBreath"` (0..1, 0 by default) is `SongOptions::catch_breath`: a breath
+/// `lung_support`. `"strain"`, `"raw"` and `"inhale"` (each 0..1, the preset's or 0) are `VoiceSource`'s: what a note
+/// outside the range does to the voice, how unsteady it is, and how loud it breathes in. `"catchBreath"` (0..1, 0 by default) is `SongOptions::catch_breath`: a breath
 /// stolen from the end of a phrase that runs into the next.
 /// `"vibratoPulse"` (0..1, 0 by default) is `VoiceSource::vibrato_pulse`: the lung pressure and the
 /// folds' tension swing with the vibrato, and its extent and rate wander. `"vibratoShape"` (0..1, 0
@@ -708,7 +709,10 @@ pub fn notes(ctx: &Ctx, a: &[String]) -> Result<(), String> {
     let (kobushi, shakuri, fall, vibrato_late) = (j["kobushi"].as_f64(), j["shakuri"].as_f64(), j["fall"].as_f64(), j["vibratoLate"].as_f64());
     let register = j["register"].as_f64().unwrap_or(defaults.register);
     let pitch_adapt = j["pitchAdapt"].as_f64().unwrap_or(defaults.pitch_adapt);
-    let lungs = j["lungs"].as_f64().unwrap_or(0.0);
+    let lungs = j["lungs"].as_f64().unwrap_or(defaults.lungs);
+    let strain = j["strain"].as_f64().unwrap_or(defaults.strain);
+    let unsteady = j["raw"].as_f64().unwrap_or(defaults.raw);
+    let inhale = j["inhale"].as_f64().unwrap_or(defaults.inhale);
     let catch_breath = j["catchBreath"].as_f64().unwrap_or(defaults.catch_breath);
     let vibrato_pulse = j["vibratoPulse"].as_f64().unwrap_or(defaults.vibrato_pulse);
     let vibrato_shape = j["vibratoShape"].as_f64().unwrap_or(defaults.vibrato_shape);
@@ -756,6 +760,9 @@ pub fn notes(ctx: &Ctx, a: &[String]) -> Result<(), String> {
         vibrato_pulse: Some(vibrato_pulse),
         softness: Some(softness),
         natural: Some(natural),
+        strain: Some(strain),
+        raw: Some(unsteady),
+        inhale: Some(inhale),
         ..Default::default()
     });
     if let Some(k) = kind {

@@ -9,6 +9,9 @@ use crate::anatomy::human::{HumanArtic, HumanBody, HumanFrame, HumanVocalTract};
 use crate::math::{PI, exp, js_max, js_min, js_round, smoothstep as smooth, sqrt};
 use crate::physics::{C_SOUND, CM_H2O, RHO, WALL_NOSE, WALL_RELAXED, WALL_SLACK, WALL_SOFT, WALL_TRACHEA, WallParams};
 
+/// The upper edge (Hz) of the noise the folds' jet makes.
+pub const ASPIRATION_HZ: f64 = 3500.0;
+
 /// The teeth source's band tops out at f = St·u/δ, the jet's speed and eddy size where it meets the
 /// teeth. St is of order 1 for a near-circular jet such as /s/ or /ʃ/ (Krane 2005, JASA 118, eq. 13),
 /// and 1.0 is that, with no fitted factor. The real speakers' /s/ and /ʃ/ (TSP) start to fall at 0.8-1.0
@@ -122,6 +125,8 @@ pub struct HumanAirway {
     pub lip_open_rate: f64,
     /// scale on the aspiration noise's gain (1; `VoiceSource::softness` lowers it)
     pub aspiration_scale: f64,
+    /// the aspiration noise's upper band edge (Hz): lower while a breath is drawn, whose jets are wide
+    pub aspiration_hz: f64,
     /// Conversion from steady flow to turbulent pressure as the folds part.
     pub(super) steady_jet_scale: f64,
     /// 0..1, how much of the natural voice's tongue this has: `VoiceSource::natural`
@@ -242,6 +247,7 @@ impl HumanAirway {
             seal_ease: 0.03,
             lip_open_rate: 7.0,
             aspiration_scale: 1.0,
+            aspiration_hz: ASPIRATION_HZ,
             steady_jet_scale: 1.0,
             natural: 0.0,
             base: None,
@@ -403,7 +409,7 @@ impl HumanAirway {
         let mut list = core::mem::take(&mut self.noise_list);
         list.clear();
         // aspiration: jet from the glottis hits the epilarynx/ventricular region
-        list.push(NoiseSpec::new(self.glottis_port, self.branch_of(self.pharynx, 1), self.branch_of(self.trachea, self.trachea.n as isize - 2), g.glottis * self.aspiration_scale).band(3500.0, 300.0));
+        list.push(NoiseSpec::new(self.glottis_port, self.branch_of(self.pharynx, 1), self.branch_of(self.trachea, self.trachea.n as isize - 2), g.glottis * self.aspiration_scale).band(self.aspiration_hz, 300.0));
         // narrowest open point in pharynx+oral (global position index p over concatenated tubes)
         let (n_ph, n_or) = (self.n_ph, self.n_or);
         let mut min_a = f64::INFINITY;

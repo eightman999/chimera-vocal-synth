@@ -52,7 +52,7 @@ singing style and the vibrato. Everything stays free to change afterwards.
 Male, Female and Child bring back the average bodies. The types were chosen by
 hand. They are not measurements of a singer.
 
-**Voice → Person** holds the person's own dials, in Play and Sing:
+**Voice → Person** holds the person's own dials, in Play and Sing (the last five in Sing only):
 
 | Dial | Range | What it changes |
 | --- | --- | --- |
@@ -64,6 +64,16 @@ hand. They are not measurements of a singer.
 | Growl | 0–100 % | The false folds swing at half the voice's rate (a third above 240 Hz) |
 | Cheeks | 0–100 % | Slack cheeks move with the voice and sound through the skin. Heard most on い and う |
 | Pressed | 0–100 % | How firmly the folds are held together |
+| Lowest, Highest | notes | The range this person sings with ease. Until you set it, it follows the body and the folds: A2–E4 for the average man, G3–C♯5 for the woman. Move both and the change to head voice moves too; widen it, as training does, and it stays |
+| Strain | 0–100 % | What a note outside that range costs. Above it the voice presses, the larynx climbs and the sound roughens. Below it the voice slackens and weakens |
+| Raw | 0–100 % | How unsteady the voice is: rough starts and ends, no two alike, patches of hoarseness, more of it short of air. 50 % is about one untrained-sounding pop singer we measured, 100 % is husky. With Strain as well, high notes crack now and then |
+| Inhale | 0–100 % | How loud the breath before the next phrase is |
+
+The lungs are finite in Sing. **Singer → Lungs** sets how much of a real
+person's air they hold (4.8 L for the man, 3.5 for the woman, 100 %). At 0 the
+breath never ends. A voice that runs short loses pressure and, with Raw, turns
+hoarse. Each singing style starts you with its own Strain, Raw and Inhale: more
+in pop, enka and anime, less in opera, sacred and choral.
 
 A build dial rebuilds the voice when it rests, which stops the song. Speak uses
 the Natural folds once a voice type is chosen. The plugin does not have these
@@ -138,6 +148,9 @@ syllable stress. **Accent** adds weight on the beat and eases off between
 beats. Set the meter to zero to remove this beat pattern. The extra
 pressure change tapers off between 220 and 380 ms per syllable and
 skips ties.
+Between phrases the singer waits, then draws the breath just before the next
+entry, for longer when the last phrase used more air. Gaps under 0.12 s go
+without one.
 With a light catch breath, a phrase just over six seconds can finish in
 one breath. A full catch keeps the original six-second threshold.
 

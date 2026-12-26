@@ -42,10 +42,10 @@ export function sameBody(a: BodyMix | null | undefined, b: BodyMix | null | unde
 }
 
 /** One person's build on top of the mix (the engine's `BodyTraits`), and its default. */
-export type Build = Required<Pick<BodyMix, "size" | "throat" | "folds" | "sinuses">>;
-const AVERAGE: Build = { size: 1, throat: 1, folds: 1, sinuses: 0 };
+export type Build = Required<Pick<BodyMix, "size" | "throat" | "folds" | "sinuses" | "low" | "high">>;
+const AVERAGE: Build = { size: 1, throat: 1, folds: 1, sinuses: 0, low: 0, high: 0 };
 
-export const buildOf = (b: BodyMix): Build => ({ size: b.size ?? AVERAGE.size, throat: b.throat ?? AVERAGE.throat, folds: b.folds ?? AVERAGE.folds, sinuses: b.sinuses ?? AVERAGE.sinuses });
+export const buildOf = (b: BodyMix): Build => ({ size: b.size ?? AVERAGE.size, throat: b.throat ?? AVERAGE.throat, folds: b.folds ?? AVERAGE.folds, sinuses: b.sinuses ?? AVERAGE.sinuses, low: b.low ?? AVERAGE.low, high: b.high ?? AVERAGE.high });
 
 export const bodyKey = (b: BodyMix) => [b.female, b.child, ...Object.values(buildOf(b))].join();
 
@@ -58,6 +58,17 @@ export function blendLog(b: BodyMix, of: Record<BodyName, number>): number {
 
 /** Default pitch: the presets' (as the engine's `default_f0`), blended geometrically in between; longer folds speak lower. */
 export const defaultF0 = (b: BodyMix) => blendLog(b, { male: 110, female: 205, child: 260 }) / buildOf(b).folds;
+
+/** The presets' comfortable ranges (MIDI, lowest and highest), as the engine's bodies have them. */
+const RANGE: Record<BodyName, [number, number]> = { male: [45, 64], female: [55, 73], child: [58, 75] };
+
+/** The notes this person sings with ease: as set, or as the mix and the folds give (the engine's `BodyMix::range`). */
+export function rangeOf(b: BodyMix): [number, number] {
+  const { folds, low, high } = buildOf(b);
+  const own = (i: 0 | 1) => bodyWeights(b).reduce((s, [n, w]) => s + w * RANGE[n][i], 0) - 12 * Math.log2(folds);
+  const lo = low || own(0);
+  return [lo, Math.max(high || own(1), lo + 5)];
+}
 
 /** "Adult female", or the blend's shares: "Male 40 · Female 30 · Child 30 %". */
 export function bodyLabel(b: BodyMix): string {

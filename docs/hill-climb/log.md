@@ -3559,3 +3559,28 @@ before every vowel, sung by the male voice, against PJS's man (medians of 6 ms a
   and the tongue stays at the palate when the mouth opens for them.
 - **Left:** nasals and voiced consonants are 15-25 dB under his at 3-4 kHz, where his ring is; our vowels are duller than his.
   From one man, his habits and Japanese's can't be told apart. No recogniser has judged any of this, and plain speech (natural 0) is as it was.
+
+### Endless lungs, no strain
+
+"Are the lungs endless? There is no hoarseness, nothing alive", and "let me set the range a voice is comfortable in". Yes, they were: the finite
+lungs (`lungs`) stood at 0 in Sing and in all six recorded songs, and running short only lost pressure. Breaths were silent, and every note cost
+the same. Against PJS's man on 25 of his songs, sung by the male voice in the pop style:
+
+| | him | before | now (pop: raw 0.5, strain 0.6, inhale 0.6) |
+|---|---|---|---|
+| harmonics to noise in the middle of a note (dB) | 20.5 | 25.9 | 23.3 |
+| the same, top pitches re the middle | +0.9 | +3.9 | +1.4 |
+| a breath's loudest 140 ms re the vowels, 10-50-90 % (dB) | -32 -22 -8 | (silence; edges at -39) | -36 -23 -4 |
+| the last 80-20 ms of a phrase re its middle (dB) | -5.9 | -4.1 | -4.5 |
+
+- **A person has a comfortable range** (`BodyTraits::low`, `high`; by body and folds until set). No source gives one for each sex, so the tops are
+  design values, under where untrained Japanese voices break (men 365 Hz, women 413). Moving both ends moves the passaggio.
+- **`strain`, `raw`, `inhale`** (`VoiceSource`, 0 by default, so speech, Play and the goldens are sample for sample what they were). On
+  held notes `raw` 0 / 0.5 / 1 gives the man 24 / 20 / 14.5 dB harmonics to noise at A3, jitter 0.7 / 0.9 / 1.7 %, shimmer 0.2 / 0.5 / 1.2 dB.
+  Jitter and shimmer alone hardly moved the first (1-2 dB at 1.8 % and 0.16): most of hoarseness is the breath through the folds.
+- **The breath in is mostly noise the model can't make**: at 5 cmH2O through open folds it stood 15 dB under his, since the throat and the mouth
+  have no jets on the way in. The folds' noise is raised 18 times for it, falling from 1.2 kHz; with the voice's own 3.5 kHz edge it had 10 dB more than his over 6 kHz.
+- **When it comes matters.** Drawn as soon as a phrase ends it sounds like a gasp, so it waits for the next entry. The first version also gasped
+  after a song's last note and between staccato notes: now a breath needs an entry to come and 0.12 s.
+- **Left:** he keeps his chest voice, pressed, up to F4 and beyond, where ours turns to head voice; a phrase's first sounds are still 5 dB noisier and
+  8 dB weaker than his. Cracks, the strain's amounts and the voice types' ranges are by hand. Nobody has rated any of it.

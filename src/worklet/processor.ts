@@ -116,7 +116,7 @@ class ChimeraProcessor extends AudioWorkletProcessor {
         {
           const { female, child, ...build } = m.body;
           this.build = build;
-          x.engine_set_body(h, female, child, build.size ?? NaN, build.throat ?? NaN, build.folds ?? NaN, build.sinuses ?? NaN);
+          x.engine_set_body(h, female, child, build.size ?? NaN, build.throat ?? NaN, build.folds ?? NaN, build.sinuses ?? NaN, build.low ?? NaN, build.high ?? NaN);
         }
         // the new voice starts with an empty score and its clock at zero: the rest would land late
         this.rest = null;

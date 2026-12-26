@@ -328,6 +328,12 @@ pub struct SingerPreset {
     pub vibrato_pulse: f64,
     pub vibrato_shape: f64,
     pub catch_breath: f64,
+    /// the voice's own (`VoiceSource`): real lungs, how much a note outside the range shows, how unsteady the voice is
+    /// and how loud it breathes in. A trained style hides them, a pop or enka singer uses them.
+    pub lungs: f64,
+    pub strain: f64,
+    pub raw: f64,
+    pub inhale: f64,
 }
 
 /// Musical starting points, not measurements of particular singers. Keep a mixed register
@@ -336,17 +342,18 @@ pub fn singer_preset(style: &str) -> SingerPreset {
     let solo = SingerPreset {
         natural: 1.0, support: 0.85, openness: 0.65, accent: 0.35, posture: 0.9,
         register: 0.45, pitch_adapt: 0.8, vibrato_pulse: 0.55, vibrato_shape: 1.0, catch_breath: 0.4,
+        lungs: 1.0, strain: 0.3, raw: 0.3, inhale: 0.4,
     };
     match style {
         "solo" => solo,
-        "choral" => SingerPreset { openness: 0.85, accent: 0.15, register: 0.65, vibrato_pulse: 0.25, catch_breath: 0.3, ..solo },
-        "classical" => SingerPreset { support: 1.0, openness: 0.9, accent: 0.2, register: 0.55, pitch_adapt: 1.0, vibrato_pulse: 0.7, ..solo },
-        "pop" => SingerPreset { support: 0.75, openness: 0.45, accent: 0.7, register: 0.35, pitch_adapt: 0.65, vibrato_pulse: 0.35, ..solo },
-        "kayo" => SingerPreset { openness: 0.55, accent: 0.45, register: 0.4, pitch_adapt: 0.7, ..solo },
-        "enka" => SingerPreset { support: 1.0, openness: 0.7, posture: 1.0, register: 0.3, vibrato_pulse: 0.8, catch_breath: 0.55, ..solo },
-        "opera" => SingerPreset { support: 1.0, openness: 1.0, accent: 0.25, posture: 1.0, pitch_adapt: 1.0, vibrato_pulse: 0.9, catch_breath: 0.55, ..solo },
-        "sacred" => SingerPreset { support: 0.95, openness: 0.8, accent: 0.1, register: 0.6, pitch_adapt: 0.95, vibrato_pulse: 0.35, catch_breath: 0.35, ..solo },
-        "anime" => SingerPreset { openness: 0.5, accent: 0.8, posture: 1.0, register: 0.35, vibrato_pulse: 0.3, catch_breath: 0.3, ..solo },
+        "choral" => SingerPreset { openness: 0.85, accent: 0.15, register: 0.65, vibrato_pulse: 0.25, catch_breath: 0.3, raw: 0.2, inhale: 0.2, ..solo },
+        "classical" => SingerPreset { support: 1.0, openness: 0.9, accent: 0.2, register: 0.55, pitch_adapt: 1.0, vibrato_pulse: 0.7, strain: 0.2, raw: 0.2, inhale: 0.3, ..solo },
+        "pop" => SingerPreset { support: 0.75, openness: 0.45, accent: 0.7, register: 0.35, pitch_adapt: 0.65, vibrato_pulse: 0.35, strain: 0.6, raw: 0.5, inhale: 0.6, ..solo },
+        "kayo" => SingerPreset { openness: 0.55, accent: 0.45, register: 0.4, pitch_adapt: 0.7, strain: 0.45, raw: 0.4, inhale: 0.5, ..solo },
+        "enka" => SingerPreset { support: 1.0, openness: 0.7, posture: 1.0, register: 0.3, vibrato_pulse: 0.8, catch_breath: 0.55, strain: 0.5, raw: 0.5, inhale: 0.6, ..solo },
+        "opera" => SingerPreset { support: 1.0, openness: 1.0, accent: 0.25, posture: 1.0, pitch_adapt: 1.0, vibrato_pulse: 0.9, catch_breath: 0.55, strain: 0.15, raw: 0.15, inhale: 0.4, ..solo },
+        "sacred" => SingerPreset { support: 0.95, openness: 0.8, accent: 0.1, register: 0.6, pitch_adapt: 0.95, vibrato_pulse: 0.35, catch_breath: 0.35, strain: 0.2, raw: 0.15, inhale: 0.2, ..solo },
+        "anime" => SingerPreset { openness: 0.5, accent: 0.8, posture: 1.0, register: 0.35, vibrato_pulse: 0.3, catch_breath: 0.3, strain: 0.6, raw: 0.4, inhale: 0.5, ..solo },
         _ => SingerPreset { posture: 1.0, ..Default::default() },
     }
 }
@@ -678,7 +685,7 @@ pub fn style_register(style: &str) -> (f64, f64) {
 }
 
 /// The passaggio of a body (blended between the presets by its weights, lower for longer folds: a
-/// bass turns over before a tenor) singing in a style.
+/// bass turns over before a tenor; moved with the comfortable range, [`BodyMix::range_shift`]) singing in a style.
 pub fn passaggio(body: BodyMix, style: &str) -> Passaggio {
     let (mut centre, mut width) = (0.0, 0.0);
     for (b, w) in body.weights() {
@@ -690,9 +697,7 @@ pub fn passaggio(body: BodyMix, style: &str) -> Passaggio {
         centre += w * c;
         width += w * wd;
     }
-    let folds = body.traits.folds;
-    let build = if folds == 1.0 { 0.0 } else { -12.0 * crate::math::ln(folds) / core::f64::consts::LN_2 };
-    Passaggio { centre: centre + build + style_register(style).0, width }
+    Passaggio { centre: centre + body.traits.folds_shift() + body.range_shift() + style_register(style).0, width }
 }
 
 /// 0..1, NaN 0.

@@ -1,7 +1,8 @@
 import { useState, type ReactNode } from "react";
 import { inPlugin } from "../../audio/pluginBridge.ts";
 import { VOICE_TYPES } from "../../wasm/engine.ts";
-import { buildOf } from "../body.ts";
+import { buildOf, rangeOf } from "../body.ts";
+import { useSing } from "../singing.ts";
 import { useStore } from "../store.ts";
 import { Menu } from "./Controls.tsx";
 import { Chip, Screen } from "./Screen.tsx";
@@ -26,7 +27,33 @@ function PersonControls() {
   const setSource = useStore((st) => st.setSource);
   const build = buildOf(useStore((st) => st.body));
   const setBuild = useStore((st) => st.setBuild);
+  const [low, high] = rangeOf(useStore((st) => st.body));
+  const strain = useSing((st) => st.strain);
+  const raw = useSing((st) => st.raw);
+  const inhale = useSing((st) => st.inhale);
+  const { setStrain, setRaw, setInhale } = useSing.getState();
+  const note = (midi: number) => ({ value: noteName(440 * 2 ** ((midi - 69) / 12)), unit: "" });
   const length = (label: string, key: "size" | "throat" | "folds", min: number, max: number) => ({ label, value: build[key], min, max, step: 0.01, onChange: (v: number) => setBuild({ [key]: Math.round(v * 100) / 100 }), format: pct });
+  // a singer's alone: the other modes give the voice endless air and steady folds
+  const singing = useStore((st) => st.mode === "sing");
+  const living: EncoderPage[] = [
+    {
+      // the notes they sing with ease; moving both moves the change to head voice too. Strain is what the rest costs them
+      name: "Range",
+      encoders: [
+        { label: "Lowest", value: low, min: 28, max: 84, step: 1, onChange: (v) => setBuild({ low: Math.round(v), high: Math.max(Math.round(high), Math.round(v) + 5) }), format: note },
+        { label: "Highest", value: high, min: 33, max: 96, step: 1, onChange: (v) => setBuild({ high: Math.round(v), low: Math.min(Math.round(low), Math.round(v) - 5) }), format: note },
+        { label: "Strain", value: strain, min: 0, max: 1, onChange: setStrain, format: pct },
+      ],
+    },
+    {
+      name: "Life",
+      encoders: [
+        { label: "Raw", value: raw, min: 0, max: 1, onChange: setRaw, format: pct },
+        { label: "Inhale", value: inhale, min: 0, max: 1, onChange: setInhale, format: pct },
+      ],
+    },
+  ];
   const pages: EncoderPage[] = [
     {
       name: "Build",
@@ -41,6 +68,7 @@ function PersonControls() {
         { label: "Pressed", value: s.tension, min: 0, max: 1, onChange: (v) => setSource({ tension: v }), format: pct },
       ],
     },
+    ...(singing ? living : []),
   ];
   return <EncoderPages label="Person" pages={pages} />;
 }
@@ -53,7 +81,7 @@ function PersonControls() {
 export function VoiceScreen(props: { children: ReactNode }) {
   const [person, setPerson] = useState(false);
   const chip = (
-    <Chip on={person} onClick={() => setPerson(!person)} title="Build, falsetto, growl and cheeks">
+    <Chip on={person} onClick={() => setPerson(!person)} title="Build, range, falsetto, growl, hoarseness and breath">
       Person
     </Chip>
   );

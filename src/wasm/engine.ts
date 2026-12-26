@@ -24,6 +24,10 @@ interface SingerPreset {
   vibratoPulse: number;
   vibratoShape: number;
   catchBreath: number;
+  lungs: number;
+  strain: number;
+  raw: number;
+  inhale: number;
 }
 
 /**

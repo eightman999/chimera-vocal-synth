@@ -290,11 +290,16 @@ pub struct HumanBody {
     pub open_phase: f64,
     /// how far the paranasal sinuses beyond the modelled maxillary one open into the nose, 0 (none) .. 1
     pub sinuses: f64,
+    /// the lowest and highest notes (MIDI) sung with ease: a man's A2-E4, a woman's G3-C#5, a child's A#3-D#5. No source
+    /// gives a comfortable range for each sex; the tops are design values under where the voice breaks in untrained
+    /// Japanese adults (365 Hz in men; women's break, 413 Hz, is mixed over) and over where J-pop's melodies lie
+    /// (men 250-290 Hz, women about 400).
+    pub range: (f64, f64),
 }
 
-pub const BODY_MALE: HumanBody = HumanBody { name: "Adult male", scale: 1.0, pharynx: 1.0, tongue_radius: 2.25, lip_width: 4.6, fold_length: 1.0, open_phase: 0.0, sinuses: 0.0 };
-pub const BODY_FEMALE: HumanBody = HumanBody { name: "Adult female", scale: 0.9, pharynx: 0.88, tongue_radius: 2.2, lip_width: 4.4, fold_length: 0.67, open_phase: 0.13, sinuses: 0.0 };
-pub const BODY_CHILD: HumanBody = HumanBody { name: "Child", scale: 0.74, pharynx: 0.8, tongue_radius: 2.15, lip_width: 4.0, fold_length: 0.35, open_phase: 0.13, sinuses: 0.0 };
+pub const BODY_MALE: HumanBody = HumanBody { name: "Adult male", scale: 1.0, pharynx: 1.0, tongue_radius: 2.25, lip_width: 4.6, fold_length: 1.0, open_phase: 0.0, sinuses: 0.0, range: (45.0, 64.0) };
+pub const BODY_FEMALE: HumanBody = HumanBody { name: "Adult female", scale: 0.9, pharynx: 0.88, tongue_radius: 2.2, lip_width: 4.4, fold_length: 0.67, open_phase: 0.13, sinuses: 0.0, range: (55.0, 73.0) };
+pub const BODY_CHILD: HumanBody = HumanBody { name: "Child", scale: 0.74, pharynx: 0.8, tongue_radius: 2.15, lip_width: 4.0, fold_length: 0.35, open_phase: 0.13, sinuses: 0.0, range: (58.0, 75.0) };
 
 /// How much longer a singer's tube above the folds is (a share of its length): Solo makes a man's 2.4 cm
 /// 3.2 cm. Fitted to 20 singers' spectra (hill-climb log, "twenty singers"): at the spoken length his
@@ -359,7 +364,18 @@ pub struct BodyTraits {
     /// the extra paranasal sinuses, 0..1 ([`HumanBody::sinuses`])
     #[serde(skip_serializing_if = "is_zero")]
     pub sinuses: f64,
+    /// the lowest and the highest note (MIDI) this person sings with ease; 0 (the default) is what the mix and
+    /// the folds give ([`BodyMix::range`]). Moving both moves the change of register too
+    /// ([`BodyMix::range_shift`]); beyond them the voice strains (`VoiceSource::strain`)
+    #[serde(skip_serializing_if = "is_zero")]
+    pub low: f64,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub high: f64,
 }
+
+/// The notes [`BodyTraits::low`] and `high` can name, and the least they keep between them (semitones).
+const RANGE_NOTES: (f64, f64) = (28.0, 96.0);
+const RANGE_LEAST: f64 = 5.0;
 
 fn is_one(x: &f64) -> bool {
     *x == 1.0
@@ -371,19 +387,40 @@ fn is_zero(x: &f64) -> bool {
 
 impl Default for BodyTraits {
     fn default() -> Self {
-        BodyTraits { size: 1.0, throat: 1.0, folds: 1.0, sinuses: 0.0 }
+        PLAIN
     }
 }
 
 impl BodyTraits {
     /// Clamped to the ranges (a non-finite value counts as the default).
-    pub fn new(size: f64, throat: f64, folds: f64, sinuses: f64) -> BodyTraits {
+    pub fn clamped(self) -> BodyTraits {
         let c = |x: f64, lo: f64, hi: f64, d: f64| if x.is_finite() { clamp(x, lo, hi) } else { d };
-        BodyTraits { size: c(size, 0.8, 1.2, 1.0), throat: c(throat, 0.8, 1.25, 1.0), folds: c(folds, 0.6, 1.5, 1.0), sinuses: c(sinuses, 0.0, 1.0, 0.0) }
+        let note = |x: f64| if x > 0.0 { c(x, RANGE_NOTES.0, RANGE_NOTES.1, 0.0) } else { 0.0 };
+        BodyTraits {
+            size: c(self.size, 0.8, 1.2, 1.0),
+            throat: c(self.throat, 0.8, 1.25, 1.0),
+            folds: c(self.folds, 0.6, 1.5, 1.0),
+            sinuses: c(self.sinuses, 0.0, 1.0, 0.0),
+            low: note(self.low),
+            high: note(self.high),
+        }
+    }
+
+    /// Semitones the folds' length moves the voice: shorter folds are higher.
+    pub fn folds_shift(self) -> f64 {
+        if self.folds == 1.0 { 0.0 } else { -12.0 * crate::math::ln(self.folds) / core::f64::consts::LN_2 }
+    }
+
+    /// The comfortable range on a mix whose own is `own`.
+    fn range(self, own: (f64, f64)) -> (f64, f64) {
+        let s = self.folds_shift();
+        let low = if self.low > 0.0 { self.low } else { own.0 + s };
+        let high = if self.high > 0.0 { self.high } else { own.1 + s };
+        (low, js_max(high, low + RANGE_LEAST))
     }
 
     fn on(self, b: HumanBody) -> HumanBody {
-        HumanBody { scale: b.scale * self.size, pharynx: b.pharynx * self.throat, fold_length: b.fold_length * self.folds, sinuses: self.sinuses, ..b }
+        HumanBody { scale: b.scale * self.size, pharynx: b.pharynx * self.throat, fold_length: b.fold_length * self.folds, sinuses: self.sinuses, range: self.range(b.range), ..b }
     }
 }
 
@@ -405,7 +442,7 @@ pub struct BodyMix {
     pub traits: BodyTraits,
 }
 
-const PLAIN: BodyTraits = BodyTraits { size: 1.0, throat: 1.0, folds: 1.0, sinuses: 0.0 };
+const PLAIN: BodyTraits = BodyTraits { size: 1.0, throat: 1.0, folds: 1.0, sinuses: 0.0, low: 0.0, high: 0.0 };
 
 impl BodyMix {
     pub const MALE: BodyMix = BodyMix { female: 0.0, child: 0.0, traits: PLAIN };
@@ -418,9 +455,9 @@ impl BodyMix {
         BodyMix { female: c(female), child: c(child), traits: PLAIN }
     }
 
-    /// This mix with a person's build (clamped, [`BodyTraits::new`]).
+    /// This mix with a person's build (clamped, [`BodyTraits::clamped`]).
     pub fn with_traits(self, t: BodyTraits) -> BodyMix {
-        BodyMix { traits: BodyTraits::new(t.size, t.throat, t.folds, t.sinuses), ..self }
+        BodyMix { traits: t.clamped(), ..self }
     }
 
     /// The same body with every value in range.
@@ -432,6 +469,20 @@ impl BodyMix {
     pub fn weights(self) -> [(BodyName, f64); 3] {
         let BodyMix { female: f, child: c, .. } = BodyMix::new(self.female, self.child);
         [(BodyName::Male, (1.0 - c) * (1.0 - f)), (BodyName::Female, (1.0 - c) * f), (BodyName::Child, c)]
+    }
+
+    /// The comfortable range (MIDI, lowest and highest), as built or as set.
+    pub fn range(self) -> (f64, f64) {
+        self.body().range
+    }
+
+    /// How far the set range moves the voice (semitones): what its two ends moved by together. A range only
+    /// widened, as training does, moves nothing.
+    pub fn range_shift(self) -> f64 {
+        let own = BodyMix { traits: BodyTraits { low: 0.0, high: 0.0, ..self.traits }, ..self }.range();
+        let set = self.range();
+        let (a, b) = (set.0 - own.0, set.1 - own.1);
+        if a * b <= 0.0 { 0.0 } else if a > 0.0 { js_min(a, b) } else { js_max(a, b) }
     }
 
     /// The preset the weights are exactly, if any (whatever the build).
@@ -473,6 +524,7 @@ impl BodyMix {
             fold_length: self.blend(|b| b.body().fold_length),
             open_phase: self.blend(|b| b.body().open_phase),
             sinuses: 0.0,
+            range: (self.blend(|b| b.body().range.0), self.blend(|b| b.body().range.1)),
         })
     }
 }
