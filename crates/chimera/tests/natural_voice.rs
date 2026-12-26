@@ -114,3 +114,56 @@ fn a_singers_closed_folds_let_the_ring_ring() {
         assert!(closed > leaky + 3.0 && closed > quiet + 3.0, "/{v}/: {closed:.1} dB, breathy {leaky:.1}, quiet {quiet:.1}");
     }
 }
+
+/// The power spectrum (dB, by a windowed DFT) of a held Solo vowel at each of `hz`.
+fn held_spectrum(body: chimera::anatomy::human::BodyMix, name: BodyName, vowel: &str, f0: f64, hz: &[f64]) -> Vec<f64> {
+    use chimera::anatomy::human::{ArticKey, NEUTRAL, rest_tip};
+    let mut a = chimera::phonetics::planner::sung_vowel_artic(vowel, body, 0.65).unwrap();
+    chimera::phonetics::sing::style_posture("solo", 0.9, 0.0).unwrap().apply(&mut a, body);
+    let x = a.apply_to(&NEUTRAL);
+    let tip = rest_tip(x.jaw, x.tb_x, x.tb_y);
+    a.set(ArticKey::TtX, tip.x);
+    a.set(ArticKey::TtY, tip.y);
+    let mut e = Engine::new(48000.0);
+    e.set_body(name);
+    e.set_source(&SourcePatch { f0: Some(f0), natural: Some(1.0), ..Default::default() });
+    e.set_artic(&a, None);
+    e.set_gate(1.0);
+    let mut out = vec![0.0f32; 62000];
+    e.render(&mut out);
+    const N: usize = 4096;
+    let mut p = vec![0.0; hz.len()];
+    for start in [40000, 45000, 50000, 55000] {
+        for (p, f) in p.iter_mut().zip(hz) {
+            let (mut re, mut im) = (0.0, 0.0);
+            for (i, &s) in out[start..start + N].iter().enumerate() {
+                let (h, w) = (0.5 - 0.5 * (core::f64::consts::TAU * i as f64 / N as f64).cos(), core::f64::consts::TAU * f / 48000.0 * i as f64);
+                re += s as f64 * h * w.cos();
+                im += s as f64 * h * w.sin();
+            }
+            *p += re * re + im * im;
+        }
+    }
+    p.iter().map(|x| 10.0 * x.log10()).collect()
+}
+
+#[test]
+fn a_singers_voice_is_not_hoarse() {
+    // Between the harmonics ours had 8-13 dB more than twenty singers' straight tones: too much breath noise,
+    // jitter and shimmer (hill-climb log, "twenty singers"). Each harmonic from 0.5 to 3 kHz, found within 1.5 %
+    // of its place (the pitch wanders), against the points midway to the next.
+    use chimera::anatomy::human::BodyMix;
+    let old = [[36.0, 36.0], [20.0, 20.0]];
+    for ((body, name, f0), old) in [(BodyMix::FEMALE, BodyName::Female, 330.0), (BodyMix::MALE, BodyName::Male, 165.0)].into_iter().zip(old) {
+        for (v, old) in ["a", "i"].into_iter().zip(old) {
+            let at: Vec<f64> = (1..60).map(|k| k as f64 * f0).filter(|f| (500.0..3000.0).contains(f)).collect();
+            let near: Vec<f64> = at.iter().flat_map(|f| (-5..=5).map(move |d| f * (1.0 + 0.003 * d as f64))).collect();
+            let on: Vec<f64> = held_spectrum(body, name, v, f0, &near).chunks(11).map(|c| c.iter().cloned().fold(f64::MIN, f64::max)).collect();
+            let off = held_spectrum(body, name, v, f0, &at.iter().map(|f| f + 0.5 * f0).collect::<Vec<_>>());
+            let mean = |p: &[f64]| p.iter().sum::<f64>() / p.len() as f64;
+            let d = mean(&on) - mean(&off);
+            println!("{name:?} /{v}/: harmonics over the noise between them {d:.1} dB");
+            assert!(d > old, "{name:?} /{v}/: {d:.1} dB");
+        }
+    }
+}

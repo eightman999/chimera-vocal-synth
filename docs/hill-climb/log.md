@@ -3356,3 +3356,31 @@ and took H1−H2 from 2.5 to 0.9. Compare with `"preset"`. And the transfer func
 **Regression.** `natural_voice.rs`: `a_singers_closed_folds_let_the_ring_ring` fails on the old folds. Goldens untouched. 620 Rust and 156 bun tests
 and e2e pass. The reference is one English-singing woman. The male voice changes too (the same folds; 3.4–4 kHz +1 dB at five pitches), Japanese is
 unmeasured against a person; no CSD score, TSP or Whisper run; nobody has listened.
+
+## Between batches: twenty singers (2026-12-26, listening candidate)
+
+The owner: tame い and え, which had become too bright, and study the man's voice. Everything since "a muffled woman" had been fitted to one
+woman (CSD). This uses **VocalSet 1.1** (Wilkins et al. 2018, CC BY 4.0): nine women and eleven men, each singing /a e i o u/ in vibrato, straight and
+loud scales and arpeggios. Harmonic levels are averaged by singer, vowel and pitch, and compared with held vowels from the `solo` preset at the same pitches.
+No audio or measurement of theirs is in git.
+
+### Hoarse: the breath wandered faster than lungs move
+
+Power midway between the harmonics in straight tones, dB against the whole (27 women's and 33 men's scales; before → after):
+
+| Band (kHz) | women | ours, her | men | ours, him |
+|---|---|---|---|---|
+| 0.3–1 | −43.5 | −30.6 → −38.2 | −38.6 | −28.0 → −34.8 |
+| 1–2 | −46.0 | −36.6 → −44.6 | −41.4 | −33.4 → −38.3 |
+| 2–3 | −46.8 | −38.7 → −46.5 | −35.8 | −33.6 → −36.9 |
+| 4–5.5 | −47.6 | −34.2 → −49.1 | −52.2 | −33.8 → −51.6 |
+| 5.5–8 | −50.1 | −36.9 → −49.2 | −43.6 | −26.9 → −43.2 |
+
+Four parts, each switched off alone to find it:
+
+- **The breath's wander moved the pitch.** `NAT_BREATH_DRIFT` was 1/f noise straight onto the lung pressure, and pressure moves f0. Slowed to 0.15 s
+  (`NAT_BREATH_TAU`): 5–6 dB in the man. I first blamed the pitch drift; without it nothing changed.
+- **The pulsed jet** (`NAT_VOICED_TURB`) ×0.2: 7–14 dB above 4 kHz. Most of the "too bright" い and え was this hiss.
+- **Aspiration** ×0.6, **jitter** ×0.6, **shimmer** ×0.5 and the correlated cycle changes ×0.3, all at `natural` 1 only.
+
+(The last two rows include the firmer and softer closures below.)

@@ -418,12 +418,12 @@ impl ParametricGlottis {
                 // real voices have less harsh white cycle-to-cycle shimmer and more smooth
                 // AR(1) drift in amplitude, open quotient, closing skew and return time.
                 let r_a = 0.84;
-                self.nat_amp_ar = clamp(r_a * self.nat_amp_ar + sqrt(1.0 - r_a * r_a) * 0.025 * self.nat_rng.gauss(), -0.09, 0.09);
+                self.nat_amp_ar = clamp(r_a * self.nat_amp_ar + sqrt(1.0 - r_a * r_a) * 0.0075 * self.nat_rng.gauss(), -0.09, 0.09);
                 let r_s = 0.72;
-                self.nat_oq_ar = clamp(r_s * self.nat_oq_ar + sqrt(1.0 - r_s * r_s) * 0.004 * self.nat_rng.gauss(), -0.02, 0.02);
-                self.nat_skew_ar = clamp(r_s * self.nat_skew_ar + sqrt(1.0 - r_s * r_s) * 0.006 * self.nat_rng.gauss(), -0.03, 0.03);
+                self.nat_oq_ar = clamp(r_s * self.nat_oq_ar + sqrt(1.0 - r_s * r_s) * 0.0012 * self.nat_rng.gauss(), -0.02, 0.02);
+                self.nat_skew_ar = clamp(r_s * self.nat_skew_ar + sqrt(1.0 - r_s * r_s) * 0.0018 * self.nat_rng.gauss(), -0.03, 0.03);
                 let r_t = 0.45;
-                self.nat_ta_ar = clamp(r_t * self.nat_ta_ar + sqrt(1.0 - r_t * r_t) * 0.16 * self.nat_rng.gauss(), -0.35, 0.45);
+                self.nat_ta_ar = clamp(r_t * self.nat_ta_ar + sqrt(1.0 - r_t * r_t) * 0.048 * self.nat_rng.gauss(), -0.35, 0.45);
                 let white_sh = p.shimmer * (1.0 - 0.55 * nat);
                 self.cycle_amp = js_max(0.12, 1.0 + white_sh * self.rng.gauss() + nat * self.nat_amp_ar - p.diplophonia * 0.35 * (if alt > 0.0 { 1.0 } else { 0.0 }) + chaos_a);
             } else {

@@ -349,6 +349,7 @@ pub struct HumanVoice {
     pub bend_glide: Option<f64>,
     /// slow 1/f physiological drift for breath pressure and subtle articulator life (`natural` > 0)
     breath_drift: Drift,
+    breath_wander: f64,
     tract_drift: [Drift; 3],
 }
 
@@ -425,12 +426,21 @@ pub const NAT_CLOSED_GAP: f64 = 0.0119;
 const HEAT_LOSS: f64 = 0.476;
 /// Voiced jet dipole gain as a fraction of lung pressure. The actual flow at the
 /// glottal port sets the turbulent fraction, including during partial closures.
-pub const NAT_VOICED_TURB: f64 = 0.012;
+pub const NAT_VOICED_TURB: f64 = 0.0024;
+/// ... and how much steadier a singer's voice is than a speaker's, as shares of the breath noise, the jitter and the
+/// shimmer. 20 singers' straight tones have 8-13 dB less between the harmonics than ours had
+/// (hill-climb log, "twenty singers").
+const NAT_LESS_ASPIRATION: f64 = 0.4;
+const NAT_LESS_JITTER: f64 = 0.4;
+const NAT_LESS_SHIMMER: f64 = 0.5;
 /// The gap (cm²) a full falsetto leaves between folds that only touch at their edges, on top of the
 /// voice's own. A design value.
 const FALSETTO_CHINK: f64 = 0.012;
 /// Slow physiological breath-pressure wander (fraction of p_lung) at `natural` 1 (~±0.6 dB).
 pub const NAT_BREATH_DRIFT: f64 = 0.065;
+/// ... no faster than the breathing muscles move (s): the pressure moves the pitch too, and a raw 1/f wander was
+/// heard as hoarseness, 5-6 dB of noise between a man's harmonics (hill-climb log, "twenty singers").
+const NAT_BREATH_TAU: f64 = 0.15;
 
 /// A sung swell changes the vowel target. Use the planned breath multiplier,
 /// before the gate, lung depletion, pressure ripple and individual fold cycles.
@@ -534,6 +544,7 @@ impl HumanVoice {
             score_glide: SCORE_GLIDE,
             bend_glide: None,
             breath_drift: Drift::new(fs / (64.0 * m as f64), 0.45, 6101),
+            breath_wander: 0.0,
             tract_drift: [
                 Drift::new(fs / (64.0 * m as f64), 0.55, 6203),
                 Drift::new(fs / (64.0 * m as f64), 0.62, 6301),
@@ -630,6 +641,7 @@ impl HumanVoice {
             self.airway.aspiration_scale = 1.0;
         }
         g.natural = nat;
+        self.airway.aspiration_scale *= 1.0 - NAT_LESS_ASPIRATION * nat;
         g.growl = clamp(s.growl, 0.0, 1.0);
         // a singer at ease has loose cheeks: firm walls left the first formant ringing too long
         self.airway.set_cheeks(nat + clamp(s.cheeks, 0.0, 1.0));
@@ -655,8 +667,8 @@ impl HumanVoice {
         g.fry = s.fry;
         // Jitter of a healthy, trained voice at the default roughness (0.1): about 0.45 %, well
         // under the clinical threshold (MDVP: 1.04 %).
-        g.jitter = 0.0021 + 0.0245 * s.roughness;
-        g.shimmer = 0.02 + 0.22 * s.roughness;
+        g.jitter = (0.0021 + 0.0245 * s.roughness) * (1.0 - NAT_LESS_JITTER * nat);
+        g.shimmer = (0.02 + 0.22 * s.roughness) * (1.0 - NAT_LESS_SHIMMER * nat);
         g.diplophonia = if s.roughness > 0.5 { (s.roughness - 0.5) * 1.4 } else { 0.0 };
         g.vibrato_rate = s.vibrato_rate;
         g.vibrato_pulse = clamp(s.vibrato_pulse, 0.0, 1.0);
@@ -893,7 +905,8 @@ impl HumanVoice {
         let lungs = if swing != 0.0 { Some(lungs.unwrap_or(1.0) * (1.0 + VIB_LUNG * self.glottis.params.vibrato_pulse * swing)) } else { lungs };
         let lungs = if nat > 0.0 {
             let bd = clamp(self.breath_drift.step(), -2.0, 2.0);
-            Some(lungs.unwrap_or(1.0) * (1.0 + NAT_BREATH_DRIFT * nat * bd))
+            self.breath_wander += (bd - self.breath_wander) * (1.0 - exp(-dt / NAT_BREATH_TAU));
+            Some(lungs.unwrap_or(1.0) * (1.0 + NAT_BREATH_DRIFT * nat * self.breath_wander))
         } else {
             lungs
         };
