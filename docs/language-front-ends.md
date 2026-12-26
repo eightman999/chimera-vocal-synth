@@ -172,7 +172,8 @@ chosen. It is not the song read faster:
 | い う between voiceless consonants, or ending a statement after one | voiced: the note is there to sing | whispered: です [des], した [ɕta] |
 | せんせい | se-n-se-i | [seː] at the end |
 | っ | the vowel goes on, then a long closure | the closure 2.4-2.6 times a single one, the vowel before it 1.25 times |
-| Stops | breathy (k 70 ms, p t 50) | 50 and 35 at the start of a word, 28 and 18 inside one |
+| Stops | k 50 ms, p t 35 at the start of a word, 28 and 18 inside one, the voice in on the beat | the same |
+| Between vowels | は [ɦ], ら a short [l], が [ɣ], ば [β], and さ し ふ ち つ じ shorter: the voice hardly stops (one Japanese singer's, PJS). At the start of a phrase and after ん っ, as written | as written |
 | Pitch | the tune | Tokyo: low then high, falling after the accent |
 
 **There is no accent dictionary.** A word is flat unless an apostrophe marks the mora its pitch falls

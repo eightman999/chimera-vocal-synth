@@ -167,8 +167,10 @@ uses no recorded audio or performance tracks.
   wide leaps and preserves written bends and breath boundaries.
 - [Ogasawara (2011)](https://openurl.ebsco.com/contentitem/gcd%3A67470514?crl=c&id=ebsco%3Agcd%3A67470514&jrnl=18107478&sid=ebsco%3Aplink%3Acrawler-gcd)
   found a shorter voice onset time for Japanese voiceless stops inside
-  spoken words. The sung dental release, 18 ms target and smaller glottal
-  openings are estimates. The planner shortens the release to fit fast notes.
+  spoken words. The sung releases (28 ms for k, 18 for p and t) and smaller
+  glottal openings are estimates between spontaneous speech's bursts (25 and
+  16 ms) and those of the singer of [PJS](https://sites.google.com/site/shinnosuketakamichi/research-topics/pjs_corpus)
+  (20 and 14). The planner shortens the release to fit fast notes.
 - [Yamakawa et al.](https://www.internationalphoneticassociation.org/icphs-proceedings/ICPhS2011/OnlineProceedings/RegularSession/Yamakawa/Yamakawa.pdf)
   studied Japanese sibilants. We compare the spectrum near release. The
   lip targets and 25 ms transition on either side are synthesis choices.

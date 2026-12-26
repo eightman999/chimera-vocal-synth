@@ -68,9 +68,9 @@ fn the_basic_table_and_the_irregular_kana() {
 #[test]
 fn voiceless_stops_say_their_aspiration_everywhere() {
     let s = syls("かきゃたぱ");
-    // each is aspirated (k 70 ms, t and p 50), even before a glide
+    // each is aspirated (k 50 ms, t and p 35), even before a glide
     let vot: Vec<Option<f64>> = s.iter().map(|x| x.onset[0].vot).collect();
-    assert_eq!(vot, [Some(0.07), Some(0.07), Some(0.05), Some(0.05)]);
+    assert_eq!(vot, [Some(0.05), Some(0.05), Some(0.035), Some(0.035)]);
     assert!(s.iter().all(|x| x.onset[0].aspirated == Some(true)));
     // affricates, voiced and fricative consonants say nothing
     for kana in ["ち", "つ", "が", "さ"] {

@@ -322,16 +322,62 @@ const SUNG_CONSONANT: f64 = 0.8;
 const YOON_GLIDE_AFTER_G: f64 = 0.03;
 
 /// A consonant as the front end says it. Japanese voiceless stops are aspirated, less than
-/// English's at the start of a word: k 70 ms, p and t 50. With 40 and 30 the release was too short
-/// to be heard as a stop (ぱん as はん, てんき and さかな lost their t and k to the recogniser).
+/// English's: k 50 ms, p and t 35 at the start of a word, and [`medial_stop`] inside one. They were 70
+/// and 50, set when a recogniser lost shorter ones (ぱん as はん); a Japanese singer's are 18 and 13 even
+/// after a rest (PJS, hill-climb log "Sung か came in late").
 /// The affricates ち つ say nothing and are sung as the planner sings an affricate.
 fn consonant(ipa: &str) -> Segment {
     let vot = match ipa {
-        "k" => Some(0.07),
-        "p" | "t" => Some(0.05),
+        "k" => Some(0.05),
+        "p" | "t" => Some(0.035),
         _ => None,
     };
     Segment { aspirated: vot.map(|_| true), vot, ..Segment::new(ipa) }
+}
+
+/// A voiceless stop between vowels: the folds part less, and shut as the closure opens. The release is 28 ms for k
+/// and 18 for p and t (the median bursts of spontaneous speech are 25 and 16, and a singer's 20 and 14).
+fn medial_stop(ipa: &str) -> Segment {
+    Segment { aspirated: Some(true), vot: Some(if ipa == "k" { 0.028 } else { 0.018 }), short_ramp: Some(true), abduction_scale: Some(0.42), ..Segment::new(ipa) }
+}
+
+/// The consonant a singer makes between two vowels, where it isn't the one that starts a word: the voice hardly
+/// stops for it. Against PJS's singer (bands from 90 Hz to 8 kHz, dB under the vowels beside it): ら's tap fell to
+/// -19..-37 where his is at -5..-16, and a short [l] at -3..-17; [ɣ] and [β], the usual が and ば between vowels,
+/// are nearer his than the closed stops. The voiceless ones part the folds for less time: さ kept the voice off 138 ms
+/// to his 110, し 158 to 114, ふ 150 to 82.
+fn between_vowels(ipa: &str) -> Option<Segment> {
+    let (say, dur, abduction_scale) = match ipa {
+        "t" => return Some(medial_stop("t̪")),
+        "k" | "p" => return Some(medial_stop(ipa)),
+        "h" => ("ɦ", None, None),
+        "ɾ" => ("l", Some(0.045), None),
+        "g" => ("ɣ", Some(0.05), None),
+        "b" => ("β", Some(0.045), None),
+        "s" => ("s", Some(0.065), Some(0.7)),
+        "ɕ" => ("ɕ", Some(0.07), Some(0.8)),
+        "ɸ" => ("ɸ", Some(0.05), Some(0.8)),
+        "ts" => ("ts", Some(0.085), None),
+        "tɕ" => ("tɕ", Some(0.085), None),
+        "dʑ" => ("dʑ", Some(0.06), None),
+        _ => return None,
+    };
+    Some(Segment { dur, abduction_scale, ..Segment::new(say) })
+}
+
+/// How long the voice comes in after a consonant is over (s, `Syllable::voice_lag`), so that it can come in on
+/// the beat: with none, か's came in 80 ms late and さ's 35. A Japanese singer's vowels start on the beat within
+/// 13 ms, whatever the consonant and however long it is (PJS).
+fn voice_lag(onset: &[Segment]) -> Option<f64> {
+    let last = onset.last()?;
+    last.vot.or(match last.ipa.as_str() {
+        "s" | "ɕ" => Some(0.034),
+        "h" | "ç" | "ɸ" => Some(0.027),
+        "tɕ" | "ts" => Some(0.018),
+        "ɾ" => Some(0.02),
+        "b" | "d" | "g" => Some(0.015),
+        _ => None,
+    })
 }
 
 /// A mora's onset. ざ行 is an affricate at the start of a word and after ん, a fricative between vowels.
@@ -406,22 +452,17 @@ pub fn word_syllables(word: &str) -> Vec<Syllable> {
                         first.dur = Some(spoken * SUNG_CONSONANT + GEMINATE_HOLD);
                     }
                     // Word-medial voiceless stops can have a much shorter
-                    // lag (Ogasawara 2011). Offer a more anterior release for
-                    // a single /t/ between vowels. Keep the long closure of
-                    // っ, a post-nasal attack and the frication of ち and つ.
-                    // With pressure already up, part the folds less for
-                    // these two onsets. /s/ also links across word spaces.
-                    let linked_onset = if last_vowel.is_some() && onset == &["t"] {
-                        Some(Box::new(Segment {
-                            aspirated: Some(true), vot: Some(0.018), short_ramp: Some(true),
-                            abduction_scale: Some(0.42), ..Segment::new("t̪")
-                        }))
-                    } else if !geminate && !after_nasal && onset == &["s"] {
-                        Some(Box::new(Segment { abduction_scale: Some(0.5), ..Segment::new("s") }))
-                    } else {
-                        None
+                    // lag (Ogasawara 2011), and the other consonants are
+                    // weaker between vowels too. Keep the long closure of
+                    // っ, a post-nasal attack and a yōon as they are. /s/
+                    // also links across word spaces.
+                    let linked_onset = match onset.as_slice() {
+                        [c] if last_vowel.is_some() && !geminate && !after_nasal => between_vowels(c).map(Box::new),
+                        ["s"] if !geminate && !after_nasal => Some(Box::new(Segment { abduction_scale: Some(0.5), ..Segment::new("s") })),
+                        _ => None,
                     };
-                    out.push(Syllable { text: src.clone(), onset: segs, linked_onset, nucleus: Segment::new(vowel), ..Default::default() });
+                    let voice_lag = voice_lag(&segs);
+                    out.push(Syllable { text: src.clone(), onset: segs, linked_onset, voice_lag, nucleus: Segment::new(vowel), ..Default::default() });
                     head = Some(out.len() - 1);
                     last_vowel = Some(vowel);
                     sings_vowel = true;

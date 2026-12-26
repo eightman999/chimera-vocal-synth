@@ -29,7 +29,7 @@ fn only_a_linked_single_stop_takes_the_short_release() {
         n[1].syl.onset[0].dur = Some(0.090);
         assert_eq!(linked(&n, 1.), 0);
     }
-    for text in ["たちつ", "あった", "ほんとう", "てんき", "あかぱ"] {
+    for text in ["あった", "ほんとう", "てんき", "あっか", "さんば", "まよわない"] {
         let n = notes(text, 60., 0.4);
         let ordinary = plan(&n, 0.);
         assert_eq!(plan(&n, 1.).segments, ordinary.segments, "{text}");
@@ -50,7 +50,7 @@ fn a_space_can_link_but_a_breath_or_long_consonant_cannot() {
     assert!(half[0] == 0.3 && (half[1] - 0.225).abs() < 1e-8);
     assert_eq!(spreads(&n, 1., 0.), [0.3, 0.15]);
     assert_eq!(spreads(&n, 1., 1.), [0.3, 0.3]);
-    for text in ["あっさ", "あんさ", "あし"] {
+    for text in ["あっさ", "あんさ"] {
         assert_eq!(spreads(&notes(text, 60., 0.4), 1., 0.), [0.3], "{text}");
     }
 }
@@ -100,6 +100,60 @@ fn window(x: &[f32], a: f64, b: f64) -> &[f32] {
 
 fn rms(x: &[f32]) -> f64 {
     (x.iter().map(|&s| (s as f64).powi(2)).sum::<f64>() / x.len() as f64).sqrt()
+}
+
+/// Where the voice stops and comes back around あXあ's consonant, in ms from X's beat: the longest time the level
+/// under 600 Hz is 12 dB below the vowels'. None: it never is.
+fn voice_off(x: &[f32], beat: f64) -> Option<(f64, f64)> {
+    // a second-order low-pass, twice
+    let w = std::f64::consts::TAU * 600. / FS;
+    let (c, a) = (w.cos(), w.sin() / std::f64::consts::SQRT_2);
+    let mut y: Vec<f64> = x.iter().map(|&s| s as f64).collect();
+    for _ in 0..2 {
+        let (mut x1, mut x2, mut y1, mut y2) = (0., 0., 0., 0.);
+        for s in y.iter_mut() {
+            let out = ((1. - c) / 2. * (*s + 2. * x1 + x2) + 2. * c * y1 - (1. - a) * y2) / (1. + a);
+            (x2, x1, y2, y1) = (x1, *s, y1, out);
+            *s = out;
+        }
+    }
+    let level = |ms: f64| {
+        let at = ((beat + ms / 1000. - 0.006) * FS) as usize;
+        10. * (y[at..at + (0.012 * FS) as usize].iter().map(|s| s * s).sum::<f64>() + 1e-12).log10()
+    };
+    let loudest = |a: i32, b: i32| (a..b).step_by(4).map(|t| level(t as f64)).fold(f64::MIN, f64::max);
+    let floor = loudest(-240, -190).min(loudest(90, 140)) - 12.;
+    let (mut best, mut from) = (None, None);
+    for t in (-190..=120).step_by(2) {
+        if level(t as f64) < floor {
+            let a = *from.get_or_insert(t);
+            if best.is_none_or(|(p, q)| t - a > q - p) {
+                best = Some((a, t));
+            }
+        } else {
+            from = None;
+        }
+    }
+    best.map(|(a, b)| (a as f64, b as f64))
+}
+
+/// か kept the voice off 118 ms and gave it back 85 ms after the beat, し 158 ms, and ら が ば stopped it for up to
+/// 60 ms, where a Japanese singer's (PJS, 99 songs) stop it 84, 114 and not at all and his vowels start on the beat.
+#[test]
+fn a_consonant_between_vowels_stops_the_voice_no_longer_than_a_singers() {
+    // (the singer's median, and how much longer ours may be)
+    let singer = [("か", 84.), ("た", 76.), ("ぱ", 81.), ("さ", 110.), ("し", 114.), ("ち", 110.), ("つ", 112.), ("ふ", 82.), ("は", 0.), ("ら", 0.), ("が", 0.), ("ば", 0.), ("ま", 0.)];
+    for (name, body, midi) in SINGERS {
+        for (kana, his) in singer {
+            let x = sing(name, body, &notes(&format!("あ{kana}あ"), midi, 0.45), 1.5);
+            let off = voice_off(&x, START + 0.45);
+            println!("{name} {kana} {off:?}, the singer's {his} ms");
+            let (a, b) = off.unwrap_or((0., 0.));
+            assert!(b - a <= his + if his > 0. { 28. } else { 8. }, "{name} {kana}: off for {} ms, his {his}", b - a);
+            assert!(b <= 10., "{name} {kana}: back {b} ms after the beat");
+            assert!(his == 0. || b - a > 0.5 * his, "{name} {kana}: the voice runs through it");
+        }
+    }
 }
 
 #[test]

@@ -852,20 +852,23 @@ fn link_onsets(notes: &mut [SungNote], body: BodyMix, natural: f64) {
             continue;
         }
         let syl = &mut notes[k].syl;
-        if melisma(syl) || syl.onset.len() != 1 || syl.onset[0].dur.is_some() || syl.voice_lag.is_some() {
+        // (a lag that isn't the release's own was timed by hand)
+        let hand_timed = syl.onset.len() != 1 || syl.onset[0].dur.is_some() || (alt.vot.is_some() && syl.voice_lag.is_some() && syl.voice_lag != syl.onset[0].vot);
+        if melisma(syl) || hand_timed {
             continue;
         }
         // Place of contact is categorical. Ease the lag and aspiration
         // into the new articulation. On fast notes the fitting pass scales
         // both together, reserving 60% for the vowel at full depth.
         if let Some(short) = alt.vot {
-            syl.voice_lag = Some(short * natural);
-            if let Some(long) = syl.onset[0].vot {
-                alt.vot = Some(short + (1.0 - natural) * (long - short));
-            }
+            let long = syl.onset[0].vot.unwrap_or(short);
+            alt.vot = Some(short + (1.0 - natural) * (long - short));
+            syl.voice_lag = alt.vot;
             syl.onset_share.get_or_insert(1.0 - 0.6 * natural);
         }
         alt.abduction_scale = alt.abduction_scale.map(|scale| 1.0 - (1.0 - scale) * natural);
+        let full = cdur(&syl.onset[0].ipa, body, 0.8);
+        alt.dur = alt.dur.map(|short| short + (1.0 - natural) * (full - short));
         syl.onset[0] = *alt;
     }
 }
@@ -1006,7 +1009,9 @@ pub fn plan_song(notes: &[SungNote], o: &SongOptions) -> Plan {
             let gap = at - BREATH_RAMP_IN - (last_end + SUNG_BREATH_TAIL);
             let vowel = last_end - starts[j] - total(&codas[j - i]);
             if gap < want && vowel >= CATCH_BREATH_MIN_VOWEL {
-                last_end -= js_min(want - gap, CATCH_BREATH_SHARE * vowel);
+                // (what the next phrase's voice lags its onset is this note's to give, as inside a phrase: taken
+                // from the breath, a phrase that starts with か had 50 ms less of one)
+                last_end -= js_min(want - gap, CATCH_BREATH_SHARE * vowel + voice_lag(&notes[j + 1].syl));
             }
         }
         // how long past the phrase's end its last sound may be held while the voice fades (a nasal

@@ -31,7 +31,7 @@ fn options() -> SongOptions {
 
 #[test]
 fn alveolar_frication_resists_the_following_rounding_only_until_the_vowel() {
-    for text in ["つ", "ず", "ス", "みず", "つづく", "っつ", "んず", "ﾂ"] {
+    for text in ["つ", "ず", "ス", "みず", "つづむ", "っつ", "んず", "ﾂ"] {
         let notes = line(text, 0.5);
         let p = plan_song(&notes, &options());
         let plain = plan_song(
@@ -49,7 +49,7 @@ fn alveolar_frication_resists_the_following_rounding_only_until_the_vowel() {
             .iter()
             .filter(|g| g.label_str() == "unround")
             .collect();
-        assert_eq!(lips.len(), if text == "つづく" { 2 } else { 1 }, "{text}");
+        assert_eq!(lips.len(), if text == "つづむ" { 2 } else { 1 }, "{text}");
         for g in lips {
             assert_eq!(g.targets.get(ArticKey::LipProt), Some(0.));
             assert_eq!(g.targets.get(ArticKey::LipWidth), Some(1.));

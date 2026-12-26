@@ -308,7 +308,7 @@ fn lungs_over(p: &Plan) -> (Vec<f64>, f64, Vec<Frame>) {
 /// Sakura with catch breaths four times through (2 minutes, 28 phrases, one call), and the
 /// unpunctuated one, with the lungs on: v never under the knee, and v at the phrases' breaths
 /// settles. Measured: four times through, v 0.844 at the first breath, then each time through the
-/// same 0.62-0.72 (the last 0.658), lowest 0.442 (without `LUNG_INHALE_DEEP` it drifted to 0.31 at
+/// same 0.63-0.73 (the last 0.666), lowest 0.467 (without `LUNG_INHALE_DEEP` it drifted to 0.31 at
 /// the last breaths, lowest 0.173, under the knee); unpunctuated (spaced) exactly the punctuated
 /// (0.844 → 0.685, lowest 0.525); stripped, its shorter catches after 1-beat notes take it to 0.448,
 /// lowest 0.294.
@@ -321,10 +321,10 @@ fn sakura_four_times_through_settles() {
     println!("x4: {} phrases, v at breaths {:.3?}, lowest {low:.3}", starts.len(), starts);
     assert_eq!(starts.len(), 28);
     assert!(low > LUNG_KNEE + 0.1, "v fell to {low:.3}");
-    // settled: the last time through starts its phrases where the second did
-    let (second, last) = (&starts[7..14], &starts[21..28]);
-    for (a, b) in second.iter().zip(last) {
-        assert!((a - b).abs() < 0.03, "not settled: {second:.3?} vs {last:.3?}");
+    // settled: the last time through starts its phrases where the third did (0.004 apart; the second is 0.03 above)
+    let (third, last) = (&starts[14..21], &starts[21..28]);
+    for (a, b) in third.iter().zip(last) {
+        assert!((a - b).abs() < 0.01, "not settled: {third:.3?} vs {last:.3?}");
     }
     let bare = plan_song(&sakura(Lyrics::Spaced), &options(1.0));
     let (starts, low, _) = lungs_over(&bare);
