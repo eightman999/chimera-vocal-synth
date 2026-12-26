@@ -3457,3 +3457,19 @@ are now said as Japanese (docs/language-front-ends.md, "Spoken"), and う got it
   falls are guesses.
 
 There is no recogniser on this machine and nobody has listened.
+
+### The body: what the literature changed and what it didn't
+
+Checked against `docs/singing.md`'s sources and a new collection on breathing, body size and head resonance.
+
+- **A woman's scale was too even.** Up an octave of a slow scale nine women get 14 (soft) and 17 dB (loud) louder,
+  range 9-20; eleven men 9 and 10.5, range 5-14 (VocalSet, slope of level on pitch within a scale). Solo:
+  she 10.1, he 11.5. Her pressure now rises 4 % a semitone from the phrase's mean, at most 28 % (it was 1.2 and 10,
+  as his still is): 14.2. Singers' pressure doubles over an octave (Sundberg's baritones); his given that too would
+  rise 20 dB.
+- **Nothing to change:** pressure doubled is +10-11 dB (8-9 measured); a pressure's pull on the pitch, 2 Hz/cmH2O,
+  is in the measured 2-6; the lungs refill from 30 to 80 % in 0.9 s, where singers take 0.7 on average between
+  phrases; tract lengths match Japanese men's MRI.
+- **Not added:** skull, mask and chest resonance. Singers feel them; the sound from the neck is about 50 dB under
+  the mouth's at 1 kHz, and the sinuses absorb rather than ring. A 20 cm trachea was tried above.
+- **Known and not modelled:** the diaphragm's pull on the larynx with full lungs. No source gave a number.

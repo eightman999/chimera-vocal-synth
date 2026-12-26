@@ -1402,10 +1402,11 @@ const SUPPORT_ONSET: f64 = 0.06;
 const SUPPORT_LIFT: f64 = 0.08;
 /// Pressure below the flat breath at the end, as the breath runs out.
 const SUPPORT_RELEASE: f64 = 0.14;
-/// Pressure per semitone above the phrase's mean pitch.
-const SUPPORT_PER_SEMITONE: f64 = 0.012;
-/// The pitch term never moves the pressure by more than this.
-const SUPPORT_PITCH_MAX: f64 = 0.10;
+/// Pressure per semitone above the phrase's mean pitch, and the most the pitch term moves it by.
+const SUPPORT_PITCH: (f64, f64) = (0.012, 0.10);
+/// ... in a woman. Up an octave of a slow scale nine women get 14 (soft) and 17 dB (loud) louder, eleven men 9 and
+/// 10.5 (VocalSet). With the man's numbers she got 10 and he 11.5.
+const SUPPORT_PITCH_FEMALE: (f64, f64) = (0.04, 0.28);
 
 /// Metrical accent at accent 1: the pressure a strong beat's vowel starts with, above the flat breath.
 /// About +1.2 dB: the voice gains about 1 dB per 10 % of pressure, measured on a held /ɑ/ with the
@@ -1516,12 +1517,15 @@ fn support_breath(gestures: &mut Vec<Gesture>, notes: &[SungNote], starts: &[f64
     }
     let mean_midi = if beats > 0.0 { weighted / beats } else { notes[0].midi };
     let natural = unit(o.natural);
+    let her = natural * clamp(o.body.female, 0.0, 1.0);
+    let per_semitone = SUPPORT_PITCH.0 + her * (SUPPORT_PITCH_FEMALE.0 - SUPPORT_PITCH.0);
+    let pitch_max = SUPPORT_PITCH.1 + her * (SUPPORT_PITCH_FEMALE.1 - SUPPORT_PITCH.1);
     let last = ts.len() - 1;
     let knots: Vec<Gesture> = (0..=last)
         .map(|i| {
             let t = ts[i];
             let k = starts.partition_point(|&at| at <= t).saturating_sub(1);
-            let pitch = (SUPPORT_PER_SEMITONE * (notes[k].midi - mean_midi)).clamp(-SUPPORT_PITCH_MAX, SUPPORT_PITCH_MAX);
+            let pitch = (per_semitone * (notes[k].midi - mean_midi)).clamp(-pitch_max, pitch_max);
             let mut m = 1.0 + s * depth * (arc((t - t_first) / span) + pitch) + a * SUPPORT_ACCENT * accent_at(t);
             if natural > 0.0 {
                 // Swell into the stressed part of a vowel, release toward the

@@ -292,3 +292,34 @@ fn a_strong_beat_is_louder_when_the_limiter_is_out_of_the_way() {
     println!("accent 1 over 0: strong {strong:.2} dB, medium {medium:.2} dB, unaccented {light:.2} dB");
     assert!(strong - light >= 0.4, "strong {strong}, unaccented {light} dB");
 }
+
+#[test]
+fn a_woman_gets_louder_up_the_scale_as_singers_do() {
+    // nine women sing the top of a slow scale 14-17 dB louder than an octave below, eleven men 9-10.5 (VocalSet);
+    // Solo's was 10 and is 14. This bare voice, with no preset, rises more: 15.7 with the man's pressure, 19.6 with hers
+    use chimera::anatomy::human::BODY_FEMALE;
+    let rise = |name: &str, body, root: f64| {
+        let tune = [0.0, 4.0, 7.0, 12.0, 7.0, 4.0, 0.0];
+        let notes: Vec<SungNote> = tune.iter().enumerate().map(|(i, st)| {
+            let syl = Syllable { text: "e".into(), nucleus: Segment::new("e"), melisma: (i > 0).then_some(true), phrase_end: i + 1 == tune.len(), ..Default::default() };
+            SungNote { midi: root + st, beats: 0.8, syl }
+        }).collect();
+        let p = plan_song(&notes, &SongOptions { body: name.into(), bpm: 60.0, t0: 0.5, support: 0.85, natural: 1.0, ..Default::default() });
+        let mut voice = HumanVoice::new(FS, body, 2);
+        voice.set_source(&SourcePatch { natural: Some(1.0), ..SourcePatch::f0(220.0) });
+        voice.schedule(&p.gestures);
+        let mut out = vec![0f32; ((p.end + 0.3) * FS) as usize];
+        out.chunks_mut(128).for_each(|b| voice.render(b));
+        // the middle of the first note against the middle of the top one
+        let level = |k: f64| {
+            let i = ((0.5 + (k + 0.3) * 0.8) * FS) as usize;
+            let w = &out[i..i + (0.4 * FS) as usize];
+            10.0 * (w.iter().map(|x| f64::from(*x).powi(2)).sum::<f64>() / w.len() as f64).log10()
+        };
+        level(3.0) - level(0.0)
+    };
+    let (her, him) = (rise("female", BODY_FEMALE, 60.0), rise("male", BODY_MALE, 48.0));
+    println!("an octave up: her {her:+.1} dB, him {him:+.1}");
+    assert!((17.5..22.0).contains(&her), "her {her:+.1} dB");
+    assert!((4.0..16.0).contains(&him), "him {him:+.1} dB");
+}
