@@ -296,6 +296,13 @@ pub const BODY_MALE: HumanBody = HumanBody { name: "Adult male", scale: 1.0, pha
 pub const BODY_FEMALE: HumanBody = HumanBody { name: "Adult female", scale: 0.9, pharynx: 0.88, tongue_radius: 2.2, lip_width: 4.4, fold_length: 0.67, open_phase: 0.13, sinuses: 0.0 };
 pub const BODY_CHILD: HumanBody = HumanBody { name: "Child", scale: 0.74, pharynx: 0.8, tongue_radius: 2.15, lip_width: 4.0, fold_length: 0.35, open_phase: 0.13, sinuses: 0.0 };
 
+/// How much longer a singer's tube above the folds is (a share of its length): Solo makes a man's 2.4 cm
+/// 3.2 cm. Fitted to 20 singers' spectra (hill-climb log, "twenty singers"): at the spoken length his
+/// ring was at 3.5 kHz, where theirs is at 2.5-3.2. It goes with the larynx down, not with a high one (pop,
+/// anime), and the hardest twang draws the larynx up again (with it the last quarter of the Ring
+/// control took the ring away).
+const RING_TUBE: f64 = 0.35;
+
 /// The three human bodies by their short names.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -1063,7 +1070,7 @@ impl HumanVocalTract {
         // ---- grid
         let grid = &mut f.grid;
         grid.clear();
-        let y_epi_top = glottis.y + 2.4 * k * self.body.pharynx;
+        let y_epi_top = glottis.y + Self::epi_len(&self.body, a);
         let y_phar_top = self.polar_c.y;
         let n_ph = 12usize;
         let mut split_index: i32 = -1;
@@ -1348,7 +1355,7 @@ impl HumanVocalTract {
         }
 
         // ---- centreline s
-        let epi_len = 2.4 * k * self.body.pharynx;
+        let epi_len = Self::epi_len(&self.body, a);
         let mut s = epi_len;
         for i in 0..grid.len() {
             if i > 0 {
@@ -1401,6 +1408,12 @@ impl HumanVocalTract {
         f.tip = tip;
     }
 
+    /// The epilarynx's length (cm). A singer's is longer ([`RING_TUBE`]); speech (epilarynx 0) is as it was.
+    fn epi_len(body: &HumanBody, a: &HumanArtic) -> f64 {
+let drawn = (smoothstep(0.0, 0.65, a.epilarynx) - smoothstep(0.7, 1.0, a.epilarynx)) * (1.0 - smoothstep(-0.4, 0.2, a.larynx));
+        2.4 * body.scale * body.pharynx * (1.0 + RING_TUBE * drawn)
+    }
+
     /// Epilarynx area profile at s ∈ [0, epiLen].
     pub fn epilarynx_area(&self, a: &HumanArtic, s: f64, epi_len: f64) -> f64 {
         let u = s / epi_len;
@@ -1431,7 +1444,7 @@ impl HumanVocalTract {
     /// exact closures). Returns (phLen, orLen).
     #[allow(clippy::too_many_arguments)]
     pub fn resample(&self, a: &HumanArtic, f: &HumanFrame, out_ph: &mut [f64], out_or: &mut [f64], min_ph: Option<&mut [f64]>, min_or: Option<&mut [f64]>) -> (f64, f64) {
-        let epi_len = 2.4 * self.k * self.body.pharynx;
+        let epi_len = Self::epi_len(&self.body, a);
         let g = &f.grid;
         // the epilarynx's last few millimetres flare into the pharynx (no step at its top)
         let flare = 0.1 * epi_len;

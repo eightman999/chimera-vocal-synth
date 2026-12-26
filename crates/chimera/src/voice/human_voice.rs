@@ -6,7 +6,7 @@ use super::human_airway::HumanAirway;
 use crate::airway::decimator::Decimator;
 use crate::airway::network::HF_CORNER_HZ;
 use crate::anatomy::geom::Vec2;
-use crate::anatomy::human::{ArticKey, ArticPatch, BODY_MALE, HumanBody, N_ARTIC, tongue_body_in_head, tongue_body_in_jaw, tongue_carry_angle};
+use crate::anatomy::human::{ArticKey, ArticPatch, BODY_FEMALE, BODY_MALE, HumanBody, N_ARTIC, tongue_body_in_head, tongue_body_in_jaw, tongue_carry_angle};
 use crate::control::articulators::ArticulatorBank;
 use crate::control::score::{Blended, ControlKey, Gesture, GestureScore, Label, N_CONTROL};
 use crate::math::{Drift, PI, clamp, cos, exp, js_max, js_min, js_sign, js_trunc_i32, pow, sin, smoothstep, sqrt, tanh};
@@ -400,7 +400,7 @@ pub const REGISTER_TAU: f64 = 0.065;
 /// the pressure, in phase with f0; see `GlottisParams::vibrato_pulse`). The laryngeal and breathing
 /// muscles move together in a singer's vibrato; about ±5 %. A guess, tuned by measurement
 /// (tests/sung_vibrato.rs).
-pub const VIB_LUNG: f64 = 0.05;
+pub const VIB_LUNG: f64 = 0.055;
 
 /// At `softness` 1: the high-frequency loss's multiple of the viscous resistance (corner
 /// [`HF_CORNER_HZ`]), fitted to measured closed-glottis bandwidths and chosen by ear (see
@@ -630,6 +630,7 @@ impl HumanVoice {
         let gap = 0.008 + 0.03 * s.breathiness;
         // a singer's folds leave next to none of it, unless the voice is soft
         g.closed_gap = NAT_CLOSED_GAP * (1.0 - soft) * k2;
+        g.thick = clamp((body.fold_length - BODY_FEMALE.fold_length) / (1.0 - BODY_FEMALE.fold_length), 0.0, 1.0);
         if soft > 0.0 {
             g.chink = gap * (1.0 + 2.0 * soft) * k2;
             g.open_quotient = 0.78 - 0.36 * s.tension + body.open_phase + SOFT_OPEN_QUOTIENT * soft;

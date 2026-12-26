@@ -68,7 +68,7 @@ fn ring_band(vowel: &str, breathiness: f64, pressure: f64) -> f64 {
     let mut sum = 0.0;
     for f0 in [262.0, 311.0, 392.0] {
         let mut a = chimera::phonetics::planner::sung_vowel_artic(vowel, BodyMix::FEMALE, 0.65).unwrap();
-        chimera::phonetics::sing::style_posture("solo", 0.9, 0.0).unwrap().apply(&mut a, BodyMix::FEMALE);
+        chimera::phonetics::sing::style_posture("solo", 0.9, 0.0).unwrap().apply(&mut a);
         let tip = { let x = a.apply_to(&chimera::anatomy::human::NEUTRAL); rest_tip(x.jaw, x.tb_x, x.tb_y) };
         a.set(ArticKey::TtX, tip.x);
         a.set(ArticKey::TtY, tip.y);
@@ -119,7 +119,7 @@ fn a_singers_closed_folds_let_the_ring_ring() {
 fn held_spectrum(body: chimera::anatomy::human::BodyMix, name: BodyName, vowel: &str, f0: f64, hz: &[f64]) -> Vec<f64> {
     use chimera::anatomy::human::{ArticKey, NEUTRAL, rest_tip};
     let mut a = chimera::phonetics::planner::sung_vowel_artic(vowel, body, 0.65).unwrap();
-    chimera::phonetics::sing::style_posture("solo", 0.9, 0.0).unwrap().apply(&mut a, body);
+    chimera::phonetics::sing::style_posture("solo", 0.9, 0.0).unwrap().apply(&mut a);
     let x = a.apply_to(&NEUTRAL);
     let tip = rest_tip(x.jaw, x.tb_x, x.tb_y);
     a.set(ArticKey::TtX, tip.x);
@@ -145,6 +145,25 @@ fn held_spectrum(body: chimera::anatomy::human::BodyMix, name: BodyName, vowel: 
         }
     }
     p.iter().map(|x| 10.0 * x.log10()).collect()
+}
+
+#[test]
+fn a_mans_ring_is_below_three_and_a_half_kilohertz() {
+    // Eleven men's 2.4-3.2 kHz is 12-22 dB over their 3.5-4.3 (VocalSet). Ours had the two level: a spoken larynx
+    // tube, and folds that shut as softly as a woman's (hill-climb log, "twenty singers").
+    for v in ["i", "e", "a", "o"] {
+        let mut d = 0.0;
+        for f0 in [123.0, 165.0, 208.0] {
+            let band = |lo: f64, hi: f64| {
+                let hz: Vec<f64> = (1..60).map(|k| k as f64 * f0).filter(|f| (lo..hi).contains(f)).collect();
+                let p = held_spectrum(chimera::anatomy::human::BodyMix::MALE, BodyName::Male, v, f0, &hz);
+                10.0 * (p.iter().map(|x| 10f64.powf(x / 10.0)).sum::<f64>() / p.len() as f64).log10()
+            };
+            d += (band(2400.0, 3200.0) - band(3500.0, 4300.0)) / 3.0;
+        }
+        println!("male /{v}/: 2.4-3.2 kHz over 3.5-4.3: {d:+.1} dB");
+        assert!(d > 6.0, "male /{v}/: {d:+.1} dB");
+    }
 }
 
 #[test]

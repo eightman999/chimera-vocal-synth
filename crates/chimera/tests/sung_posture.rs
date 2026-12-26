@@ -76,22 +76,18 @@ fn measure(patch: &ArticPatch) -> (Vec<f64>, f64) {
     (find_peaks(&freqs, &tf.mag, 150.0).iter().map(|p| p.freq).collect(), band(2400.0, 3400.0) - band(300.0, 800.0))
 }
 
-/// Each preset against the plain sung vowel (openness 1), adult male, transfer function. Measured:
-/// choral the ring band +3.9..+7.8 dB, F4 3.30-3.53 kHz, F1 −1..−6 %, F2 −1..−4 %;
-/// classical +9.1..+11.1 dB, F4 2.97-3.14 kHz, F3 2.11-2.51 kHz, F1 −3..−8 %, F2 −1..−6 %;
-/// kayo (what pop was before its larynx rose) +1.1..+1.5 dB, F4 down 40-160 Hz, F1 and F2 within 1 %;
-/// pop (the larynx 0.4 of the way to +0.6) +0.7..+1.3 dB, F4 −143..+2 Hz, F1 −0.1..+1.3 %, F2
-/// −0.1..+2.2 % (raised, every vowel's F1 and F2 go up a little, /o/'s F2 most);
-/// enka +3.0..+6.9 dB, F4 3.32-3.63 kHz, F1 −6.0..−0.1 % (/i/ most), F2 −3.6..−0.2 %.
+/// Each preset against the plain sung vowel (openness 1), adult male, transfer function. The drawn-out tube
+/// brings F3 down with F4, below 2.4 kHz in classical /e i/, so they gain less in this band (+5.5 dB, from
+/// +9) though the voice itself came 8 dB nearer real men's at 2.5-3 kHz (hill-climb log, "twenty singers").
 #[test]
 fn each_preset_raises_the_ring_and_keeps_the_vowels() {
     // (style, least ring gain dB, highest F4 Hz, how far F4 may rise Hz, F1 share, F2 share)
-    for (style, ring_min, f4_max, f4_rise, f1_share, f2_share) in [("choral", 3.0, 3650.0, 0.0, 0.10, 0.08), ("classical", 7.5, 3300.0, 0.0, 0.10, 0.08), ("pop", 0.5, 4000.0, 20.0, 0.02, 0.03), ("kayo", 0.7, 4000.0, 0.0, 0.02, 0.02), ("enka", 2.5, 3700.0, 0.0, 0.08, 0.05)] {
+    for (style, ring_min, f4_max, f4_rise, f1_share, f2_share) in [("choral", 3.0, 3650.0, 0.0, 0.10, 0.08), ("classical", 5.0, 3300.0, 0.0, 0.10, 0.08), ("pop", 0.5, 4000.0, 20.0, 0.02, 0.03), ("kayo", 0.7, 4000.0, 0.0, 0.02, 0.02), ("enka", 2.5, 3700.0, 0.0, 0.08, 0.05)] {
         let p = style_posture(style, 1.0, 0.0).unwrap();
         for v in VOWELS {
             let plain = sung_vowel_artic(v, "male".into(), 1.0).unwrap();
             let mut sung = plain.clone();
-            p.apply(&mut sung, "male".into());
+            p.apply(&mut sung);
             let ((f0, r0), (f1, r1)) = (measure(&plain), measure(&sung));
             println!("{style} /{v}/: F1 {:.0} -> {:.0} ({:+.1} %), F2 {:.0} -> {:.0} ({:+.1} %), F3 {:.0} -> {:.0}, F4 {:.0} -> {:.0}, ring {r0:+.1} -> {r1:+.1} dB ({:+.1})", f0[0], f1[0], 100.0 * (f1[0] / f0[0] - 1.0), f0[1], f1[1], 100.0 * (f1[1] / f0[1] - 1.0), f0[2], f1[2], f0[3], f1[3], r1 - r0);
             assert!(f1.len() >= 4, "{style} /{v}/: {} resonances", f1.len());
@@ -109,7 +105,7 @@ fn vowel_gestures<'a>(gs: &'a [Gesture], vowels: &[&str]) -> Vec<&'a Gesture> {
 
 #[test]
 fn the_vowels_share_one_larynx_and_the_ring() {
-    for (style, larynx, epi) in [("choral", -0.4, 0.6), ("classical", -0.8, 0.85)] {
+    for (style, larynx, epi) in [("choral", -0.4, 0.6), ("classical", -0.8, 0.8)] {
         let plan = plan_song(&phrase(), &opts(style, None, 0.0));
         let vs = vowel_gestures(&plan.gestures, &VOWELS);
         assert_eq!(vs.len(), 7);
@@ -217,33 +213,31 @@ fn a_held_live_note_sings_the_tunes_posture() {
 }
 
 #[test]
-fn a_womans_ring_is_where_a_singers_is() {
-    // The tube above her folds is shorter: narrowed as a man's it rang near 4.2 kHz, and every vowel had a hole
-    // at 3.4-4 kHz, where the singer it was measured against has her ring (hill-climb log, "a muffled woman").
-    use chimera::anatomy::human::{BodyMix, BodyTraits};
-    use chimera::phonetics::planner::ring_epilarynx;
+fn the_ring_is_where_singers_have_it() {
+    // At the spoken tube's length his ring was at 3.5 kHz and hers at 3.7-4.2. Nine women's and eleven men's long
+    // notes (VocalSet) have it at 3.0-3.5 and 2.5-3.2 kHz (hill-climb log, "twenty singers").
+    use chimera::anatomy::human::BodyMix;
     let solo = style_posture("solo", 0.9, 0.0).unwrap();
-    for v in ["u", "ɯ", "o", "a", "i"] {
-        let mut p = sung_vowel_artic(v, BodyMix::FEMALE, 0.65).unwrap();
-        solo.apply(&mut p, BodyMix::FEMALE);
-        let mut a = p.apply_to(&NEUTRAL);
-        let tip = rest_tip(a.jaw, a.tb_x, a.tb_y);
-        (a.tt_x, a.tt_y) = (tip.x, tip.y);
-        let mut air = HumanAirway::new(96000.0, BodyMix::FEMALE.body());
-        air.apply(&a, 0.0);
-        let freqs: Vec<f64> = (0..600).map(|i| 100.0 + 10.0 * i as f64).collect();
-        let tf = transfer_function(&air.net.linear_elements(), air.pharynx.first_node(), &freqs, &[air.glottis_port]);
-        let f4 = find_peaks(&freqs, &tf.mag, 150.0)[3].freq;
-        println!("female /{v}/ F4 {f4:.0} Hz");
-        assert!((3300.0..3950.0).contains(&f4), "female /{v}/: F4 {f4:.0} Hz");
-    }
-    // a man's is his own, a bigger one's too; none stays none, and more is never less
-    for e in [0.0, 0.3, 0.684, 1.0] {
-        assert_eq!(ring_epilarynx(e, BodyMix::MALE), e);
-        assert_eq!(ring_epilarynx(e, BodyMix::MALE.with_traits(BodyTraits { size: 1.2, throat: 1.25, folds: 1.0, sinuses: 0.0 })), e);
-    }
-    for body in [BodyMix::FEMALE, BodyMix::CHILD, BodyMix::new(0.5, 0.0)] {
-        let at: Vec<f64> = (0..=20).map(|i| ring_epilarynx(i as f64 / 20.0, body)).collect();
-        assert!(at[0] == 0.0 && at[20] == 1.0 && at.windows(2).all(|w| w[1] >= w[0]), "{body:?}: {at:?}");
+    for (name, body, range) in [("female", BodyMix::FEMALE, 3300.0..3850.0), ("male", BodyMix::MALE, 2650.0..3250.0)] {
+        for v in ["u", "ɯ", "o", "a", "i", "e"] {
+            let f4 = |ring: bool| {
+                let mut p = sung_vowel_artic(v, body, 0.65).unwrap();
+                solo.apply(&mut p);
+                if !ring {
+                    p.set(ArticKey::Epilarynx, 0.0);
+                }
+                let mut a = p.apply_to(&NEUTRAL);
+                let tip = rest_tip(a.jaw, a.tb_x, a.tb_y);
+                (a.tt_x, a.tt_y) = (tip.x, tip.y);
+                let mut air = HumanAirway::new(96000.0, body.body());
+                air.apply(&a, 0.0);
+                let freqs: Vec<f64> = (0..600).map(|i| 100.0 + 10.0 * i as f64).collect();
+                let tf = transfer_function(&air.net.linear_elements(), air.pharynx.first_node(), &freqs, &[air.glottis_port]);
+                find_peaks(&freqs, &tf.mag, 150.0).iter().map(|p| p.freq.round()).collect::<Vec<_>>()
+            };
+            let (sung, plain) = (f4(true), f4(false));
+            println!("{name} /{v}/ {sung:?} (no ring {plain:?})");
+            assert!(range.contains(&sung[3]), "{name} /{v}/: F4 {:.0} Hz", sung[3]);
+        }
     }
 }

@@ -3384,3 +3384,41 @@ Four parts, each switched off alone to find it:
 - **Aspiration** ×0.6, **jitter** ×0.6, **shimmer** ×0.5 and the correlated cycle changes ×0.3, all at `natural` 1 only.
 
 (The last two rows include the firmer and softer closures below.)
+
+### A man's ring was a kilohertz too high
+
+CHIMERA minus the singers, mean of five vowels at three pitches each (dB), and the RMS over 0.7–7 kHz:
+
+| | 0.9–1.5 | 1.5–2 | 2–2.5 | 2.5–3 | 3–3.5 | 3.5–4 | 4–5 | 5–7 kHz | RMS | い | え |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| her, before | +5.2 | +4.6 | +5.7 | +5.1 | −2.8 | −1.7 | +7.7 | +8.9 | 8.7 | 5.9 | 6.6 |
+| her, after | +4.6 | +4.2 | +5.9 | +4.7 | −3.5 | −1.1 | −0.8 | +0.6 | 6.0 | 4.4 | 4.1 |
+| him, before | +2.8 | −3.6 | −6.1 | −10.8 | −3.6 | +12.1 | +7.4 | +12.0 | 11.6 | 11.4 | 11.4 |
+| him, after | +5.1 | +0.8 | −0.3 | −2.8 | +3.3 | +2.5 | −3.5 | +1.8 | 6.6 | 7.0 | 6.1 |
+
+For scale, **one real singer against the mean of the others: women 6.0 (5.2–9.1), men 7.4 (6.2–10.3)**. Against each half of the singers
+ours is 6.4 / 6.3 and 6.9 / 7.2, from 9.2 / 8.6 and 11.6 / 12.0. In long-term spectrum it's now about as far from them as they are from each other.
+
+- **The tube above the folds is drawn out** (`RING_TUBE`): 1.35 times as long with the larynx down and the tube narrowed. Sung larynges
+  sit about 1 cm lower with a wider ventricle (Sundberg 1968, 1974). His F4 goes from 3.2–3.45 kHz to 2.9–3.15. Not with a high larynx
+  (pop, anime), partly in enka, and not in the hardest twang, where it took the ring away.
+- **A woman's folds and a man's shut differently** (`THIN_SOFT`, `THICK_FIRM`): one softened closure for both had been fitted to one woman. A man's
+  are thicker and shut firm and early. It fades with the register, and a quiet man stays soft. By `fold_length`, so the voice types in between are in between.
+- `ring_epilarynx` ("a muffled woman") is **gone**: it was fitted to one singer's 3.7 kHz, and nine women have theirs at 3–3.5.
+- Styles: Solo's larynx −0.4 → −0.7, its root 0.2 → 0.5; Classical's narrowing 0.85 → 0.8 and Opera's 0.93 → 0.82, which a longer tube needs less of.
+  Classical against the singers: 8.3 → 6.3 her, 11.1 → 6.5 him.
+- Retuned guesses, so that their tests hold in the new tract: `COVER_NARROW` 0.15 → 0.25, `VIB_LUNG` 0.05 → 0.055.
+
+**Tried and dropped.** A trachea 20 cm long, whose first resonance matches the 550 Hz measured in men: no change (6.0, 6.6), more CPU. A wider ventricle: worse with the
+longer tube. More high-frequency loss: 0.1–0.2 dB. For い and え, lips rounder or less spread, jaw higher, え more or less open: all within 0.2.
+
+**The CSD woman** (twelve songs, `"preset": "solo"`) agrees above 5 kHz (/i e/ +8 → 0), but her 2.5–3.1 kHz is still 6–14 dB under ours on え and い:
+she sings lighter than VocalSet's trained voices.
+
+**Regression.** `natural_voice.rs`: `a_mans_ring_is_below_three_and_a_half_kilohertz` (his 2.4–3.2 over his 3.5–4.3 kHz: −0.2 dB before, +15–17 now, men's 12–22) and
+`a_singers_voice_is_not_hoarse` fail on the old engine. `a_womans_ring_is_where_a_singers_is` became `the_ring_is_where_singers_have_it`, for both.
+`each_preset_raises_the_ring…` asks classical for 5 dB instead of 7.5 in 2.4–3.4 kHz: F3 of /e i/ now falls below that band.
+Geometry re-blessed (only cases with a narrowed epilarynx); speech goldens untouched. 622 Rust and 156 bun tests and e2e pass; 21.3 % of a core, as before.
+
+**Limits.** VocalSet's singers are mostly classically trained, on English-named vowels, each with their own microphone distance. Pop, enka and anime have
+no population to compare with, and are still 9 dB from this one. No CSD score, TSP or Whisper run; nobody has listened.

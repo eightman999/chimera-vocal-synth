@@ -736,13 +736,12 @@ const CHORAL_LARYNX: f64 = -0.4;
 /// The tongue root forward (cm) in the choral and classical postures: alone it does little (the
 /// ring band ±1 dB), with the lowered larynx it helps a little.
 const SUNG_ROOT: f64 = 0.3;
-/// The choral epilarynx narrowing: alone the ring band +2.2..+3.2 dB, F4 3.5-3.7 kHz.
+/// The choral epilarynx narrowing.
 const CHORAL_EPILARYNX: f64 = 0.6;
 /// The classical larynx: alone F2 −4..−9 %, F4 −380..−420 Hz.
 const CLASSICAL_LARYNX: f64 = -0.8;
-/// The classical epilarynx: alone the ring band +7.6..+10.1 dB, F4 3.2-3.35 kHz (the Sing
-/// screen's "Ring on").
-const CLASSICAL_EPILARYNX: f64 = 0.85;
+/// The classical epilarynx narrowing.
+const CLASSICAL_EPILARYNX: f64 = 0.8;
 /// Pop's larynx, slightly raised (one teacher's source describes J-pop as a high larynx and hyoid,
 /// thin and bright; another says "natural"), pulled only part of the way ([`POP_PULL`]) from each
 /// vowel's own (+0.06..+0.8).
@@ -761,9 +760,9 @@ const NASAL_PORT: f64 = 0.1;
 /// A style's sung resonance posture at `amount` 0..1 (NaN is 0), which scales its pull, root and
 /// epilarynx, with `nasal` 0..1 (NaN is 0) opening the velum on the vowels whatever the style:
 /// - "choral": the larynx lowered to [`CHORAL_LARYNX`] for every vowel, the root [`SUNG_ROOT`]
-///   forward, the epilarynx [`CHORAL_EPILARYNX`]: the ring band +3.8..+7.5 dB, F4 3.37-3.55 kHz.
-/// - "classical": [`CLASSICAL_LARYNX`], the root, [`CLASSICAL_EPILARYNX`]: +10..+11 dB, F3 2.45-2.58
-///   and F4 3.0-3.2 kHz, the singer's formant cluster.
+///   forward, the epilarynx [`CHORAL_EPILARYNX`]: the ring band +6..+12 dB, F4 3.0-3.3 kHz.
+/// - "classical": [`CLASSICAL_LARYNX`], the root, [`CLASSICAL_EPILARYNX`]: +6..+11 dB, F3 2.1-2.6
+///   and F4 2.8-3.0 kHz, the singer's formant cluster.
 /// - "pop": the larynx pulled [`POP_PULL`] of the way to [`POP_LARYNX`] (slightly raised),
 ///   [`POP_EPILARYNX`].
 /// - "kayo" (kayōkyoku): each vowel's own larynx, [`POP_EPILARYNX`].
@@ -786,9 +785,9 @@ pub fn style_posture(style: &str, amount: f64, nasal: f64) -> Option<SungPosture
         "pop" => (POP_LARYNX, POP_PULL, 0.0, POP_EPILARYNX),
         "kayo" => (0.0, 0.0, 0.0, POP_EPILARYNX),
         "enka" => (ENKA_LARYNX, 1.0, ENKA_ROOT, ENKA_EPILARYNX),
-        "opera" => (CLASSICAL_LARYNX, 1.0, SUNG_ROOT, 0.93),
+        "opera" => (CLASSICAL_LARYNX, 1.0, SUNG_ROOT, 0.82),
         "sacred" => (-0.55, 1.0, SUNG_ROOT, 0.66),
-        "solo" => (CHORAL_LARYNX, 0.75, 0.2, 0.76),
+        "solo" => (-0.7, 0.9, 0.5, 0.76),
         "anime" => (0.75, 0.65, 0.0, 0.62),
         _ => (0.0, 0.0, 0.0, 0.0),
     };

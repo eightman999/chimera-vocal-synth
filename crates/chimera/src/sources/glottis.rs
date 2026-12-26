@@ -7,7 +7,7 @@
 //!  - transglottal pressure must exceed the phonation threshold (≈2–3 cmH₂O),
 //!  - wide abduction (voiceless consonants, /h/) stops vibration.
 
-use crate::math::{Drift, PI, Rng, TAU, clamp, cos, exp, js_max, js_min, pow, sin, smoothstep, sqrt};
+use crate::math::{Drift, PI, Rng, TAU, clamp, cos, exp, js_max, js_min, lerp, pow, sin, smoothstep, sqrt};
 use crate::physics::CM_H2O;
 
 #[derive(Clone, Copy, Debug)]
@@ -22,6 +22,8 @@ pub struct GlottisParams {
     pub chink: f64,
     /// how much of the chink (cm²) the natural folds close when driven ([`CLOSING_EFFORT`])
     pub closed_gap: f64,
+    /// 0..1: how thick the folds are, a woman's to a man's: how firmly the natural ones shut ([`THICK_FIRM`])
+    pub thick: f64,
     /// open quotient 0..1
     pub open_quotient: f64,
     /// how much of the cycle folds held apart lose of their closed phase, per cm² of abduction
@@ -74,6 +76,7 @@ pub const DEFAULT_GLOTTIS: GlottisParams = GlottisParams {
     abduction: 0.0,
     chink: 0.006,
     closed_gap: 0.0,
+    thick: 1.0,
     open_quotient: 0.62,
     open_with_abduction: 0.0,
     skew: 0.62,
@@ -103,14 +106,15 @@ pub const NAT_RETURN_RA: f64 = 0.018;
 /// half of the women closed completely when loud (Södersten, Hertegård & Hammarberg 1995, J Voice 9,
 /// 182). The range is a design value: a quiet voice leaks, one at the default pressure doesn't.
 pub const CLOSING_EFFORT: (f64, f64) = (0.15, 0.5);
-/// What goes with closing the gap. With the leak shut the whole band above 2 kHz rose, and the front
-/// vowels had enough of it: the closure keeps this share less of its sharpness and the pulse loses this
-/// much skew, less of both toward the head register, which softens them itself (at full strength there a
-/// high note came out darker than before). And the leak had held up the first harmonic: a slightly longer
-/// open phase gives it back.
-const CLOSED_SOFTER: f64 = 0.52;
-const CLOSED_SKEW: f64 = 0.026;
-const CLOSED_OPEN_PHASE: f64 = 0.07;
+/// The natural folds by their thickness (`thick`), fitted to 20 singers' spectra (hill-climb log, "twenty
+/// singers"): one source for both sexes left him 7-13 dB short at 2-3 kHz. A woman's thin folds touch softly at
+/// any effort: the share of the closure's sharpness they keep, and the skew they lose. A man's thick ones,
+/// driven, shut from the bottom up, firm and early: what they add to the sharpness and the skew.
+/// Both fade toward the head register, which softens the folds itself.
+const THIN_SOFT: (f64, f64) = (0.35, 0.035);
+const THICK_FIRM: (f64, f64) = (0.47, 0.065);
+/// The open quotient added once the folds are driven: a woman's (the leak had held up her first harmonic) and a man's.
+const SHUT_OPEN_PHASE: (f64, f64) = (0.09, -0.08);
 /// Maximum delay between anterior and posterior closure, in cycles.
 const CONTACT_LAG: f64 = 0.055;
 /// Additional slow 1/f pitch drift (cents) at `natural` 1.
@@ -367,10 +371,11 @@ impl ParametricGlottis {
             let driven = smoothstep(CLOSING_EFFORT.0, CLOSING_EFFORT.1, p.effort);
             p.chink = js_max(0.0, p.chink - p.closed_gap * nat * driven) * (1.0 + nat * (0.12 + release));
             if p.closed_gap > 0.0 {
-                let chest = nat * driven * js_max(0.0, 1.0 - p.register);
-                p.closure_sharpness *= 1.0 - CLOSED_SOFTER * chest;
-                p.skew -= CLOSED_SKEW * chest;
-                p.open_quotient += CLOSED_OPEN_PHASE * nat * driven;
+                let chest = nat * js_max(0.0, 1.0 - p.register);
+                let (soft, firm) = (chest * (1.0 - p.thick), chest * driven * p.thick);
+                p.closure_sharpness = js_min(1.0, p.closure_sharpness * lerp(1.0, THIN_SOFT.0, soft) + THICK_FIRM.0 * firm);
+                p.skew += THICK_FIRM.1 * firm - THIN_SOFT.1 * soft;
+                p.open_quotient += lerp(SHUT_OPEN_PHASE.0, SHUT_OPEN_PHASE.1, p.thick) * nat * driven;
             }
             p.amplitude *= 1.0 + 0.20 * nat;
         }
