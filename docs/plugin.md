@@ -449,7 +449,8 @@ goes back to the first size.
 ## Speak
 
 Each note says the next line, as a note in Sing sings the next syllable. A line is what's between
-line breaks, and punctuation inside one makes phrases with pauses, as on the website.
+line breaks, and punctuation inside one makes phrases with pauses, as on the website. A line with kana is
+said as Japanese, any other as English.
 
 - **Lines are planned on the main thread**, when the text, the IPA toggle, the rate or the body
   changes, and at `initialize`: `to_phrases` (or the IPA tokenizer) then `plan_phrases`, for

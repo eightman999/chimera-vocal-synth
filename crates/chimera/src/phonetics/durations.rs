@@ -26,7 +26,7 @@ fn table(ipa: &str, lang: Lang) -> Option<(f64, f64)> {
         // vowels
         "i" => (155.0, 55.0),
         "ɪ" => (135.0, 40.0),
-        "e" => (190.0, 70.0),
+        "e" | "e̞" => (190.0, 70.0),
         "eɪ" => (190.0, 70.0),
         "ɛ" => (150.0, 70.0),
         "æ" => (230.0, 80.0),
@@ -36,7 +36,7 @@ fn table(ipa: &str, lang: Lang) -> Option<(f64, f64)> {
         "ɑ" | "ɑ̠" => (240.0, 100.0),
         "ɒ" => (240.0, 100.0),
         "ɔ" => (240.0, 100.0),
-        "o" => (220.0, 80.0),
+        "o" | "o̞" => (220.0, 80.0),
         "oʊ" => (220.0, 80.0),
         "ʊ" => (160.0, 60.0),
         // Mandarin's ʊ and ao (vowel_data.rs): as long as ʊ and aʊ
@@ -65,7 +65,7 @@ fn table(ipa: &str, lang: Lang) -> Option<(f64, f64)> {
         // inherent, and an unstressed /ɯ/ inside a word lasted ~40 ms)
         "y" => (155.0, 55.0),
         "ø" => (190.0, 70.0),
-        "ɯ" => (135.0, 40.0),
+        "ɯ" | "ɯ̠" => (135.0, 40.0),
         // Finnish diphthongs (shared duration before `plan_timed` splits them 55/45 in speech);
         // `oi` was handled per language above.
         "ie" | "ʊɔ" | "yœ" | "ɑ̠i" | "ɑ̠u̝" | "ou̝" | "æ̞i" | "œi" | "u̝i" | "yi" | "æ̞y" | "œy" | "eu̝" | "iu̝" | "ey" | "iy" => (230.0, 120.0),

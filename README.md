@@ -30,7 +30,7 @@ for tests and the `chimera` CLI.
 - **Play**: drag the tongue, lips and jaw in a live cutaway of the head; vowel pad, encoders,
   computer keyboard and Web MIDI.
 - **Speak**: English text (CMUdict with a letter-to-sound fallback), Turkish, Spanish or Finnish
-  text, or IPA, turned into gestures and prosody, with the gestural score and a consonant chart on
+  text, Japanese kana, or IPA, turned into gestures and prosody, with the gestural score and a consonant chart on
   screen. Latin-script language is chosen with one shared setting for Speak and Sing; Spanish has
   Neutro, Rioplatense and Castellano presets. In IPA mode a notice under the box lists the symbols
   and marks the voice doesn't say (`chimera render speech` prints the same as warnings).

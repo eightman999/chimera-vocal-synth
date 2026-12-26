@@ -5,7 +5,7 @@ import { describe, expect, test } from "bun:test";
 import { initEngine } from "./harness.ts";
 
 await initEngine();
-const { lyricsToSyllables, DEMO_SONGS } = await import("../src/wasm/engine.ts");
+const { hasKana, japanesePhrases, lyricsToSyllables, planPhrases, DEMO_SONGS } = await import("../src/wasm/engine.ts");
 
 describe("Japanese lyrics in the web app", () => {
   test("kana are sung one note per mora, beside Latin and Hangul words", () => {
@@ -37,5 +37,24 @@ describe("Japanese lyrics in the web app", () => {
   test("the demo song reads to one syllable per note", () => {
     const song = DEMO_SONGS.find((d) => d.name === "さくら さくら")!;
     expect(lyricsToSyllables(song.lyrics).length).toBe(song.notes.length);
+  });
+});
+
+describe("Japanese speech in the web app", () => {
+  test("kana are known as Japanese, whatever Latin script is read as", () => {
+    expect(["さくら", "サクラ", "ｻｸﾗ", "hello です"].map(hasKana)).toEqual([true, true, true, true]);
+    expect(["hello", "你好", "안녕"].map(hasKana)).toEqual([false, false, false]);
+  });
+
+  test("a sentence is planned, its last す whispered and its pitch the front end's own", () => {
+    const phrases = japanesePhrases("は'しです。");
+    expect(phrases.length).toBe(1);
+    const segs = phrases[0]!.segments;
+    expect(segs.at(-1)!.devoiced).toBe(true);
+    const tones = segs.flatMap((s) => (s.tone === undefined ? [] : [s.tone]));
+    expect(tones[0]!).toBeGreaterThan(tones[1]! + 3); // は high, し low
+    const plan = planPhrases(phrases, { body: { female: 1, child: 0 }, t0: 0, f0: 205 });
+    expect(plan.end).toBeGreaterThan(0.5);
+    expect(plan.gestures.length).toBeGreaterThan(10);
   });
 });

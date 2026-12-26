@@ -56,7 +56,7 @@ fn alveolar_frication_resists_the_following_rounding_only_until_the_vowel() {
             assert!(
                 p.segments
                     .iter()
-                    .any(|s| s.ipa == "ɯ" && (s.t0 - g.t1).abs() < 1e-8)
+                    .any(|s| s.ipa == "ɯ̠" && (s.t0 - g.t1).abs() < 1e-8)
             );
         }
     }

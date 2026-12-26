@@ -6,7 +6,7 @@ use chimera::engine::default_f0;
 use chimera::phonetics::english::EnglishG2P;
 use chimera::phonetics::ipa::tokenize_ipa;
 use chimera::phonetics::planner::{PhraseInput, PlanOptions, plan_phrases};
-use chimera::phonetics::{Intonation, Phrase, Plan};
+use chimera::phonetics::{Intonation, Phrase, Plan, japanese};
 use serde::{Deserialize, Serialize};
 
 /// The text to say and how, as a project saves it.
@@ -50,9 +50,10 @@ fn plan(text: &str, phrases: Vec<Phrase>, body: BodyMix, rate: f64, english_spee
 pub fn plan_lines(s: &SpeechSettings, body: BodyMix, g2p: &EnglishG2P) -> Vec<SpokenLine> {
     let mut lines = Vec::new();
     for line in s.text.lines().map(str::trim).filter(|l| !l.is_empty()) {
-        let phrases = if s.ipa { ipa_phrases(line) } else { g2p.to_phrases(line) };
+        let kana = !s.ipa && line.chars().any(japanese::is_kana);
+        let phrases = if s.ipa { ipa_phrases(line) } else if kana { japanese::to_phrases(line) } else { g2p.to_phrases(line) };
         if !phrases.is_empty() {
-            lines.push(plan(line, phrases, body, s.rate, true));
+            lines.push(plan(line, phrases, body, s.rate, !kana));
         }
     }
     lines

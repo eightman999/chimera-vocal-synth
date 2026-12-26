@@ -3437,3 +3437,23 @@ that nothing broke, not a target).
 
 No measured formants of *sung* Japanese vowels were found (four search rounds), so え and お keep the
 shared targets, which the sung mouth opens. Not listened to.
+
+### Kana in Speak said nothing
+
+Typed in Speak, kana went to the English front end, which knows none of them: silence, no error. They
+are now said as Japanese (docs/language-front-ends.md, "Spoken"), and う got its own target.
+
+- **う** was the cardinal [ɯ], F2 1350 Hz in the man and 1620 in the woman; the speakers of あ above have 1098
+  and 1253. [ɯ̠] reaches 1108 and 1266. Sung, the 1.5-1.9 kHz excess over the twenty singers' /u/ falls by 5-8 dB
+  in both sexes and 2-5 kHz moves by 1-4: not a muffled う.
+- **え お** measured are more open than [e o]. Used in speech only. Sung, [o̞] took 5-7 dB more from
+  3.3-4.1 kHz, where the woman's お is already 10-16 dB short, and [e̞] gained nothing.
+- **A mora is not a consonant plus what is left of 140 ms.** Built so, は and た had no vowel: a voiceless
+  consonant's breath takes 20 ms of the vowel after it and the next one's takes 25 of its end. The spans of
+  voiceless fricatives are now shorter by that and a vowel before one longer, at 150 ms a mora.
+- **A stop after a devoiced vowel** (した) buzzed through its closure (−4 dB against the vowels, under 500 Hz):
+  its folds were narrowed as between vowels. Full opening: −27 and −31.
+- Lengths are the Corpus of Spontaneous Japanese's medians (Sano, ICPhS 2019), slowed. The pitch's rises and
+  falls are guesses.
+
+There is no recogniser on this machine and nobody has listened.

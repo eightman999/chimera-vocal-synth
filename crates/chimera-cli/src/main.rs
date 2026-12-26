@@ -22,6 +22,7 @@ usage: chimera <command> [args] [--float]
   render turkish <out> [\"Türkçe metin.\"] [male|female|child]
   render spanish <out> [\"Texto español.\"] [male|female|child] [--dialect neutro|rioplatense|castellano]
   render finnish <out> [\"Suomenkielinen teksti.\"] [male|female|child]
+  render japanese <out> [\"かなの ぶん。\"] [male|female|child]   (an apostrophe after a mora marks its accent: は'し)
   render song    [outdir] [male|female|child]
   render notes   <in.json> <out> [male|female|child] [--artic tracks.json] [--tele voice.tele]
                  (melody file; midi <= 0 is a rest; \"lang\": \"tr\", \"es\" or \"fi\" reads Latin script accordingly;
@@ -29,7 +30,7 @@ usage: chimera <command> [args] [--float]
                  --artic also writes the articulators at 100 Hz;
                  \"voice\": \"bass\", \"body\": {\"size\": 1.1}, \"source\": {\"growl\": 0.4}: docs/singing.md)
   render beatbox [outdir] [preset name | pattern] [male|female|child] [bpm] [bars]
-                 (text, turkish and finnish also take a voice type for the body: soprano, bass, intimate, …)
+                 (text, turkish, finnish and japanese also take a voice type for the body: soprano, bass, intimate, …)
   render creature [creatureId] [outdir]
   render vowels  [male|female|child] [out]
   syllables      \"lyrics\" [en|tr|es|fi] [--dialect neutro|rioplatense|castellano]
@@ -116,6 +117,7 @@ fn run(args: Vec<String>) -> Result<(), String> {
                 "turkish" => render::turkish(&ctx, rest),
                 "spanish" => render::spanish(&ctx, rest),
                 "finnish" => render::finnish(&ctx, rest),
+                "japanese" => render::japanese(&ctx, rest),
                 "song" => render::song(&ctx, rest),
                 "notes" => render::notes(&ctx, rest),
                 "beatbox" => render::beatbox(&ctx, rest),

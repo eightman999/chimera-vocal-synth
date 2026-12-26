@@ -78,6 +78,13 @@ pub struct Segment {
     /// None: a vowel of its own
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub glide: Option<f64>,
+    /// a vowel said with no voice, the folds apart through it (Japanese す in です); None or false: voiced
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub devoiced: Option<bool>,
+    /// speech: this sound's own pitch, in semitones from the speaker's, in place of the planner's English
+    /// accents, declination and final fall (Japanese's high and low morae); None: as those say
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tone: Option<f64>,
     /// a long sound: it lasts this many times what the duration rules give it (Turkish's vowel
     /// before ğ, "dağ" [daː]); None: as they give. An explicit `dur` wins.
     #[serde(default, skip_serializing_if = "Option::is_none")]

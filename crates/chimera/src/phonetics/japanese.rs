@@ -1,7 +1,7 @@
 //! Kana lyrics → sung syllables. One mora is one note, the convention of Japanese singing: each
 //! kana (or a kana with a small ゃゅょ or small vowel) is one syllable whose text is the kana as
 //! typed, and ん and a long vowel's second half get notes of their own. A vowel is one of あ a̠,
-//! い i, う ɯ (unrounded), え e, お o.
+//! い i, う ɯ̠, え e, お o.
 //!
 //! The script this front end claims is hiragana, katakana (with ー) and half-width katakana. **It
 //! claims no Han character:** kanji go to the Mandarin front end (docs/language-front-ends.md, "Not
@@ -35,15 +35,15 @@
 //! - は and へ are read as written (ha, he); type わ and え for the particle readings (the
 //!   greetings こんにちは and こんばんは are read wa). を is o.
 //!
-//! No pitch accent and no vowel devoicing: a sung note carries its own pitch, and a devoiced
-//! vowel would be a silent note. No pitch bends.
+//! No pitch accent and no vowel devoicing in a song: a sung note carries its own pitch, and a devoiced
+//! vowel would be a silent note. No pitch bends. Spoken kana have both ([`to_phrases`]).
 
 use super::inventory::phoneme;
 use super::syllables::FrontEnd;
-use super::{Segment, Syllable};
+use super::{Intonation, Phrase, Segment, Syllable};
 use crate::anatomy::human::BodyMix;
 
-const VOWELS: [&str; 5] = ["a̠", "i", "ɯ", "e", "o"];
+const VOWELS: [&str; 5] = ["a̠", "i", "ɯ̠", "e", "o"];
 
 /// Kana this front end reads: hiragana, katakana and half-width katakana letters.
 pub fn is_kana(c: char) -> bool {
@@ -186,16 +186,16 @@ fn base(c: char) -> Option<(&'static str, &'static str)> {
     Some(match c {
         'あ' => ("", "a̠"),
         'い' | 'ゐ' => ("", "i"),
-        'う' => ("", "ɯ"),
+        'う' => ("", "ɯ̠"),
         'え' | 'ゑ' => ("", "e"),
         'お' | 'を' => ("", "o"),
         'や' => ("j", "a̠"),
-        'ゆ' => ("j", "ɯ"),
+        'ゆ' => ("j", "ɯ̠"),
         'よ' => ("j", "o"),
         // わ is written [ɰa] (lips compressed, not rounded), but sung with the inventory's ɰ, the
         // tongue alone, a listener heard ら and the recogniser lost the word (わたし as 新): w
         'わ' | 'ゎ' => ("w", "a̠"),
-        'ゔ' => ("v", "ɯ"),
+        'ゔ' => ("v", "ɯ̠"),
         'ゕ' => ("k", "a̠"),
         'ゖ' => ("k", "e"),
         _ => return None,
@@ -209,7 +209,7 @@ fn small_vowel(c: char) -> Option<usize> {
 fn small_y(c: char) -> Option<&'static str> {
     Some(match c {
         'ゃ' => "a̠",
-        'ゅ' => "ɯ",
+        'ゅ' => "ɯ̠",
         'ょ' => "o",
         _ => return None,
     })
@@ -334,6 +334,24 @@ fn consonant(ipa: &str) -> Segment {
     Segment { aspirated: vot.map(|_| true), vot, ..Segment::new(ipa) }
 }
 
+/// A mora's onset. ざ行 is an affricate at the start of a word and after ん, a fricative between vowels.
+fn onset_segments(onset: &[&str], affricate: bool) -> Vec<Segment> {
+    let mut segs: Vec<Segment> = onset.iter().map(|c| consonant(if affricate && *c == "z" { "dz" } else { c })).collect();
+    // a yōon's consonant is palatalised: the tongue body is at the j while it is made
+    if segs.len() == 2 && segs[1].ipa == "j" {
+        if matches!(segs[0].ipa.as_str(), "g" | "ŋ") {
+            // but not ぎゃ's: the tongue body is what closes a velar, and
+            // palatalised it let the voice through (the closure 15-20 dB under
+            // the vowel, where が's is silent), so a listener heard no ぎ. The
+            // glide is short, so the release is next to the vowel
+            segs[1].dur = Some(YOON_GLIDE_AFTER_G);
+        } else {
+            segs[0].palatalized = Some(true);
+        }
+    }
+    segs
+}
+
 /// The nasal a ん hums before this mora: that of a stop, affricate, nasal or tap after it, else
 /// (a vowel, a glide, a fricative, the end of a word) a velar one. One of m n ŋ, the nasals the
 /// planner closes a rhyme onto.
@@ -351,14 +369,18 @@ fn can_geminate(next: Option<&Mora>) -> bool {
     matches!(next, Some(Mora::Syl { onset, .. }) if onset.first().is_some_and(|c| !matches!(*c, "j" | "w" | "ɾ")))
 }
 
-/// One word of kana → its sung syllables, the last marked as the word's end.
-pub fn word_syllables(word: &str) -> Vec<Syllable> {
-    let mut kana = normalise(word);
-    // the greetings こんにちは and こんばんは end in the particle は, read wa
+/// The greetings こんにちは and こんばんは end in the particle は, read wa.
+fn greeting(kana: &mut [Kana]) {
     let hira: String = kana.iter().map(|k| k.0).collect();
     if let (true, Some(last)) = (hira == "こんにちは" || hira == "こんばんは", kana.last_mut()) {
         last.0 = 'わ';
     }
+}
+
+/// One word of kana → its sung syllables, the last marked as the word's end.
+pub fn word_syllables(word: &str) -> Vec<Syllable> {
+    let mut kana = normalise(word);
+    greeting(&mut kana);
     let ms = moras(&kana);
     let mut out: Vec<Syllable> = Vec::with_capacity(ms.len());
     // the chain's first note (a coda is sung after the chain, and the planner reads it from here),
@@ -378,21 +400,7 @@ pub fn word_syllables(word: &str) -> Vec<Syllable> {
                     let nucleus = out.last().map(|s| s.nucleus.clone()).unwrap_or_default();
                     out.push(Syllable { text: src.clone(), nucleus, melisma: Some(true), ..Default::default() });
                 } else {
-                    // ざ行 is an affricate at the start of a word and after ん, a fricative between vowels
-                    let affricate = after_nasal || out.is_empty();
-                    let mut segs: Vec<Segment> = onset.iter().map(|c| consonant(if affricate && *c == "z" { "dz" } else { c })).collect();
-                    // a yōon's consonant is palatalised: the tongue body is at the j while it is made
-                    if segs.len() == 2 && segs[1].ipa == "j" {
-                        if matches!(segs[0].ipa.as_str(), "g" | "ŋ") {
-                            // but not ぎゃ's: the tongue body is what closes a velar, and
-                            // palatalised it let the voice through (the closure 15-20 dB under
-                            // the vowel, where が's is silent), so a listener heard no ぎ. The
-                            // glide is short, so the release is next to the vowel
-                            segs[1].dur = Some(YOON_GLIDE_AFTER_G);
-                        } else {
-                            segs[0].palatalized = Some(true);
-                        }
-                    }
+                    let mut segs = onset_segments(onset, after_nasal || out.is_empty());
                     if let (true, Some(first)) = (geminate, segs.first_mut()) {
                         let spoken = phoneme(&first.ipa, BodyMix::MALE).map_or(0.07, |d| d.dur);
                         first.dur = Some(spoken * SUNG_CONSONANT + GEMINATE_HOLD);
@@ -499,4 +507,310 @@ impl FrontEnd for Japanese {
     fn word(&self, word: &str) -> Vec<Syllable> {
         word_syllables(word)
     }
+}
+
+// ---------------------------------------------------------------- speech
+
+/// One mora of read speech (s): words of three last 418 ms at an ordinary rate (Hirata & Amano 2010), from the
+/// first closure's end.
+const MORA: f64 = 0.15;
+/// A consonant's length against its median in spontaneous speech, whose morae last about 105 ms.
+const READ: f64 = MORA / 0.105;
+/// The least closure the tongue and lips finish in (s).
+const LEAST_CLOSURE: f64 = 0.045;
+/// The least a voiced vowel is left (s).
+const LEAST_VOWEL: f64 = 0.07;
+/// What っ adds to the closure or frication after it (s): long stops are 2.4 to 2.8 times short ones ...
+const SPOKEN_GEMINATE: f64 = 0.1;
+/// ... and the vowel before one is this much longer (73.5 against 58.1 ms).
+const BEFORE_GEMINATE: f64 = 1.25;
+/// ん's share of a mora.
+const SPOKEN_N: f64 = 0.85;
+/// A devoiced vowel after a fricative or an affricate is that consonant held on, this share of the vowel's length; the
+/// rest is whispered.
+const HISS_ON: f64 = 0.85;
+/// How much longer a voiceless fricative sounds than its span (s): the folds are still parting before it and closing after.
+const SPILL: f64 = 0.02;
+
+/// The pitch, in semitones from the speaker's: a high mora at the start of a sentence, a phrase's first low mora and
+/// the morae after an accent under it, how far the next phrase starts lower after an accented word and
+/// after a flat one, how much each mora falls, the lowest a high goes, a statement's last mora, and a
+/// question's rise. Guesses, by the shape of Tokyo pitch, not fitted to speakers.
+const HIGH: f64 = 3.0;
+const INITIAL_LOW: f64 = -3.0;
+const ACCENT_FALL: f64 = -5.0;
+const DOWNSTEP: f64 = 1.5;
+const FLAT_STEP: f64 = 0.5;
+const MORA_FALL: f64 = 0.1;
+const LOWEST_HIGH: f64 = -0.5;
+const FINAL_LOW: f64 = -1.5;
+const QUESTION_RISE: f64 = 6.0;
+
+/// A consonant's median length in spontaneous speech (ms): the Corpus of Spontaneous Japanese's singletons
+/// (ICPhS 2019). ち つ じ there are closures alone; here with their frication. The glides and the tap are guesses.
+fn spoken_ms(ipa: &str) -> f64 {
+    match ipa {
+        "p" | "t" | "t̪" => 49.0,
+        "k" => 44.0,
+        "b" => 39.0,
+        "d" => 26.0,
+        "g" => 21.0,
+        "ɸ" => 58.0,
+        "s" | "ɕ" | "h" | "ç" => 55.0,
+        "z" | "v" => 49.0,
+        "tɕ" | "ts" => 72.0,
+        "dʑ" | "dz" => 58.0,
+        "m" => 52.0,
+        "n" | "ɲ" | "ŋ" => 44.0,
+        "ɾ" => 20.0,
+        _ => 40.0,
+    }
+}
+
+fn spoken_dur(ipa: &str) -> f64 {
+    let d = spoken_ms(ipa) * 0.001 * READ;
+    match ipa {
+        "b" | "d" | "g" => d.max(LEAST_CLOSURE),
+        "s" | "ɕ" | "h" | "ç" | "ɸ" | "tɕ" | "ts" => d - SPILL,
+        _ => d,
+    }
+}
+
+fn is_voiceless(ipa: &str) -> bool {
+    matches!(ipa, "p" | "t" | "t̪" | "k" | "s" | "ɕ" | "h" | "ç" | "ɸ" | "ts" | "tɕ")
+}
+
+/// The vowels as said. え and お are Japanese's own, more open than [e o]; a song keeps [e o], which the sung
+/// mouth opens further than these.
+fn spoken_vowel(v: &str) -> &str {
+    match v {
+        "e" => "e̞",
+        "o" => "o̞",
+        _ => v,
+    }
+}
+
+/// A voiceless stop's release as spoken: far less breath than a sung one, and least inside a word, where the median
+/// burst is 16 ms for t and 25 for k (the same corpus).
+fn speak_stop(s: &mut Segment, initial: bool, geminate: bool) {
+    let k = match s.ipa.as_str() {
+        "k" => true,
+        "p" | "t" => false,
+        _ => return,
+    };
+    if initial {
+        s.vot = Some(if k { 0.05 } else { 0.035 });
+        return;
+    }
+    s.vot = Some(if k { 0.028 } else { 0.018 });
+    s.short_ramp = Some(true);
+    s.abduction_scale = Some(if geminate { 0.6 } else { 0.42 });
+    if s.ipa == "t" && s.palatalized != Some(true) {
+        s.ipa = "t̪".into();
+    }
+}
+
+/// A mora as said.
+struct Said {
+    onset: Vec<Segment>,
+    /// the vowel, ん's nasal or っ's glottal stop
+    rhyme: Segment,
+    /// a mora with no start of its own: a long vowel's second half, or ん
+    second_half: bool,
+    high: bool,
+    word_end: bool,
+}
+
+/// Marks after the mora the pitch falls after (は'し): the apostrophe of kana for Japanese synthesizers and the IPA's ꜜ.
+fn is_accent(c: char) -> bool {
+    matches!(c, '\'' | '’' | 'ꜜ')
+}
+
+/// One word, or a word and its particles, said as one accent phrase; and whether it has an accent.
+fn say_word(typed: &str) -> (Vec<Said>, bool) {
+    let word: String = typed.chars().filter(|c| !is_accent(*c)).collect();
+    // the morae before the mark; nothing before it is no accent
+    let accent = typed.char_indices().find(|(_, c)| is_accent(*c)).map_or(0, |(i, _)| {
+        moras(&normalise(&typed[..i])).iter().filter(|m| !matches!(m, Mora::Break)).count()
+    });
+    let mut kana = normalise(&word);
+    greeting(&mut kana);
+    let ms = moras(&kana);
+    let mut out: Vec<Said> = Vec::with_capacity(ms.len());
+    let mut last_vowel: Option<&str> = None;
+    let mut after_nasal = false;
+    let mut geminate = false;
+    // the mora said, counting っ, which has no sound of its own to put a pitch on
+    let mut n = 0;
+    for (k, m) in ms.iter().enumerate() {
+        let next = ms.get(k + 1);
+        if !matches!(m, Mora::Break) {
+            n += 1;
+        }
+        let high = |second_half: bool| (n > 1 || accent == 1 || second_half) && (accent == 0 || n <= accent);
+        match m {
+            Mora::Syl { onset, vowel, plain, .. } => {
+                // おう is oo and えい is ee when spoken (せんせい), where a song sings the い
+                let continues = plain.is_some_and(|p| last_vowel.is_some_and(|l| l == *vowel || (p == 2 && l == "o") || (p == 1 && l == "e")));
+                if continues {
+                    let v = last_vowel.unwrap();
+                    out.push(Said { onset: Vec::new(), rhyme: Segment { dur: Some(MORA), ..Segment::new(spoken_vowel(v)) }, second_half: true, high: high(false), word_end: false });
+                } else {
+                    let mut segs = onset_segments(onset, after_nasal || out.is_empty());
+                    if let Some(s) = segs.first_mut() {
+                        speak_stop(s, out.is_empty(), geminate);
+                    }
+                    for s in &mut segs {
+                        s.dur = Some(s.dur.unwrap_or_else(|| spoken_dur(&s.ipa)));
+                    }
+                    if let (true, Some(s)) = (geminate, segs.first_mut()) {
+                        s.dur = s.dur.map(|d| d + SPOKEN_GEMINATE);
+                    }
+                    let taken: f64 = onset.iter().map(|c| spoken_dur(c)).sum();
+                    let mut dur = (MORA - taken).max(LEAST_VOWEL);
+                    if matches!(next, Some(Mora::Sokuon(_))) {
+                        dur *= BEFORE_GEMINATE;
+                    }
+                    // the folds part this much before a voiceless fricative's span, out of the vowel
+                    if matches!(next, Some(Mora::Syl { onset, .. }) if onset.first().is_some_and(|c| is_voiceless(c) && !matches!(*c, "p" | "t" | "k"))) {
+                        dur += SPILL;
+                    }
+                    last_vowel = Some(vowel);
+                    out.push(Said { onset: segs, rhyme: Segment { dur: Some(dur), ..Segment::new(spoken_vowel(vowel)) }, second_half: false, high: high(false), word_end: false });
+                }
+                after_nasal = false;
+                geminate = false;
+            }
+            Mora::Long(_) => {
+                if let Some(v) = last_vowel {
+                    out.push(Said { onset: Vec::new(), rhyme: Segment { dur: Some(MORA), ..Segment::new(spoken_vowel(v)) }, second_half: true, high: high(false), word_end: false });
+                }
+                geminate = false;
+            }
+            Mora::Nasal(_) => {
+                out.push(Said { onset: Vec::new(), rhyme: Segment { dur: Some(MORA * SPOKEN_N), ..Segment::new(nasal_before(next)) }, second_half: true, high: high(false), word_end: false });
+                last_vowel = None;
+                after_nasal = true;
+                geminate = false;
+            }
+            Mora::Sokuon(_) => {
+                if can_geminate(next) {
+                    geminate = true;
+                } else if !out.is_empty() {
+                    out.push(Said { onset: Vec::new(), rhyme: Segment { dur: Some(SPOKEN_GEMINATE), ..Segment::new("ʔ") }, second_half: false, high: high(false), word_end: false });
+                }
+                last_vowel = None;
+                after_nasal = false;
+            }
+            Mora::Break => last_vowel = None,
+        }
+    }
+    // a word whose first syllable is long or closes on ん starts nearly high
+    if accent != 1 && out.get(1).is_some_and(|m| m.second_half && m.high) {
+        out[0].high = true;
+    }
+    if let Some(m) = out.last_mut() {
+        m.word_end = true;
+    }
+    (out, accent > 0)
+}
+
+/// い and う lose their voice between voiceless consonants, and after one at the end of a statement (です, ます): the
+/// Tokyo rule, not in two morae running, nor on the mora the pitch falls after.
+fn devoice(ms: &mut [Said], accents: &[bool], question: bool) {
+    for i in 0..ms.len() {
+        let close = matches!(ms[i].rhyme.ipa.as_str(), "i" | "ɯ̠");
+        let before = ms[i].onset.last().is_some_and(|c| is_voiceless(&c.ipa));
+        let after = match ms.get(i + 1) {
+            Some(m) => m.onset.first().is_some_and(|c| is_voiceless(&c.ipa)),
+            None => !question && i > 0,
+        };
+        if !(close && before && after) || accents[i] || i > 0 && ms[i - 1].rhyme.devoiced == Some(true) {
+            continue;
+        }
+        let m = &mut ms[i];
+        m.rhyme.devoiced = Some(true);
+        // す is a long [s], not [s] and a whispered vowel; く is its release, whispered
+        let hiss = m.onset.last_mut().filter(|c| !matches!(c.ipa.as_str(), "p" | "t" | "t̪" | "k"));
+        if let (Some(c), Some(v)) = (hiss, m.rhyme.dur) {
+            c.dur = c.dur.map(|d| d + HISS_ON * v);
+            m.rhyme.dur = Some((1.0 - HISS_ON) * v);
+        }
+        // the folds stay apart into the stop after it (した); narrowed as between vowels, they buzzed through it
+        if let Some(c) = ms.get_mut(i + 1).and_then(|m| m.onset.first_mut()) {
+            c.abduction_scale = None;
+        }
+    }
+}
+
+/// Kana text → phrases of speech: mora-timed, with え and お as said, long vowels, devoiced い and う, and Tokyo pitch.
+/// There is no dictionary, so a word is flat (low, then high) unless an apostrophe marks the mora its pitch falls after:
+/// は'し chopsticks, はし' bridge, はし edge. Spaces divide the accent phrases, best a word with its
+/// particles ("わたしわ がくせいです"); は and へ are read as written, as in a song. Kanji are skipped.
+pub fn to_phrases(text: &str) -> Vec<Phrase> {
+    let mut phrases = Vec::new();
+    let mut words: Vec<String> = Vec::new();
+    let mut word = String::new();
+    // the pitch a high mora is at, falling through a sentence
+    let mut top = HIGH;
+    for c in text.chars().chain(['\n']) {
+        if is_kana(c) || is_mark(c) || is_accent(c) {
+            word.push(c);
+            continue;
+        }
+        if word.chars().any(is_kana) {
+            words.push(std::mem::take(&mut word));
+        }
+        word.clear();
+        let (pause, ends, question) = match c {
+            '、' | '，' | '､' | ',' | ';' | ':' => (0.2, false, false),
+            '。' | '．' | '｡' | '.' | '!' | '！' | '\n' => (0.4, true, false),
+            '?' | '？' => (0.4, true, true),
+            _ => continue,
+        };
+        if words.is_empty() {
+            continue;
+        }
+        let mut ms: Vec<Said> = Vec::new();
+        // the mora each word's pitch falls after, and the pitch its high morae start at
+        let mut falls: Vec<bool> = Vec::new();
+        let mut tops: Vec<f64> = Vec::new();
+        for w in &words {
+            let (said, accented) = say_word(w);
+            for (i, m) in said.iter().enumerate() {
+                falls.push(accented && m.high && !said.get(i + 1).is_some_and(|n| n.high));
+                tops.push(top);
+                top = (top - MORA_FALL).max(LOWEST_HIGH);
+            }
+            top = (top - if accented { DOWNSTEP } else { FLAT_STEP }).max(LOWEST_HIGH);
+            ms.extend(said);
+        }
+        devoice(&mut ms, &falls, question);
+        let n = ms.len();
+        let mut fallen = false;
+        let mut segments = Vec::new();
+        for (i, mut m) in ms.into_iter().enumerate() {
+            let last = i + 1 == n;
+            let st = tops[i] + if m.high { 0.0 } else if fallen { ACCENT_FALL } else { INITIAL_LOW } + if last && ends && !question { FINAL_LOW } else { 0.0 };
+            fallen = !m.word_end && (fallen || falls[i]);
+            segments.append(&mut m.onset);
+            m.rhyme.tone = Some(st);
+            m.rhyme.word_end = m.word_end.then_some(true);
+            if last && question {
+                // the question's rise is in its last mora, on the same vowel
+                let half = m.rhyme.dur.map(|d| 0.5 * d.max(MORA));
+                segments.push(Segment { dur: half, word_end: None, ..m.rhyme.clone() });
+                m.rhyme = Segment { dur: half, tone: Some(st + QUESTION_RISE), ..m.rhyme };
+            }
+            segments.push(m.rhyme);
+        }
+        if !segments.is_empty() {
+            let intonation = if question { Intonation::Question } else if ends { Intonation::Statement } else { Intonation::Flat };
+            let said = words.iter().map(|w| w.chars().filter(|c| !is_accent(*c)).collect()).collect();
+            phrases.push(Phrase { segments, intonation, pause, words: said });
+        }
+        words.clear();
+        top = if ends { HIGH } else { (top + 1.0).min(HIGH) };
+    }
+    phrases
 }

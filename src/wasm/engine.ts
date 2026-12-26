@@ -209,6 +209,20 @@ export function finnishPhrases(text: string): Phrase[] {
   return call("fiPhrases", { text });
 }
 
+/** Whether text has kana, which are Japanese whatever language is chosen for Latin script. */
+export function hasKana(text: string): boolean {
+  return /[\u3041-\u3096\u30a1-\u30fa\uff66-\uff9d]/.test(text);
+}
+
+/**
+ * Kana → phrases of segments: mora-timed, with devoiced vowels and Tokyo pitch. No dictionary: an apostrophe
+ * marks the mora a word's pitch falls after (は'し), and kanji are skipped
+ * (crates/chimera/src/phonetics/japanese.rs).
+ */
+export function japanesePhrases(text: string): Phrase[] {
+  return call("jaPhrases", { text });
+}
+
 // ------------------------------------------------------------------ planning
 
 export interface PlanOptions {

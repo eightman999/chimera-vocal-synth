@@ -217,6 +217,10 @@ export interface Segment {
   palatalized?: boolean;
   /** breathy voice: a voiced stop or affricate's release (IPA ʱ), or a vowel (combining diaeresis below) */
   breathy?: boolean;
+  /** a vowel said with no voice, the folds apart through it (Japanese す in です) */
+  devoiced?: boolean;
+  /** speech: this sound's own pitch, in semitones from the speaker's (Japanese's high and low morae) */
+  tone?: number;
   /** Spanish /l/ releases laterally into a following stop; false for other front ends */
   lateralRelease?: boolean;
   /** a vowel that is a glide off the vowel before it, reached over this long (s): one movement, not a second held vowel */

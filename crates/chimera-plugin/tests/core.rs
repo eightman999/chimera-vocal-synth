@@ -971,6 +971,14 @@ fn the_key_transposes_like_a_sampler() {
 }
 
 #[test]
+fn a_line_of_kana_is_said_as_japanese() {
+    // it was read by the English front end, which knows no kana, and the line was dropped
+    let lines = plan_lines(&SpeechSettings { text: "Hello.\nは'しです。\nOne.".into(), ..Default::default() }, BodyMix::MALE, g2p());
+    assert_eq!(lines.iter().map(|l| l.text.as_str()).collect::<Vec<_>>(), ["Hello.", "は'しです。", "One."]);
+    assert_eq!(lines[1].phrases[0].segments.last().unwrap().devoiced, Some(true));
+}
+
+#[test]
 fn the_transport_brings_the_lines_back_and_a_stop_stops_them() {
     let shared = Shared::default();
     let mut c = speaking("One.\nTwo.\nThree.", &shared);

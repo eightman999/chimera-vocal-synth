@@ -27,6 +27,7 @@ use chimera::phonetics::mandarin::{MandarinLexicon, is_han};
 use chimera::phonetics::syllables::{Lang, lyrics_in, lyrics_to_syllables};
 use chimera::phonetics::spanish::{Dialect, NEUTRO, SpanishG2P};
 use chimera::phonetics::finnish;
+use chimera::phonetics::japanese;
 use chimera::phonetics::turkish;
 use chimera::phonetics::{Intonation, Phrase, Plan, Syllable};
 use chimera::voice::human_voice::{DEFAULT_SOURCE, HumanVoice, SCOPE_POINTS, SourcePatch, VoiceTelemetry};
@@ -294,6 +295,20 @@ pub fn finnish(ctx: &Ctx, a: &[String]) -> Result<(), String> {
     let text = arg(a, 1, "Revontulet leiskuvat talven yllä.");
     let body_name = arg(a, 2, "female");
     let s = say_phrases(&finnish::to_phrases(text), body_name, false, Lang::Fi)?;
+    println!("{}", s.shown);
+    let file = wav_name(name);
+    ctx.write_wav(&file, &s.out)?;
+    println!("wrote {file}  {} s", fixed(s.out.len() as f64 / FS, 2));
+    Ok(())
+}
+
+/// Kana through the Japanese speech rules and the phrase planner. An apostrophe marks the accent.
+/// `render japanese <out> ["かなの ぶん。"] [body]`
+pub fn japanese(ctx: &Ctx, a: &[String]) -> Result<(), String> {
+    let name = arg(a, 0, "out/japanese");
+    let text = arg(a, 1, "こんにちわ。きょ'うわ いいて'んきですね。");
+    let body_name = arg(a, 2, "female");
+    let s = say_phrases(&japanese::to_phrases(text), body_name, false, Lang::En)?;
     println!("{}", s.shown);
     let file = wav_name(name);
     ctx.write_wav(&file, &s.out)?;

@@ -4,7 +4,7 @@
 //! sung through the planner and the voice.
 use chimera::anatomy::human::{BODY_FEMALE, BODY_MALE, HumanBody};
 use chimera::phonetics::english::{EnglishG2P, arpabet_to_segments};
-use chimera::phonetics::japanese::Japanese;
+use chimera::phonetics::japanese::{Japanese, to_phrases};
 use chimera::phonetics::korean::Korean;
 use chimera::phonetics::mandarin::{Mandarin, MandarinLexicon, Pinyin};
 use chimera::phonetics::russian::Russian;
@@ -43,24 +43,24 @@ fn shown(text: &str) -> Vec<String> {
 
 #[test]
 fn the_basic_table_and_the_irregular_kana() {
-    assert_eq!(sung("さくら"), "sa̠.kʰɯ.ɾa̠");
-    assert_eq!(sung("かえる"), "kʰa̠.e.ɾɯ");
-    assert_eq!(sung("あいうえお"), "a̠.i.ɯ.e.o");
-    assert_eq!(sung("なにぬねの"), "na̠.ɲi.nɯ.ne.no");
-    assert_eq!(sung("まみむめも らりるれろ"), "ma̠.mi.mɯ.me.mo.ɾa̠.ɾi.ɾɯ.ɾe.ɾo");
+    assert_eq!(sung("さくら"), "sa̠.kʰɯ̠.ɾa̠");
+    assert_eq!(sung("かえる"), "kʰa̠.e.ɾɯ̠");
+    assert_eq!(sung("あいうえお"), "a̠.i.ɯ̠.e.o");
+    assert_eq!(sung("なにぬねの"), "na̠.ɲi.nɯ̠.ne.no");
+    assert_eq!(sung("まみむめも らりるれろ"), "ma̠.mi.mɯ̠.me.mo.ɾa̠.ɾi.ɾɯ̠.ɾe.ɾo");
     // わ is w: sung as the tongue-only [ɰ] a listener heard ら
-    assert_eq!(sung("やゆよ わを"), "ja̠.jɯ.jo.wa̠.o");
+    assert_eq!(sung("やゆよ わを"), "ja̠.jɯ̠.jo.wa̠.o");
     // し ち つ ふ ひ and the rows around them
-    assert_eq!(sung("さしすせそ"), "sa̠.ɕi.sɯ.se.so");
-    assert_eq!(sung("たちつてと"), "tʰa̠.tɕi.tsɯ.tʰe.tʰo");
-    assert_eq!(sung("はひふへほ"), "ha̠.çi.ɸɯ.he.ho");
+    assert_eq!(sung("さしすせそ"), "sa̠.ɕi.sɯ̠.se.so");
+    assert_eq!(sung("たちつてと"), "tʰa̠.tɕi.tsɯ̠.tʰe.tʰo");
+    assert_eq!(sung("はひふへほ"), "ha̠.çi.ɸɯ̠.he.ho");
     // voiced, and the じ/ぢ and ず/づ pairs; ざ行 is an affricate at the start of a word
-    assert_eq!(sung("ざじずぜぞ"), "dza̠.dʑi.zɯ.ze.zo");
+    assert_eq!(sung("ざじずぜぞ"), "dza̠.dʑi.zɯ̠.ze.zo");
     assert_eq!(sung("ぞう かぜ"), "dzo.~o.kʰa̠.ze");
-    assert_eq!(sung("だぢづでど"), "da̠.dʑi.zɯ.de.do");
-    assert_eq!(sung("がぎぐげご ばびぶべぼ"), "ga̠.gi.gɯ.ge.go.ba̠.bi.bɯ.be.bo");
+    assert_eq!(sung("だぢづでど"), "da̠.dʑi.zɯ̠.de.do");
+    assert_eq!(sung("がぎぐげご ばびぶべぼ"), "ga̠.gi.gɯ̠.ge.go.ba̠.bi.bɯ̠.be.bo");
     // the p row
-    assert_eq!(sung("ぱぴぷぺぽ"), "pʰa̠.pʰi.pʰɯ.pʰe.pʰo");
+    assert_eq!(sung("ぱぴぷぺぽ"), "pʰa̠.pʰi.pʰɯ̠.pʰe.pʰo");
     // the text is the kana as typed
     assert_eq!(shown("さくら"), ["さ", "く", "ら"]);
 }
@@ -101,14 +101,14 @@ fn yoon_and_the_loanword_kana() {
     assert_eq!(shown("きょう"), ["きょ", "う"]);
     assert_eq!(sung("しゃしん"), "ɕa̠.ɕiŋ.ŋ");
     assert_eq!(sung("りょこう"), "ɾjo.kʰo.~o");
-    assert_eq!(sung("ちゃ じゃ にゃ ひゃ みゃ ぎゅ びょ ぴゅ"), "tɕa̠.dʑa̠.ɲa̠.hja̠.mja̠.gjɯ.bjo.pʰjɯ");
+    assert_eq!(sung("ちゃ じゃ にゃ ひゃ みゃ ぎゅ びょ ぴゅ"), "tɕa̠.dʑa̠.ɲa̠.hja̠.mja̠.gjɯ̠.bjo.pʰjɯ̠");
     // small kana for loanwords
     assert_eq!(sung("ふぁ ふぃ ふぇ ふぉ"), "ɸa̠.ɸi.ɸe.ɸo");
-    assert_eq!(sung("てぃ でぃ とぅ どぅ"), "tʰi.di.tʰɯ.dɯ");
+    assert_eq!(sung("てぃ でぃ とぅ どぅ"), "tʰi.di.tʰɯ̠.dɯ̠");
     assert_eq!(sung("うぃ うぇ うぉ"), "wi.we.wo");
     assert_eq!(sung("ちぇ しぇ じぇ"), "tɕe.ɕe.dʑe");
-    assert_eq!(sung("ゔぁ ゔぃ ゔ ゔぇ ゔぉ"), "va̠.vi.vɯ.ve.vo");
-    assert_eq!(sung("つぁ くぁ いぇ でゅ ふゅ"), "tsa̠.kʰwa̠.je.djɯ.ɸjɯ");
+    assert_eq!(sung("ゔぁ ゔぃ ゔ ゔぇ ゔぉ"), "va̠.vi.vɯ̠.ve.vo");
+    assert_eq!(sung("つぁ くぁ いぇ でゅ ふゅ"), "tsa̠.kʰwa̠.je.djɯ̠.ɸjɯ̠");
     // one note for the kana and its small kana
     assert_eq!(shown("ファイト"), ["ファ", "イ", "ト"]);
     assert_eq!(sung("ファイト"), "ɸa̠.i.tʰo");
@@ -118,7 +118,7 @@ fn yoon_and_the_loanword_kana() {
 fn n_is_a_note_of_its_own_a_hum_on_the_nasal_of_what_follows() {
     // a mora is a note: a hum, the nasal as the note's nucleus, and the note before closes into it
     // (a short coda of the same nasal)
-    assert_eq!(sung("しんぶん"), "ɕim.m.bɯŋ.ŋ"); // before b, and at the end of a word
+    assert_eq!(sung("しんぶん"), "ɕim.m.bɯ̠ŋ.ŋ"); // before b, and at the end of a word
     assert_eq!(sung("さんぽ"), "sa̠m.m.pʰo");
     assert_eq!(sung("もんもん"), "mom.m.moŋ.ŋ");
     assert_eq!(sung("ぎんこう"), "giŋ.ŋ.kʰo.~o");
@@ -135,7 +135,7 @@ fn n_is_a_note_of_its_own_a_hum_on_the_nasal_of_what_follows() {
     assert_eq!(sung("はんちょう"), "ha̠n.n.tɕo.~o");
     // the ざ行 after ん is an affricate; between vowels it is not
     assert_eq!(sung("あんざい"), "a̠n.n.dza̠.i");
-    assert_eq!(sung("かんずめ"), "kʰa̠n.n.dzɯ.me");
+    assert_eq!(sung("かんずめ"), "kʰa̠n.n.dzɯ̠.me");
     assert_eq!(sung("あざ"), "a̠.za̠");
     // ん's note shows the kana, has no onset or coda, and hums the nasal for the whole note; the
     // note before closes into it in one movement (a closing rhyme), its vowel nasalised over the
@@ -189,9 +189,9 @@ fn long_vowels_continue_the_vowel_as_melisma() {
     assert_eq!(sung("せんせい"), "seŋ.ŋ.se.i"); // えい is e and i: singers sing the い
     assert_eq!(sung("ええ"), "e.~e");
     assert_eq!(sung("おおきい"), "o.~o.kʰi.~i");
-    assert_eq!(sung("ゆうき"), "jɯ.~ɯ.kʰi");
+    assert_eq!(sung("ゆうき"), "jɯ̠.~ɯ̠.kʰi");
     // 〜 holds the vowel like ー
-    assert_eq!(sung("さ〜くら"), "sa̠.~a̠.kʰɯ.ɾa̠");
+    assert_eq!(sung("さ〜くら"), "sa̠.~a̠.kʰɯ̠.ɾa̠");
     // a different vowel is a note of its own
     assert_eq!(sung("かい"), "kʰa̠.i");
     assert_eq!(sung("とおい"), "tʰo.~o.i");
@@ -205,11 +205,11 @@ fn long_vowels_continue_the_vowel_as_melisma() {
 fn a_hyphen_starts_a_note_of_its_own_where_a_long_vowel_would_be_read() {
     // 思う is おもう, but its う is a syllable of its own
     assert_eq!(sung("おもう"), "o.mo.~o");
-    assert_eq!(sung("おも-う"), "o.mo.ɯ");
+    assert_eq!(sung("おも-う"), "o.mo.ɯ̠");
     assert_eq!(shown("おも-う"), ["お", "も", "う"]);
     assert_eq!(sung("お-おきい"), "o.o.kʰi.~i");
     // and a hyphen at the end of a word, or between words, changes nothing
-    assert_eq!(sung("さくら-"), "sa̠.kʰɯ.ɾa̠");
+    assert_eq!(sung("さくら-"), "sa̠.kʰɯ̠.ɾa̠");
     assert_eq!(syls("さくら-さくら").len(), 6);
 }
 
@@ -264,7 +264,7 @@ fn kanji_are_not_claimed_and_stay_with_the_other_front_ends() {
     assert!(!Japanese.starts('日') && !Japanese.starts('本') && !Japanese.continues('私'));
     assert_eq!(read_lyrics("日本", &[&Japanese]).len(), 0);
     // kanji inside a kana line are skipped (no Mandarin loaded) and the kana around them are sung
-    assert_eq!(sung("さ私く"), "sa̠.kʰɯ");
+    assert_eq!(sung("さ私く"), "sa̠.kʰɯ̠");
     // with Mandarin loaded, Han characters are Mandarin's and the kana beside them Japanese's
     let mut lex = MandarinLexicon::new();
     lex.load(LEX);
@@ -481,10 +481,10 @@ fn half_width_punctuation_ends_phrases_as_the_full_width_does() {
 #[test]
 fn a_half_voicing_mark_on_the_ka_row_is_the_nasal_ga() {
     // 鼻濁音, as pronunciation dictionaries write it; it used to read as か with the mark dropped
-    assert_eq!(sung("か゚き゚く゚け゚こ゚"), "ŋa̠.ŋi.ŋɯ.ŋe.ŋo");
+    assert_eq!(sung("か゚き゚く゚け゚こ゚"), "ŋa̠.ŋi.ŋɯ̠.ŋe.ŋo");
     assert_eq!(sung("かか゜み カカ゜ミ"), "kʰa̠.ŋa̠.mi.kʰa̠.ŋa̠.mi");
     assert_eq!(sung("ｶｶﾟﾐ"), "kʰa̠.ŋa̠.mi");
-    assert_eq!(sung("おんか゜く"), "oŋ.ŋ.ŋa̠.kʰɯ");
+    assert_eq!(sung("おんか゜く"), "oŋ.ŋ.ŋa̠.kʰɯ̠");
     assert_eq!(sung("にんき゜ょ"), "ɲiŋ.ŋ.ŋjo");
     // the plain が row and the は row's marks are as they were
     assert_eq!(sung("がぱ"), "ga̠.pʰa̠");
@@ -511,5 +511,103 @@ fn a_is_japanese_not_french() {
         let got = find_peaks(&freqs, &tf.mag, 150.0)[1].freq;
         println!("あ: F2 {got:.0} Hz, measured {f2:.0}");
         assert!((got / f2 - 1.0).abs() < 0.05, "あ: F2 {got:.0} Hz, measured {f2:.0}");
+    }
+}
+
+/// Speech as its sounds: a devoiced vowel in brackets, "|" after a word.
+fn spoken(text: &str) -> String {
+    let mut out = String::new();
+    for s in to_phrases(text).iter().flat_map(|p| &p.segments) {
+        if s.devoiced == Some(true) { out.push_str(&format!("({})", s.ipa)) } else { out.push_str(&s.ipa) }
+        if s.word_end == Some(true) {
+            out.push('|');
+        }
+    }
+    out
+}
+
+/// The pitch of each mora with a sound of its own, high or low
+fn heights(word: &str) -> String {
+    to_phrases(word)[0].segments.iter().filter_map(|s| s.tone).map(|t| if t > 1.0 { 'H' } else { 'L' }).collect()
+}
+
+#[test]
+fn spoken_kana_are_read_as_tokyo_says_them() {
+    // え and お as said, not as sung; い after え and う after お lengthen them
+    assert_eq!(spoken("せんせい"), "se̞ŋse̞e̞|");
+    assert_eq!(spoken("とうきょう"), "to̞o̞kjo̞o̞|");
+    // い and う devoice between voiceless consonants and at the end of a statement
+    assert_eq!(spoken("くさ です。"), "k(ɯ̠)sa̠|de̞s(ɯ̠)|");
+    assert_eq!(spoken("した"), "ɕ(i)t̪a̠|");
+    // but not at the end of a question, before a voiced sound, or in two morae running
+    assert_eq!(spoken("です？"), "de̞sɯ̠ɯ̠|");
+    assert_eq!(spoken("すず"), "sɯ̠zɯ̠|");
+    assert_eq!(spoken("きくち"), "k(i)kɯ̠tɕ(i)|");
+    // nor in a song
+    assert!(syls("くさ").iter().all(|s| s.nucleus.devoiced.is_none()));
+    assert_eq!(spoken("こんにちは"), "ko̞nɲitɕiwa̠|");
+    // kanji have no reading here; what is around them is said
+    assert_eq!(spoken("私 です"), "de̞s(ɯ̠)|");
+    assert!(to_phrases("私。 hello").is_empty());
+}
+
+#[test]
+fn a_spoken_word_is_flat_unless_its_accent_is_marked() {
+    assert_eq!(heights("は'しが"), "HLL"); // chopsticks
+    assert_eq!(heights("はし'が"), "LHL"); // bridge
+    assert_eq!(heights("はしが"), "LHH"); // edge
+    assert_eq!(heights("がっこう"), "LHH"); // っ is a mora but has no pitch of its own
+    assert_eq!(heights("とうきょう"), "HHHH"); // a long first syllable starts high
+    assert_eq!(heights("きょ'うわ"), "HLL");
+    // the mark isn't a sound or a word
+    let p = &to_phrases("は'しです。")[0];
+    assert_eq!(p.words, ["はしです"]);
+}
+
+#[test]
+fn a_spoken_geminate_is_a_long_closure_after_a_longer_vowel() {
+    // Corpus of Spontaneous Japanese: t 49 -> 117 ms, k 44 -> 125 (2.4 and 2.8 times), the vowel before 58 -> 74
+    let dur = |w: &str, i: usize| to_phrases(w)[0].segments[i].dur.unwrap();
+    for (single, double) in [("はと", "はっと"), ("かこ", "かっこ")] {
+        let (c, v) = (dur(double, 2) / dur(single, 2), dur(double, 1) / dur(single, 1));
+        println!("{double}: closure x{c:.2}, vowel before x{v:.2}");
+        assert!((2.2..3.0).contains(&c) && (1.15..1.4).contains(&v), "{double}: closure x{c:.2}, vowel x{v:.2}");
+    }
+}
+
+#[test]
+fn spoken_kana_keep_their_vowels_and_whisper_the_devoiced_ones() {
+    // は and た lost their vowels when a mora was a consonant's span and what was left: the breath of the
+    // consonants on both sides took it
+    use chimera::phonetics::planner::{PhraseInput, PlanOptions, plan_phrases};
+    let phrases = to_phrases("はした です。");
+    let input: Vec<PhraseInput> = phrases.iter().map(|p| PhraseInput { segments: p.segments.clone(), intonation: Some(p.intonation), pause: Some(p.pause) }).collect();
+    let fs = 48000.0;
+    for (body, name, f0) in [(BODY_MALE, "male", 112.0), (BODY_FEMALE, "female", 205.0)] {
+        let plan = plan_phrases(&input, &PlanOptions { body: name.into(), t0: 0.05, f0: Some(f0), ..Default::default() });
+        let mut voice = HumanVoice::new(fs, body, 2);
+        voice.set_source(&SourcePatch::f0(f0));
+        voice.schedule(&plan.gestures);
+        let mut out = vec![0f32; ((plan.end + 0.2) * fs) as usize];
+        for b in out.chunks_mut(128) {
+            voice.render(b);
+        }
+        // the voice: what is under 500 Hz (two one-pole filters), the loudest 20 ms of each vowel
+        let (mut a, mut b) = (0.0f64, 0.0f64);
+        let k = 1.0 - (-2.0 * std::f64::consts::PI * 500.0 / fs).exp();
+        let low: Vec<f64> = out.iter().map(|x| { a += k * (f64::from(*x) - a); b += k * (a - b); b }).collect();
+        let n = (0.02 * fs) as usize;
+        let levels: Vec<(String, f64)> = plan.segments.iter().filter(|s| s.kind == "vowel").map(|s| {
+            let (i, j) = ((s.t0 * fs) as usize, ((s.t1 * fs) as usize).max((s.t0 * fs) as usize + n + 1));
+            let e = low[i..j].windows(n).step_by(48).map(|w| w.iter().map(|x| x * x).sum::<f64>() / n as f64).fold(0.0, f64::max);
+            (s.ipa.clone(), 10.0 * e.log10())
+        }).collect();
+        let top = levels.iter().map(|l| l.1).fold(f64::MIN, f64::max);
+        println!("{name}: {}", levels.iter().map(|(v, l)| format!("{v} {:.0}", l - top)).collect::<Vec<_>>().join(", "));
+        // は し た で す: し and す have no voice, the others do
+        for (i, voiced) in [(0, true), (1, false), (2, true), (3, true), (4, false)] {
+            let l = levels[i].1 - top;
+            assert!(if voiced { l > -9.0 } else { l < -18.0 }, "{name}: vowel {i} ({}) is at {l:.1} dB", levels[i].0);
+        }
     }
 }

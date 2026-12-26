@@ -5,7 +5,7 @@
 import { create } from "zustand";
 import { inPlugin } from "../audio/pluginBridge.ts";
 import type { BodyMix } from "../wasm/types.ts";
-import { EnglishG2P, MandarinLexicon, finnishPhrases, turkishPhrases, type DialectPreset, type Lang, type Phrase } from "../wasm/engine.ts";
+import { EnglishG2P, MandarinLexicon, finnishPhrases, hasKana, japanesePhrases, turkishPhrases, type DialectPreset, type Lang, type Phrase } from "../wasm/engine.ts";
 import { tokenizeIpa } from "../wasm/engine.ts";
 import { planPhrases, type Plan, type Segment } from "../wasm/engine.ts";
 import { engine } from "../audio/AudioEngine.ts";
@@ -106,7 +106,9 @@ export async function speakText(text: string, o: { ipa: boolean; lang?: Lang; di
   await ready?.();
   if (token !== speakToken || !text.trim()) return null;
   let phrases: Phrase[];
+  const kana = !o.ipa && hasKana(text);
   if (o.ipa) phrases = ipaToPhrases(text);
+  else if (kana) phrases = japanesePhrases(text);
   else if (o.lang === "tr") phrases = turkishPhrases(text);
   else if (o.lang === "fi") phrases = finnishPhrases(text);
   else {
@@ -122,7 +124,7 @@ export async function speakText(text: string, o: { ipa: boolean; lang?: Lang; di
     phrases = g2p.toPhrases(text, o.lang ?? "en", o.dialect);
   }
   if (!phrases.length) return null;
-  return speakPhrases(phrases, { ...o, englishSpeech: o.ipa || (o.lang ?? "en") === "en", lang: o.lang ?? "en" });
+  return speakPhrases(phrases, { ...o, englishSpeech: !kana && (o.ipa || (o.lang ?? "en") === "en"), lang: o.lang ?? "en" });
 }
 
 /** The player stops speech (Stop, the tab, the body): what is being said, and text still waiting. */

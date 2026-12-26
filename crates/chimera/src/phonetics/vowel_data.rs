@@ -104,4 +104,9 @@ pub static VOWELS: &[VowelRef] = &[
     // and 53 years 832/1234/2668 and 854/1268/2515 Hz, women of 19 and 51 1124/1619/3192 and 1071/1552/2807; their
     // means). Sung on [a], its F2 was 1450 Hz in the adult male. Key is a + U+0320 (retracted).
     vref("a̠", "Japanese あ (open central)", [843.0, 1251.0, 2592.0], Some([1098.0, 1586.0, 3000.0]), None, false, 1.0, 0.6),
+    // Japanese う, え and お from the same speakers. う is further back than the cardinal [ɯ] above (F2 1350), its lips
+    // compressed; え and お lie between [e o] and [ɛ ɔ]. Keys: ɯ + U+0320 (retracted), e and o + U+031E (lowered).
+    vref("ɯ̠", "Japanese う (compressed)", [394.0, 1098.0, 2402.0], Some([410.0, 1253.0, 2839.0]), None, false, 0.0, 0.9),
+    vref("e̞", "Japanese え (mid front)", [549.0, 1988.0, 2634.0], Some([588.0, 2461.0, 3178.0]), None, false, 0.45, 0.1),
+    vref("o̞", "Japanese お (mid back)", [593.0, 862.0, 2703.0], Some([681.0, 1000.0, 3063.0]), None, true, 0.5, 1.0),
 ];

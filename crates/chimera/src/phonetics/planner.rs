@@ -315,7 +315,7 @@ pub fn sung_vowel_artic(ipa: &str, body: BodyMix, openness: f64) -> Option<Artic
             move_toward(&mut a, vowel_artic(toward, body), &ArticKey::ALL, js_min(1.0, share * w));
         }
         let spoken_jaw = a.get(ArticKey::Jaw);
-        if ipa == "ɯ" {
+        if ipa.starts_with('ɯ') {
             move_toward(&mut a, vowel_artic("u", body), &LIP_KEYS, OPEN_ROUND * w);
         }
         if let Some(j) = a.get(ArticKey::Jaw) {
@@ -745,6 +745,8 @@ pub struct TimedSegment<'a> {
     pub nasalized: Option<bool>,
     pub palatalized: Option<bool>,
     pub breathy: Option<bool>,
+    pub devoiced: Option<bool>,
+    pub tone: Option<f64>,
     pub lateral_release: bool,
     pub glide: Option<f64>,
 }
@@ -773,6 +775,8 @@ struct Seg<'a> {
     nasalized: Option<bool>,
     palatalized: Option<bool>,
     breathy: Option<bool>,
+    devoiced: Option<bool>,
+    tone: Option<f64>,
     lateral_release: bool,
     /// a glide off the vowel before it, reached over this long (s): see `Segment::glide`
     glide: Option<f64>,
@@ -780,6 +784,10 @@ struct Seg<'a> {
 
 /// glottal abduction of breathy voice: /ɦ/'s, a gap the folds still vibrate across
 const BREATHY_ABDUCTION: f64 = 0.1;
+/// ... and of a devoiced vowel: a voiceless fricative's
+const DEVOICED_ABDUCTION: f64 = 0.3;
+/// How far into its sound a tone is reached (s): the pitch of speech arrives late, a peak near the end of its mora.
+const TONE_LATE: f64 = 0.04;
 /// how long past its release a breathy-voiced stop's folds stay apart (s), at most to the end of
 /// the next segment
 const BREATHY_RELEASE: f64 = 0.08;
@@ -877,6 +885,8 @@ pub fn plan_utterance(input: &[Segment], o: &PlanOptions) -> Plan {
             nasalized: s.nasalized,
             palatalized: s.palatalized,
             breathy: s.breathy,
+            devoiced: s.devoiced,
+            tone: s.tone,
             lateral_release: s.lateral_release,
             glide: s.glide,
         }
@@ -908,10 +918,10 @@ pub fn plan_timed<'a>(input: impl Iterator<Item = TimedSegment<'a>>, o: &PlanOpt
             };
             for (i, p) in parts.iter().enumerate() {
                 let dur = base * shares.get(i).copied().unwrap_or(1.0);
-                segs.push(Seg { ipa: p, dur, stress: s.stress, f0: s.f0, def: None, vowel: None, glide_from: i > 0, aspirated: None, vot: None, short_ramp: None, abduction_scale: None, nasalized: s.nasalized, palatalized: None, breathy: s.breathy, lateral_release: false, glide: None });
+                segs.push(Seg { ipa: p, dur, stress: s.stress, f0: s.f0, def: None, vowel: None, glide_from: i > 0, aspirated: None, vot: None, short_ramp: None, abduction_scale: None, nasalized: s.nasalized, palatalized: None, breathy: s.breathy, devoiced: s.devoiced, tone: s.tone, lateral_release: false, glide: None });
             }
         } else {
-            segs.push(Seg { ipa: s.ipa, dur: s.dur, stress: s.stress, f0: s.f0, def: None, vowel: None, glide_from: false, aspirated: s.aspirated, vot: s.vot, short_ramp: s.short_ramp, abduction_scale: s.abduction_scale, nasalized: s.nasalized, palatalized: s.palatalized, breathy: s.breathy, lateral_release: s.lateral_release, glide: s.glide });
+            segs.push(Seg { ipa: s.ipa, dur: s.dur, stress: s.stress, f0: s.f0, def: None, vowel: None, glide_from: false, aspirated: s.aspirated, vot: s.vot, short_ramp: s.short_ramp, abduction_scale: s.abduction_scale, nasalized: s.nasalized, palatalized: s.palatalized, breathy: s.breathy, devoiced: s.devoiced, tone: s.tone, lateral_release: s.lateral_release, glide: s.glide });
         }
     }
     for s in segs.iter_mut() {
@@ -998,6 +1008,10 @@ pub fn plan_timed<'a>(input: impl Iterator<Item = TimedSegment<'a>>, o: &PlanOpt
             if s.breathy == Some(true) {
                 // breathy: the folds part-open, as for /ɦ/
                 gestures.push(Gesture::new(t0, end, 0.03, 0.03, 5.0, one(ControlKey::ABDUCTION, BREATHY_ABDUCTION)).label("breathy"));
+            }
+            if s.devoiced == Some(true) {
+                // whispered: the folds as far apart as for the voiceless sounds around it, and as soon
+                gestures.push(Gesture::new(t0 - 0.015, end + 0.005, 0.03, 0.03, 6.0, one(ControlKey::ABDUCTION, DEVOICED_ABDUCTION)).label("voiceless"));
             }
         }
         let Some(def) = s.def.as_ref() else { continue };
@@ -1228,7 +1242,18 @@ pub fn plan_timed<'a>(input: impl Iterator<Item = TimedSegment<'a>>, o: &PlanOpt
             nuclear = i as isize;
         }
     }
+    // a front end that says each sound's pitch (`Segment::tone`): each holds up to the next that says one
+    for (i, s) in segs.iter().enumerate() {
+        let Some(st) = s.tone else { continue };
+        let Span { t0, t1 } = times[i];
+        let from = t0 + TONE_LATE;
+        let hold = (i + 1..segs.len()).find(|&j| segs[j].tone.is_some()).map_or(t1, |j| times[j].t0 + TONE_LATE - 0.03);
+        gestures.push(Gesture::new(from, js_max(from + 0.01, hold), 0.06, 0.06, 1.0, one(ControlKey::F0, f0 * crate::math::pow(2.0, st / 12.0))).label("pitch"));
+    }
     for (n, &i) in v_idx.iter().enumerate() {
+        if segs[i].tone.is_some() {
+            continue;
+        }
         let s = &segs[i];
         let Span { t0, t1 } = times[i];
         // pitch holds through the consonants up to the next vowel (instead of sagging to the base)

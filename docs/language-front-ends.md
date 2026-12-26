@@ -141,13 +141,14 @@ too many. To hold a mora where the tune does, type ー (or the router's `~`, spa
 - **あ is [a̠]**, a target of its own between French [a] and English [ɑ]: F2 1251 Hz in men and 1586 in
   women (Nakagawa et al. 1980), where [a] had 1450 and 1744. え and お are sung on the shared [e] and [o],
   which the sung mouth opens.
+- **う is [ɯ̠]**, further back than the cardinal [ɯ] (Korean's ㅡ, which it used to be): F2 1098 Hz in
+  men and 1253 in women, from the same speakers as あ, where [ɯ] has 1350 and 1620.
 - **Consonants:** し [ɕ], ち [tɕ], つ [ts], ふ [ɸ], ひ [ç], じ ぢ [dʑ], ず づ [z], に [ɲ], the ら行 a
   tap [ɾ]. The ざ行 is the affricate [dz] at the start of a word and after ん, [z] between vowels.
   The が行 is [g] everywhere; type か゚ き゚ く゚ け゚ こ゚ (か and ゜) for the nasal が of 鼻濁音, [ŋ]. Which
   words take it is a choice of style, and many singers no longer do it, so it isn't guessed.
   **わ is [w]**: it is written [ɰ] (the lips compressed, not rounded), but the inventory's [ɰ] is
-  the tongue alone, and a listener heard it as ら. **う is the unrounded [ɯ]**, a vowel the
-  inventory already has (Korean's ㅡ). A yōon's consonant is palatalised (きゃ [kʲja]), except
+  the tongue alone, and a listener heard it as ら. A yōon's consonant is palatalised (きゃ [kʲja]), except
   two: ひゃ is [hʲja], h at the palate with its glide, because as [ça] the fricative was 36 dB under
   the vowel at the start of a phrase (an ACE Studio singer's is 11-17); and ぎゃ's g is not
   palatalised and has a 30 ms glide, because palatalised, the closure let the voice through 15-20
@@ -158,6 +159,27 @@ too many. To hold a mora where the tune does, type ー (or the router's `~`, spa
   the oral tube's first section dropping the frication source (#124's fix moves these onsets by
   under 1 dB), a narrower or wider [ç] (0.06-0.3 cm²: within 4 dB), and the sung breath at full drive 60 ms earlier (the
   ひ comes up 20 dB, but a vowel is heard before it).
+
+### Spoken
+
+Kana typed in Speak are said as Japanese (`japanese::to_phrases`), whichever Latin-script language is
+chosen. It is not the song read faster:
+
+| | Sung | Spoken |
+|---|---|---|
+| Time | the notes' | 150 ms a mora, a consonant and its vowel sharing it (Corpus of Spontaneous Japanese's medians, slowed to a reading rate) |
+| え お | [e o], opened by the sung mouth | [e̞ o̞]: F1 549 and 593 Hz in men, 588 and 681 in women |
+| い う between voiceless consonants, or ending a statement after one | voiced: the note is there to sing | whispered: です [des], した [ɕta] |
+| せんせい | se-n-se-i | [seː] at the end |
+| っ | the vowel goes on, then a long closure | the closure 2.4-2.6 times a single one, the vowel before it 1.25 times |
+| Stops | breathy (k 70 ms, p t 50) | 50 and 35 at the start of a word, 28 and 18 inside one |
+| Pitch | the tune | Tokyo: low then high, falling after the accent |
+
+**There is no accent dictionary.** A word is flat unless an apostrophe marks the mora its pitch falls
+after: は'し chopsticks, はし' bridge, はし edge. Spaces divide the accent phrases: write a word and
+its particles together, わたしわ がくせいです. The size of the rises and falls, and how a sentence sinks,
+are guesses. は and へ are read as written, so type わ and え, and kanji are skipped. No native speaker
+and no recogniser has judged it yet.
 
 A listener who knows Japanese (not a native speaker) heard five versions and the points above
 marked "a listener" are theirs; the last two were heard next to ACE Studio's Japanese singers on

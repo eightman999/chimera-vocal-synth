@@ -1267,7 +1267,7 @@ fn coordinate_legato(gestures: &mut [Gesture], notes: &[SungNote], vowels: &[(us
 fn release_before_unrounded_u(plan: &mut Plan, natural: f64) {
     for pair in plan.segments.windows(2) {
         let (c, v) = (&pair[0], &pair[1]);
-        if v.ipa != "ɯ" || !matches!(c.ipa.as_str(), "ts" | "dz" | "s" | "z") {
+        if !v.ipa.starts_with('ɯ') || !matches!(c.ipa.as_str(), "ts" | "dz" | "s" | "z") {
             continue;
         }
         let lips = Targets::default().with(ArticKey::LipProt, 0.0).with(ArticKey::LipWidth, 1.0);
