@@ -468,13 +468,14 @@ const RAW_SHORT: (f64, f64) = (0.42, 0.18);
 /// A crack comes above this much `strain` x `raw` past the top, at most so often a second.
 const CRACK_FROM: f64 = 0.3;
 const CRACK_RATE: f64 = 1.5;
-/// The breath in at `inhale` 1: the suction (cmH₂O), the folds' gap (cm²), how fast it starts and stops (s), and how many
-/// times louder its noise is than the folds' own (the throat and the mouth, which the model has no jets in, make most of
-/// it). PJS's singer's stand 22 dB under his vowels (10-90 %: 32-8).
+/// The breath in: the suction (cmH₂O), the folds' gap (cm²), how fast it starts and stops (s), and how many times louder
+/// than the folds' own its noise is at `inhale` 1 (the throat and the mouth, which the model has no jets in, make most of
+/// it): 15 dB under the voice to the ear, more than PJS's singer's loudest (his median 25 under, 10-90 %: 38-18). The styles
+/// stand 27 or more under it; it is less for a smaller body, whose voice is softer. The dial turns the noise alone: with less suction the jet falls under its threshold and stops.
 const INHALE_PRESSURE: f64 = 5.0;
 const INHALE_GAP: f64 = 0.45;
-const INHALE_TAU: (f64, f64) = (0.035, 0.012);
-const INHALE_NOISE: f64 = 17.0;
+const INHALE_TAU: (f64, f64) = (0.07, 0.012);
+const INHALE_NOISE: f64 = 11.0;
 /// The upper edge (Hz) of that noise: an open throat's jets are wide, and his fall off over 3.5 kHz.
 const INHALE_HZ: f64 = 1200.0;
 /// How long it takes (s), and more for each vital capacity to refill (singers' last 170-490 ms); and how long before the
@@ -1222,10 +1223,10 @@ impl HumanVoice {
             l.inhaling = 0.0;
         }
         let k = self.airway.body.scale;
-        let hard = clamp(self.source.inhale, 0.0, 1.0) * l.inhaling;
-        self.p_lung -= INHALE_PRESSURE * CM_H2O * hard;
+        let inhale = clamp(self.source.inhale, 0.0, 1.0);
+        self.p_lung -= INHALE_PRESSURE * CM_H2O * l.inhaling;
         self.glottis.params.abduction += INHALE_GAP * k * k * js_min(1.0, l.inhaling);
-        self.airway.aspiration_scale = self.base_aspiration * (1.0 + HOARSE_NOISE * l.hoarse) * (1.0 + INHALE_NOISE * js_min(1.0, l.inhaling));
+        self.airway.aspiration_scale = self.base_aspiration * (1.0 + HOARSE_NOISE * l.hoarse) * (1.0 + (INHALE_NOISE * k * k * k * k * inhale * sqrt(inhale) - 1.0) * js_min(1.0, l.inhaling));
         self.airway.aspiration_hz = ASPIRATION_HZ + (INHALE_HZ - ASPIRATION_HZ) * js_min(1.0, l.inhaling);
     }
 

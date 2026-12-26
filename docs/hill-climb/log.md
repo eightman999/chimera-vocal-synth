@@ -3566,11 +3566,11 @@ before every vowel, sung by the male voice, against PJS's man (medians of 6 ms a
 lungs (`lungs`) stood at 0 in Sing and in all six recorded songs, and running short only lost pressure. Breaths were silent, and every note cost
 the same. Against PJS's man on 25 of his songs, sung by the male voice in the pop style:
 
-| | him | before | now (pop: raw 0.5, strain 0.6, inhale 0.6) |
+| | him | before | now (pop: raw 0.5, strain 0.6, inhale 0.25) |
 |---|---|---|---|
 | harmonics to noise in the middle of a note (dB) | 20.5 | 25.9 | 23.3 |
 | the same, top pitches re the middle | +0.9 | +3.9 | +1.4 |
-| a breath's loudest 140 ms re the vowels, 10-50-90 % (dB) | -32 -22 -8 | (silence; edges at -39) | -36 -23 -4 |
+| a breath before a phrase re the voice, to the ear (BS.1770, dB) | -25 (10-90 %: -38 -18) | silent | -31 (woman -35) |
 | the last 80-20 ms of a phrase re its middle (dB) | -5.9 | -4.1 | -4.5 |
 
 - **A person has a comfortable range** (`BodyTraits::low`, `high`; by body and folds until set). No source gives one for each sex, so the tops are
@@ -3578,8 +3578,11 @@ the same. Against PJS's man on 25 of his songs, sung by the male voice in the po
 - **`strain`, `raw`, `inhale`** (`VoiceSource`, 0 by default, so speech, Play and the goldens are sample for sample what they were). On
   held notes `raw` 0 / 0.5 / 1 gives the man 24 / 20 / 14.5 dB harmonics to noise at A3, jitter 0.7 / 0.9 / 1.7 %, shimmer 0.2 / 0.5 / 1.2 dB.
   Jitter and shimmer alone hardly moved the first (1-2 dB at 1.8 % and 0.16): most of hoarseness is the breath through the folds.
-- **The breath in is mostly noise the model can't make**: at 5 cmH2O through open folds it stood 15 dB under his, since the throat and the mouth
-  have no jets on the way in. The folds' noise is raised 18 times for it, falling from 1.2 kHz; with the voice's own 3.5 kHz edge it had 10 dB more than his over 6 kHz.
+- **The breath in is mostly noise the model can't make**: at 5 cmH2O through open folds it was far under his, since the throat and the mouth
+  have no jets on the way in. The folds' noise is raised for it, 11 times at the most, falling from 1.2 kHz; with the voice's own 3.5 kHz edge it had 10 dB more than his over 6 kHz.
+- **The first version was "far too loud"**, and it was: 13-15 dB under the voice to the ear, 10 over his. It had been set to his by the loudest
+  140 ms of each gap, unweighted, and in gaps of 0.25 s that is the note's own tail and the next consonant. Measured clear of both, and weighted, it is now
+  3 or more under his in every style. Turning it down by the suction made the woman's vanish (the jet's threshold), so the dial turns the noise.
 - **When it comes matters.** Drawn as soon as a phrase ends it sounds like a gasp, so it waits for the next entry. The first version also gasped
   after a song's last note and between staccato notes: now a breath needs an entry to come and 0.12 s.
 - **Left:** he keeps his chest voice, pressed, up to F4 and beyond, where ours turns to head voice; a phrase's first sounds are still 5 dB noisier and

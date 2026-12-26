@@ -342,18 +342,18 @@ pub fn singer_preset(style: &str) -> SingerPreset {
     let solo = SingerPreset {
         natural: 1.0, support: 0.85, openness: 0.65, accent: 0.35, posture: 0.9,
         register: 0.45, pitch_adapt: 0.8, vibrato_pulse: 0.55, vibrato_shape: 1.0, catch_breath: 0.4,
-        lungs: 1.0, strain: 0.3, raw: 0.3, inhale: 0.4,
+        lungs: 1.0, strain: 0.3, raw: 0.3, inhale: 0.2,
     };
     match style {
         "solo" => solo,
-        "choral" => SingerPreset { openness: 0.85, accent: 0.15, register: 0.65, vibrato_pulse: 0.25, catch_breath: 0.3, raw: 0.2, inhale: 0.2, ..solo },
-        "classical" => SingerPreset { support: 1.0, openness: 0.9, accent: 0.2, register: 0.55, pitch_adapt: 1.0, vibrato_pulse: 0.7, strain: 0.2, raw: 0.2, inhale: 0.3, ..solo },
-        "pop" => SingerPreset { support: 0.75, openness: 0.45, accent: 0.7, register: 0.35, pitch_adapt: 0.65, vibrato_pulse: 0.35, strain: 0.6, raw: 0.5, inhale: 0.6, ..solo },
-        "kayo" => SingerPreset { openness: 0.55, accent: 0.45, register: 0.4, pitch_adapt: 0.7, strain: 0.45, raw: 0.4, inhale: 0.5, ..solo },
-        "enka" => SingerPreset { support: 1.0, openness: 0.7, posture: 1.0, register: 0.3, vibrato_pulse: 0.8, catch_breath: 0.55, strain: 0.5, raw: 0.5, inhale: 0.6, ..solo },
-        "opera" => SingerPreset { support: 1.0, openness: 1.0, accent: 0.25, posture: 1.0, pitch_adapt: 1.0, vibrato_pulse: 0.9, catch_breath: 0.55, strain: 0.15, raw: 0.15, inhale: 0.4, ..solo },
-        "sacred" => SingerPreset { support: 0.95, openness: 0.8, accent: 0.1, register: 0.6, pitch_adapt: 0.95, vibrato_pulse: 0.35, catch_breath: 0.35, strain: 0.2, raw: 0.15, inhale: 0.2, ..solo },
-        "anime" => SingerPreset { openness: 0.5, accent: 0.8, posture: 1.0, register: 0.35, vibrato_pulse: 0.3, catch_breath: 0.3, strain: 0.6, raw: 0.4, inhale: 0.5, ..solo },
+        "choral" => SingerPreset { openness: 0.85, accent: 0.15, register: 0.65, vibrato_pulse: 0.25, catch_breath: 0.3, raw: 0.2, inhale: 0.15, ..solo },
+        "classical" => SingerPreset { support: 1.0, openness: 0.9, accent: 0.2, register: 0.55, pitch_adapt: 1.0, vibrato_pulse: 0.7, strain: 0.2, raw: 0.2, inhale: 0.2, ..solo },
+        "pop" => SingerPreset { support: 0.75, openness: 0.45, accent: 0.7, register: 0.35, pitch_adapt: 0.65, vibrato_pulse: 0.35, strain: 0.6, raw: 0.5, inhale: 0.25, ..solo },
+        "kayo" => SingerPreset { openness: 0.55, accent: 0.45, register: 0.4, pitch_adapt: 0.7, strain: 0.45, raw: 0.4, inhale: 0.2, ..solo },
+        "enka" => SingerPreset { support: 1.0, openness: 0.7, posture: 1.0, register: 0.3, vibrato_pulse: 0.8, catch_breath: 0.55, strain: 0.5, raw: 0.5, inhale: 0.25, ..solo },
+        "opera" => SingerPreset { support: 1.0, openness: 1.0, accent: 0.25, posture: 1.0, pitch_adapt: 1.0, vibrato_pulse: 0.9, catch_breath: 0.55, strain: 0.15, raw: 0.15, inhale: 0.2, ..solo },
+        "sacred" => SingerPreset { support: 0.95, openness: 0.8, accent: 0.1, register: 0.6, pitch_adapt: 0.95, vibrato_pulse: 0.35, catch_breath: 0.35, strain: 0.2, raw: 0.15, inhale: 0.1, ..solo },
+        "anime" => SingerPreset { openness: 0.5, accent: 0.8, posture: 1.0, register: 0.35, vibrato_pulse: 0.3, catch_breath: 0.3, strain: 0.6, raw: 0.4, inhale: 0.2, ..solo },
         _ => SingerPreset { posture: 1.0, ..Default::default() },
     }
 }
