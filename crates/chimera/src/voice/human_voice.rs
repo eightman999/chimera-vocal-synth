@@ -97,6 +97,12 @@ pub struct VoiceSource {
     /// 0..1: how hard the breath between phrases is drawn, and heard (0, the default: silent). Only with `lungs` > 0.
     #[serde(default)]
     pub inhale: f64,
+    /// -1..1: air before contact through to a firm attack. Only the start of an outbreath changes.
+    #[serde(default)]
+    pub onset: f64,
+    /// 0..1: keep more chest register under strong pressure, easing into head voice as it falls.
+    #[serde(default)]
+    pub chest: f64,
 }
 
 fn default_brightness() -> f64 {
@@ -105,7 +111,7 @@ fn default_brightness() -> f64 {
 
 /// `pressure` 7.2 holds what the folds read in vowels, 7.1-7.2 cmH₂O, once the lungs' port stopped taking
 /// its 0.8 (hill-climb log, experiment 30).
-pub const DEFAULT_SOURCE: VoiceSource = VoiceSource { f0: 110.0, glide: 0.06, pressure: 7.2, breathiness: 0.15, tension: 0.5, fry: 0.0, roughness: 0.1, vibrato_depth: 0.0, vibrato_rate: 6.0, drift: 5.0, voiced: true, brightness: 0.25, lungs: 0.0, lung_support: 0.0, vibrato_pulse: 0.0, softness: 0.0, natural: 0.0, cheeks: 0.0, falsetto: 0.0, growl: 0.0, strain: 0.0, raw: 0.0, inhale: 0.0 };
+pub const DEFAULT_SOURCE: VoiceSource = VoiceSource { f0: 110.0, glide: 0.06, pressure: 7.2, breathiness: 0.15, tension: 0.5, fry: 0.0, roughness: 0.1, vibrato_depth: 0.0, vibrato_rate: 6.0, drift: 5.0, voiced: true, brightness: 0.25, lungs: 0.0, lung_support: 0.0, vibrato_pulse: 0.0, softness: 0.0, natural: 0.0, cheeks: 0.0, falsetto: 0.0, growl: 0.0, strain: 0.0, raw: 0.0, inhale: 0.0, onset: 0.0, chest: 0.0 };
 
 /// Default (and minimum) pitch glide time constant while a score controls pitch (s).
 pub const SCORE_GLIDE: f64 = 0.03;
@@ -167,11 +173,15 @@ pub struct SourcePatch {
     pub raw: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub inhale: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub onset: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub chest: Option<f64>,
 }
 
 impl SourcePatch {
     /// Changes nothing (the `Default`, as a constant).
-    pub const NONE: SourcePatch = SourcePatch { f0: None, glide: None, pressure: None, breathiness: None, tension: None, fry: None, roughness: None, vibrato_depth: None, vibrato_rate: None, drift: None, voiced: None, brightness: None, lungs: None, lung_support: None, vibrato_pulse: None, softness: None, natural: None, cheeks: None, falsetto: None, growl: None, strain: None, raw: None, inhale: None };
+    pub const NONE: SourcePatch = SourcePatch { f0: None, glide: None, pressure: None, breathiness: None, tension: None, fry: None, roughness: None, vibrato_depth: None, vibrato_rate: None, drift: None, voiced: None, brightness: None, lungs: None, lung_support: None, vibrato_pulse: None, softness: None, natural: None, cheeks: None, falsetto: None, growl: None, strain: None, raw: None, inhale: None, onset: None, chest: None };
 
     pub fn f0(f0: f64) -> Self {
         SourcePatch { f0: Some(f0), ..Default::default() }
@@ -181,13 +191,13 @@ impl SourcePatch {
         macro_rules! set {
             ($($f:ident),*) => { $( if let Some(x) = self.$f { s.$f = x; } )* };
         }
-        set!(f0, glide, pressure, breathiness, tension, fry, roughness, vibrato_depth, vibrato_rate, drift, voiced, brightness, lungs, lung_support, vibrato_pulse, softness, natural, cheeks, falsetto, growl, strain, raw, inhale);
+        set!(f0, glide, pressure, breathiness, tension, fry, roughness, vibrato_depth, vibrato_rate, drift, voiced, brightness, lungs, lung_support, vibrato_pulse, softness, natural, cheeks, falsetto, growl, strain, raw, inhale, onset, chest);
     }
     pub fn merge(&mut self, o: &SourcePatch) {
         macro_rules! set {
             ($($f:ident),*) => { $( if o.$f.is_some() { self.$f = o.$f; } )* };
         }
-        set!(f0, glide, pressure, breathiness, tension, fry, roughness, vibrato_depth, vibrato_rate, drift, voiced, brightness, lungs, lung_support, vibrato_pulse, softness, natural, cheeks, falsetto, growl, strain, raw, inhale);
+        set!(f0, glide, pressure, breathiness, tension, fry, roughness, vibrato_depth, vibrato_rate, drift, voiced, brightness, lungs, lung_support, vibrato_pulse, softness, natural, cheeks, falsetto, growl, strain, raw, inhale, onset, chest);
     }
     pub fn from_source(s: &VoiceSource) -> Self {
         SourcePatch {
@@ -214,6 +224,8 @@ impl SourcePatch {
             strain: Some(s.strain),
             raw: Some(s.raw),
             inhale: Some(s.inhale),
+            onset: Some(s.onset),
+            chest: Some(s.chest),
         }
     }
 }
@@ -314,6 +326,8 @@ pub struct HumanVoice {
     gate_target: f64,
     /// time left (s) during which a release of the gate follows the score's own breath ramp
     score_breath_hold: f64,
+    /// Time from the start of an outbreath, capped once the onset has passed.
+    phrase_age: f64,
     p_lung: f64,
     /// lung pressure applied this sample, ramped toward `p_lung` across the control block
     p_lung_now: f64,
@@ -353,6 +367,8 @@ pub struct HumanVoice {
     /// the register the score sets (0 chest .. 1 head), smoothed over [`REGISTER_TAU`]
     register: f64,
     score_f0: Option<f64>,
+    /// Last control tick's rate multiplier, including when the base rate itself is zero.
+    vibrato_rate_scale: f64,
     lim_env: f64,
     lim_hold: i64,
     lim_hold_n: i64,
@@ -403,6 +419,22 @@ struct Living {
     left: f64,
     drawn: bool,
     waiting: bool,
+}
+
+impl Living {
+    // A source patch between control ticks changes the base, keeping the current performance.
+    fn extra_gap(&self, k2: f64) -> f64 {
+        (HOARSE_GAP * self.hoarse + LAX_GAP * self.down) * k2
+    }
+
+    fn aspiration(&self, base: f64, k: f64, inhale: f64) -> f64 {
+        let scale = base * (1.0 + HOARSE_NOISE * self.hoarse);
+        if self.inhaling == 0.0 {
+            return scale;
+        }
+        let inhale = clamp(inhale, 0.0, 1.0);
+        scale * (1.0 + (INHALE_NOISE * k * k * k * k * inhale * sqrt(inhale) - 1.0) * js_min(1.0, self.inhaling))
+    }
 }
 
 // ---- the lungs (`VoiceSource::lungs`)
@@ -583,13 +615,14 @@ impl HumanVoice {
         let m = oversample;
         let fs = fs_out * m as f64;
         let airway = HumanAirway::new(fs, body);
+        let seed = |id| crate::math::take_seed(id, body.take);
         let n_tract = airway.n_ph + airway.n_or;
         let mut v = HumanVoice {
             fs_out,
             m,
             fs,
             airway,
-            glottis: crate::sources::glottis::ParametricGlottis::new(fs),
+            glottis: crate::sources::glottis::ParametricGlottis::with_take(fs, body.take),
             artic: ArticulatorBank::new(),
             source: DEFAULT_SOURCE,
             dec: Decimator::new(m),
@@ -598,6 +631,7 @@ impl HumanVoice {
             gate: 0.0,
             gate_target: 0.0,
             score_breath_hold: 0.0,
+            phrase_age: 0.0,
             p_lung: 0.0,
             p_lung_now: 0.0,
             p_lung_step: 0.0,
@@ -629,6 +663,7 @@ impl HumanVoice {
             base_closure: 0.0,
             register: 0.0,
             score_f0: None,
+            vibrato_rate_scale: 1.0,
             lim_env: 0.0,
             lim_hold: 0,
             lim_hold_n: crate::math::js_round(0.025 * fs_out) as i64,
@@ -638,16 +673,16 @@ impl HumanVoice {
             bend_sm: 1.0,
             score_glide: SCORE_GLIDE,
             bend_glide: None,
-            breath_drift: Drift::new(fs / (64.0 * m as f64), 0.45, 6101),
+            breath_drift: Drift::new(fs / (64.0 * m as f64), 0.45, seed(6101)),
             breath_wander: 0.0,
             tract_drift: [
-                Drift::new(fs / (64.0 * m as f64), 0.55, 6203),
-                Drift::new(fs / (64.0 * m as f64), 0.62, 6301),
-                Drift::new(fs / (64.0 * m as f64), 0.48, 6421),
+                Drift::new(fs / (64.0 * m as f64), 0.55, seed(6203)),
+                Drift::new(fs / (64.0 * m as f64), 0.62, seed(6301)),
+                Drift::new(fs / (64.0 * m as f64), 0.48, seed(6421)),
             ],
             base_chink: 0.0,
             base_aspiration: 1.0,
-            live: Living { up: 0.0, down: 0.0, hoarse: 0.0, patches: Drift::new(fs / (64.0 * m as f64), 0.35, 6551), rng: crate::math::Rng::new(6673), start: 0.5, voiced: 0.0, crack: 0.0, rest: 0.0, inhaling: 0.0, depth: 0.0, left: 0.0, drawn: false, waiting: false },
+            live: Living { up: 0.0, down: 0.0, hoarse: 0.0, patches: Drift::new(fs / (64.0 * m as f64), 0.35, seed(6551)), rng: crate::math::Rng::new(seed(6673)), start: 0.5, voiced: 0.0, crack: 0.0, rest: 0.0, inhaling: 0.0, depth: 0.0, left: 0.0, drawn: false, waiting: false },
         };
         let x = v.artic.x;
         v.airway.apply(&x, 0.0);
@@ -728,7 +763,12 @@ impl HumanVoice {
         let gap = 0.008 + 0.03 * s.breathiness;
         // a singer's folds leave next to none of it, unless the voice is soft
         g.closed_gap = NAT_CLOSED_GAP * (1.0 - soft) * k2;
-        g.thick = clamp((body.fold_length - BODY_FEMALE.fold_length) / (1.0 - BODY_FEMALE.fold_length), 0.0, 1.0);
+        g.contact_strength = 1.0 - soft;
+        g.inverse_area_scale = 1.0 / k2;
+        // Length sets the vibrating area and pitch range. How firmly the
+        // edges meet follows their depth, even on a short, thick pair.
+        g.thick = clamp(1.0 - body.open_phase / BODY_FEMALE.open_phase, 0.0, 1.0);
+        g.thickness = body.thickness;
         if soft > 0.0 {
             g.chink = gap * (1.0 + 2.0 * soft) * k2;
             g.open_quotient = 0.78 - 0.36 * s.tension + body.open_phase + SOFT_OPEN_QUOTIENT * soft;
@@ -742,7 +782,7 @@ impl HumanVoice {
         g.natural = nat;
         self.airway.aspiration_scale *= 1.0 - NAT_LESS_ASPIRATION * nat;
         self.base_aspiration = self.airway.aspiration_scale;
-        self.airway.aspiration_scale *= 1.0 + HOARSE_NOISE * self.live.hoarse;
+        self.airway.aspiration_scale = self.live.aspiration(self.base_aspiration, body.scale, s.inhale);
         self.airway.natural = nat;
         g.growl = clamp(s.growl, 0.0, 1.0);
         // a singer at ease has loose cheeks: firm walls left the first formant ringing too long
@@ -752,6 +792,7 @@ impl HumanVoice {
             g.chink += FALSETTO_CHINK * falsetto * k2;
         }
         self.base_chink = g.chink;
+        g.chink += self.live.extra_gap(k2);
         self.airway.net.set_hf_loss(js_max(SOFT_HF_LOSS * soft, NAT_HF_LOSS * nat), HF_CORNER_HZ);
         self.airway.net.viscous_scale = 1.0 + HEAT_LOSS * nat;
         // Zhang 2016 (JASA 139, 1493, table II): closed quotient −0.0247 per degree of resting angle, in a 3D
@@ -773,7 +814,7 @@ impl HumanVoice {
         g.jitter = (0.0021 + 0.0245 * s.roughness) * (1.0 - NAT_LESS_JITTER * nat);
         g.shimmer = (0.02 + 0.22 * s.roughness) * (1.0 - NAT_LESS_SHIMMER * nat);
         g.diplophonia = if s.roughness > 0.5 { (s.roughness - 0.5) * 1.4 } else { 0.0 };
-        g.vibrato_rate = s.vibrato_rate;
+        g.vibrato_rate = s.vibrato_rate * self.vibrato_rate_scale;
         g.vibrato_pulse = clamp(s.vibrato_pulse, 0.0, 1.0);
         g.drift = s.drift;
         // while a score runs, the control step sets these: the score's vibrato, and the effort from
@@ -831,10 +872,13 @@ impl HumanVoice {
                 let y = net.step();
                 if self.dec.push(y) {
                     // output sample
-                    // Leave 6 dB for the new singer's swells before the peak
-                    // limiter. Otherwise it holds an open vowel at the ceiling
-                    // and attenuates the next, quieter syllable as well.
-                    let mut v = self.dec.value * self.output_gain * (1.0 - 0.5 * self.glottis.natural_mix());
+                    // At 9 cm water even 6 dB of headroom leaves a resonant
+                    // E5 /e/ pinned to the limiter. Recover another 3.9 dB:
+                    // 1.94 from the input, 1.96 from the available peak range.
+                    // Follow the smoothed source blend, never the note or vowel.
+                    let natural = self.glottis.natural_mix();
+                    let ceiling = 0.75 + 0.19 * natural;
+                    let mut v = self.dec.value * self.output_gain * (1.0 - 0.60 * natural);
                     // DC blocker
                     let hp = v - self.dc_x + self.dc_coef * self.dc_y;
                     self.dc_x = v;
@@ -852,26 +896,29 @@ impl HumanVoice {
                     } else {
                         self.lim_env *= self.lim_release;
                     }
-                    if self.lim_env > 0.75 {
-                        v *= 0.75 / self.lim_env;
+                    if self.lim_env > ceiling {
+                        v *= ceiling / self.lim_env;
                     }
                     let al = v.abs();
-                    if al > 0.85 {
-                        v = js_sign(v) * (0.85 + 0.15 * tanh((al - 0.85) / 0.15));
+                    if al > 0.95 {
+                        v = js_sign(v) * (0.95 + 0.05 * tanh((al - 0.95) / 0.05));
                     }
                     *o = v as f32;
                     self.out_acc += v * v;
                     self.out_count += 1;
                     // glottal scope at output rate
-                    self.scope_area[self.scope_pos] = a as f32;
-                    self.scope_flow[self.scope_pos] = net.u[gp] as f32;
+                    // Keep sample positions, not just ring indices: two long periods
+                    // can lap the ring and look like a much shorter interval.
+                    let slot = self.scope_pos % SCOPE_LEN;
+                    self.scope_area[slot] = a as f32;
+                    self.scope_flow[slot] = net.u[gp] as f32;
                     let ph = self.glottis.cycle_phase();
                     if ph < self.last_phase {
                         self.cycle_starts[self.cycle_idx & 7] = self.scope_pos;
                         self.cycle_idx += 1;
                     }
                     self.last_phase = ph;
-                    self.scope_pos = (self.scope_pos + 1) % SCOPE_LEN;
+                    self.scope_pos = self.scope_pos.wrapping_add(1);
                 }
                 // decimated RMS accumulation for the pressure visualisation
                 self.sub = self.sub.wrapping_add(1);
@@ -924,7 +971,8 @@ impl HumanVoice {
             gp.vibrato_depth = if vb.weight > 0.0 { (self.source.vibrato_depth * 0.05 + vb.value * vb.weight) / (0.05 + vb.weight) } else { self.source.vibrato_depth };
             // the vibrato's rate multiplier blends bounded: no gesture is exactly ×1
             let vr = b[ControlKey::VIBRATO_RATE.index()];
-            gp.vibrato_rate = if vr.weight > 0.0 { self.source.vibrato_rate * (1.0 + (js_max(0.0, vr.value) - 1.0) * js_min(1.0, vr.weight / 2.0)) } else { self.source.vibrato_rate };
+            self.vibrato_rate_scale = if vr.weight > 0.0 { 1.0 + (js_max(0.0, vr.value) - 1.0) * js_min(1.0, vr.weight / 2.0) } else { 1.0 };
+            gp.vibrato_rate = self.source.vibrato_rate * self.vibrato_rate_scale;
             // the register blends bounded, like the velum: no gesture is chest voice, exactly 0
             let rg = b[ControlKey::REGISTER.index()];
             register_goal = if rg.weight > 0.0 { clamp(rg.value, 0.0, 1.0) * js_min(1.0, rg.weight / 2.0) } else { 0.0 };
@@ -942,6 +990,7 @@ impl HumanVoice {
             self.artic.step(dt, None, 1.0);
             self.glottis.params.abduction = self.base_abduction;
             self.glottis.params.closure = self.base_closure;
+            self.vibrato_rate_scale = 1.0;
             self.glottis.params.vibrato_rate = self.source.vibrato_rate;
             self.score_f0 = None;
         }
@@ -968,7 +1017,8 @@ impl HumanVoice {
         // さ し つ じ 10-20 dB too loud over 2 kHz (hill-climb log).
         // A sealed stop still has no flow to generate noise.
         self.airway.steady_jet_scale = if nat > 0.0 && self.score_f0.is_some() {
-            let spread = self.glottis.params.abduction - self.base_abduction;
+            let g = &self.glottis.params;
+            let spread = (g.abduction - self.base_abduction) * crate::math::lerp(1.0, g.inverse_area_scale, self.glottis.natural_mix());
             let released = smoothstep(0.08, 0.22, spread) * (1.0 - self.glottis.voicing);
             1.0 + 0.5 * self.glottis.natural_mix() * released
         } else {
@@ -989,8 +1039,9 @@ impl HumanVoice {
         // into silence), including the moments just after its breath gesture has ended; the slow
         // release is for the performer's note-offs
         self.score_breath_hold = if breath_act > 0.0 { 0.15 } else { js_max(0.0, self.score_breath_hold - dt) };
+        let attack = self.begin_phrase(gate_goal, dt);
         let tau = if gate_goal > self.gate {
-            0.025
+            0.025 * (1.0 - 0.55 * attack)
         } else if self.score_breath_hold > 0.0 {
             0.02
         } else {
@@ -1042,6 +1093,13 @@ impl HumanVoice {
         });
         // the register glides (a leap across the break is a quick slide of the pulse's shape, not a
         // click); left alone at 0, so a voice that never sings head voice is untouched
+        // In mixed singing, carry some of the thicker edge up through
+        // the break while the air supports it. A diminuendo on the *same*
+        // high note lets it thin again. Falsetto and a crack still win.
+        if self.source.chest > 0.0 && register_goal > 0.0 {
+            let support = smoothstep(0.32, 0.72, self.glottis.params.effort);
+            register_goal *= 1.0 - 0.85 * clamp(self.source.chest, 0.0, 1.0) * support;
+        }
         let register_goal = js_max(register_goal, clamp(self.source.falsetto, 0.0, 1.0));
         let register_goal = if self.live.crack > 0.0 { js_max(register_goal, 0.9) } else { register_goal };
         if register_goal != 0.0 || self.register != 0.0 {
@@ -1056,6 +1114,16 @@ impl HumanVoice {
         // follows source.glide; pitch bend uses bend_glide if set, else 30 ms when scored and
         // source.glide otherwise
         let g = if self.score_f0.is_some() { js_max(SCORE_GLIDE, self.score_glide) } else { js_max(0.002, self.source.glide) };
+        // Set tension before phonation. Otherwise the glide from the idle
+        // pitch is heard as an unintended scoop (two semitones on A4).
+        // Allow four time constants in the first 30 ms of preparation.
+        // Fade back to normal before the folds sound, and honour long glides.
+        let g = if nat > 0.0 && self.score_f0.is_some() && g == SCORE_GLIDE {
+            let silent = 1.0 - smoothstep(0.0, 0.2, js_max(self.gate.abs(), self.glottis.voicing));
+            g * (1.0 - 0.75 * nat * silent)
+        } else {
+            g
+        };
         self.f0 *= pow(f0_target / self.f0, 1.0 - exp(-dt / g));
         let gb = match self.bend_glide {
             Some(b) => js_max(0.002, b),
@@ -1085,6 +1153,38 @@ impl HumanVoice {
         }
     }
 
+    /// Coordinate adduction with rising pressure. A soft onset exhales
+    /// briefly through a narrowing gap. A firm one holds the folds together
+    /// for the first few milliseconds and releases them into rising pressure.
+    /// The timing and aperture are model choices. Return the extra drive
+    /// for the pressure ramp. The score has already set this step's posture.
+    fn begin_phrase(&mut self, goal: f64, dt: f64) -> f64 {
+        const END: f64 = 0.090;
+        if self.gate < LUNG_OFF && goal < LUNG_OFF {
+            self.phrase_age = 0.0;
+            return 0.0;
+        }
+        let t = self.phrase_age;
+        self.phrase_age = js_min(END, t + dt);
+        if t >= END || self.source.onset == 0.0 || goal < LUNG_OFF || self.source.pressure <= 0.0 || !self.source.voiced {
+            return 0.0;
+        }
+        let g = &mut self.glottis.params;
+        let amount = clamp(self.source.onset, -1.0, 1.0);
+        if amount < 0.0 {
+            let k = self.airway.body.scale;
+            let gap = -amount * 0.23 * k * k * smoothstep(END, 0.012, t);
+            // Do not add the gap on top of an already open [s] or [h].
+            g.abduction = js_max(g.abduction, self.base_abduction + gap);
+            0.0
+        } else if g.abduction <= self.base_abduction {
+            g.closure = js_max(g.closure, 0.9 * amount * smoothstep(0.026, 0.009, t));
+            amount * smoothstep(END, 0.032, t)
+        } else {
+            0.0
+        }
+    }
+
     /// The air in the lungs now: 0 (residual volume) … 1 (vital capacity); 1 while `lungs` is off.
     pub fn lung_volume(&self) -> f64 {
         if self.source.lungs > 0.0 { self.lung_volume } else { 1.0 }
@@ -1096,6 +1196,9 @@ impl HumanVoice {
         self.lung_volume = LUNG_FULL;
         self.lung_acc = 0.0;
         self.lung_off = 0.0;
+        // No plan_breath countdown while the lungs are off. Let draw_breath ease
+        // the suction and the opening away even if we left Sing in mid-breath.
+        (self.live.left, self.live.drawn, self.live.waiting) = (0.0, false, false);
         None
     }
 
@@ -1135,7 +1238,9 @@ impl HumanVoice {
     fn living(&mut self, gate_goal: f64, dt: f64) -> f64 {
         let (raw, strain) = (clamp(self.source.raw, 0.0, 1.0), clamp(self.source.strain, 0.0, 1.0));
         let (low, high) = self.airway.body.range;
-        let note = crate::math::hz_to_midi(js_max(20.0, self.f0));
+        // Follow the bend as sung, including its glide, before vibrato or the
+        // pitch change caused by the extra pressure of the strain itself.
+        let note = crate::math::hz_to_midi(js_max(20.0, self.f0 * self.bend_sm));
         let up = strain * smoothstep(high - 1.0, high + STRAIN_REACH, note);
         let down = strain * smoothstep(low + 1.0, low - STRAIN_REACH, note);
         let l = &mut self.live;
@@ -1168,7 +1273,7 @@ impl HumanVoice {
         g.hoarse = l.hoarse;
         self.airway.aspiration_scale = self.base_aspiration * (1.0 + HOARSE_NOISE * l.hoarse);
         g.press = up - 0.6 * down;
-        g.chink = self.base_chink + (HOARSE_GAP * l.hoarse + LAX_GAP * down) * k2;
+        g.chink = self.base_chink + l.extra_gap(k2);
         1.0 + STRAIN_BREATH * (up - down) - HOARSE_BREATH * l.hoarse
     }
 
@@ -1194,8 +1299,12 @@ impl HumanVoice {
             (l.drawn, l.left) = (false, 0.0);
             return;
         }
+        if clamp(self.source.inhale, 0.0, 1.0) == 0.0 || self.score.size() == 0 {
+            l.left = 0.0;
+            return;
+        }
         l.left = js_max(0.0, l.left - dt);
-        if l.drawn || clamp(self.source.inhale, 0.0, 1.0) == 0.0 {
+        if l.drawn {
             return;
         }
         let Some(next) = self.score.next_breath(self.clock) else { return };
@@ -1223,10 +1332,9 @@ impl HumanVoice {
             l.inhaling = 0.0;
         }
         let k = self.airway.body.scale;
-        let inhale = clamp(self.source.inhale, 0.0, 1.0);
         self.p_lung -= INHALE_PRESSURE * CM_H2O * l.inhaling;
         self.glottis.params.abduction += INHALE_GAP * k * k * js_min(1.0, l.inhaling);
-        self.airway.aspiration_scale = self.base_aspiration * (1.0 + HOARSE_NOISE * l.hoarse) * (1.0 + (INHALE_NOISE * k * k * k * k * inhale * sqrt(inhale) - 1.0) * js_min(1.0, l.inhaling));
+        self.airway.aspiration_scale = l.aspiration(self.base_aspiration, k, self.source.inhale);
         self.airway.aspiration_hz = ASPIRATION_HZ + (INHALE_HZ - ASPIRATION_HZ) * js_min(1.0, l.inhaling);
     }
 
@@ -1300,22 +1408,41 @@ impl HumanVoice {
         out.pressure_rms.extend((0..n_t).map(|k| sqrt(self.rms_acc[k] / c) as f32));
         self.rms_acc.fill(0.0);
         self.rms_count = 0;
-        // phase-locked glottal scope: two most recent complete cycles
-        let mut start = (self.scope_pos + SCOPE_LEN - 1024) % SCOPE_LEN;
-        let mut len = 1024usize;
-        if self.cycle_idx >= 3 && self.glottis.voicing > 0.2 {
-            let c2 = self.cycle_starts[(self.cycle_idx - 3) & 7];
-            let c0 = self.cycle_starts[(self.cycle_idx - 1) & 7];
-            let span = (c0 + SCOPE_LEN - c2) % SCOPE_LEN;
-            if span > 8 && span < SCOPE_LEN / 2 {
-                start = c2;
-                len = span;
+        // Show the latest two complete cycles. At high device rates a bass
+        // note may only fit once: replay that period twice at the same scale.
+        let mut start = self.scope_pos.wrapping_sub(1024);
+        let mut len = 1024;
+        let mut repeat = false;
+        if self.cycle_idx >= 2 && self.glottis.voicing > 0.2 {
+            let end = self.cycle_starts[(self.cycle_idx - 1) & 7];
+            for cycles in [2, 1] {
+                if self.cycle_idx <= cycles {
+                    continue;
+                }
+                let from = self.cycle_starts[(self.cycle_idx - 1 - cycles) & 7];
+                let span = end.wrapping_sub(from);
+                // With one cycle, its oldest samples can be replaced by
+                // the current cycle only while its start is still present.
+                let oldest = if cycles == 1 { end } else { from };
+                if span > 8 && span <= SCOPE_LEN && self.scope_pos.wrapping_sub(oldest) <= SCOPE_LEN {
+                    start = from;
+                    len = span;
+                    repeat = cycles == 1;
+                    break;
+                }
             }
         }
         out.glottal_area.clear();
         out.glottal_flow.clear();
         for i in 0..SCOPE_POINTS {
-            let idx = (start + (i * len) / SCOPE_POINTS) % SCOPE_LEN;
+            let phase = if repeat { (2 * i) % SCOPE_POINTS } else { i };
+            let mut sample = start.wrapping_add(phase * len / SCOPE_POINTS);
+            // If the current cycle overwrote part of the previous one, use
+            // the new sample at the same phase, keeping area and flow paired.
+            if self.scope_pos.wrapping_sub(sample) > SCOPE_LEN {
+                sample = sample.wrapping_add(len);
+            }
+            let idx = sample % SCOPE_LEN;
             out.glottal_area.push(self.scope_area[idx]);
             out.glottal_flow.push(self.scope_flow[idx]);
         }

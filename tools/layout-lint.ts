@@ -446,6 +446,14 @@ async function main() {
       await mode(m);
       await check(`${m} (running)`);
       await pages(`${m} (running)`);
+      // Person has a separate set of pages. Sing also offers Range and Life.
+      if (!plugin && (m === "play" || m === "sing")) {
+        const person = page.locator(".s-voice").getByRole("button", { name: "Person", exact: true });
+        await person.click();
+        await check(`${m}, Person`);
+        await pages(`${m}, Person`);
+        await person.click();
+      }
       if (m === "play") {
         // the 3D face lays its readouts out on its own
         await page.locator(".view-toggles .toggle", { hasText: "3D" }).click();

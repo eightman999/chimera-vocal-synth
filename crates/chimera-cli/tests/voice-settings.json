@@ -1,0 +1,33 @@
+{
+  "voice": "mezzo",
+  "body": {
+    "female": 0.85,
+    "child": 0,
+    "size": 0.98,
+    "throat": 1.03,
+    "folds": 0.95,
+    "sinuses": 0.2,
+    "low": 47,
+    "high": 72,
+    "thickness": 1.08,
+    "tube": 0.97,
+    "fossa": 1.12,
+    "take": 14
+  },
+  "source": {
+    "pressure": 8.3,
+    "tension": 0.55,
+    "breathiness": 0.21,
+    "brightness": 0.3,
+    "roughness": 0.16,
+    "fry": 0,
+    "cheeks": 0.24,
+    "falsetto": 0,
+    "growl": 0,
+    "onset": -0.2,
+    "chest": 0.4
+  },
+  "strain": 0.4,
+  "raw": 0.18,
+  "inhale": 0.1
+}

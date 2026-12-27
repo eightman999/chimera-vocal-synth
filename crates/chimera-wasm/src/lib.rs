@@ -7,7 +7,7 @@
 //! object's lifetime; JavaScript must still re-create its typed-array views whenever
 //! `memory.buffer` changes (memory growth detaches them), and copy telemetry before the next call.
 //!
-//! # Gesture records (layout version 6, [`GESTURE_RECORD`] = 296 bytes, little-endian)
+//! # Gesture records (layout version 9, [`GESTURE_RECORD`] = 296 bytes, little-endian)
 //! | offset | type        | field |
 //! |-------:|-------------|-------|
 //! | 0      | f64         | t0 |
@@ -56,7 +56,8 @@ pub const STEP_RECORD: usize = 48;
 /// 6: vibratoScale after the label and padding (296-byte gesture records).
 /// 7: cheeks, falsetto and growl in the source values.
 /// 8: strain, raw and inhale in the source values, low and high in `engine_set_body`.
-pub const LAYOUT_VERSION: u32 = 8;
+/// 9: thickness, tube, fossa and take in `engine_set_body`, onset and chest in the source values.
+pub const LAYOUT_VERSION: u32 = 9;
 /// Largest `engine_render` request (frames).
 pub const MAX_RENDER: usize = 4096;
 
@@ -271,7 +272,7 @@ pub unsafe extern "C" fn engine_set_artic(h: *mut Handle, tip_free: u32) {
 
 /// Source values in the value area, in this order (NaN: unchanged): f0, glide, pressure,
 /// breathiness, tension, fry, roughness, vibratoDepth, vibratoRate, drift, voiced (0/1), brightness,
-/// lungs, lungSupport, vibratoPulse, natural, cheeks, falsetto, growl, strain, raw, inhale.
+/// lungs, lungSupport, vibratoPulse, natural, cheeks, falsetto, growl, strain, raw, inhale, onset, chest.
 ///
 /// # Safety
 /// `h` must be a live handle.
@@ -303,6 +304,8 @@ pub unsafe extern "C" fn engine_set_source(h: *mut Handle) {
         strain: opt(v[19]),
         raw: opt(v[20]),
         inhale: opt(v[21]),
+        onset: opt(v[22]),
+        chest: opt(v[23]),
     };
     h.engine.set_source(&p);
 }
@@ -321,9 +324,9 @@ pub unsafe extern "C" fn engine_set_gate(h: *mut Handle, level: f64) {
 /// # Safety
 /// `h` must be a live handle.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn engine_set_body(h: *mut Handle, female: f64, child: f64, size: f64, throat: f64, folds: f64, sinuses: f64, low: f64, high: f64) {
+pub unsafe extern "C" fn engine_set_body(h: *mut Handle, female: f64, child: f64, size: f64, throat: f64, folds: f64, sinuses: f64, low: f64, high: f64, thickness: f64, tube: f64, fossa: f64, take: f64) {
     let h = handle!(h);
-    h.engine.set_body(BodyMix::new(female, child).with_traits(BodyTraits { size, throat, folds, sinuses, low, high }));
+    h.engine.set_body(BodyMix::new(female, child).with_traits(BodyTraits { size, throat, folds, sinuses, low, high, thickness, tube, fossa, take }));
     h.engine.telemetry(&mut h.tele); // resize the telemetry buffers for the new voice
 }
 

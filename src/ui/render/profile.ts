@@ -102,6 +102,8 @@ export function buildProfile(model: VoiceModel, f: HumanFrame, a: HumanArtic): P
   const P = (x: number, y: number) => t.P(x, y);
   const J = jawFn(model, a);
   const k = t.scale;
+  const foldHeight = k * model.bodyParams.thickness;
+  const foldBase = f.glottis.y + 0.05 * model.bodyParams.thickness;
   const lar = a.larynx * k;
   const B = bodyPoint(model);
   const ulOut = f.upperLip.slice(7); // edge → nose
@@ -170,8 +172,8 @@ export function buildProfile(model: VoiceModel, f: HumanFrame, a: HumanArtic): P
     glottisWall: [wallAtGlottis, f.outer.find((p) => p.y > g.y) ?? wallAtGlottis],
     fibres,
     folds: [
-      [{ x: g.x - 0.62 * k, y: g.y + 0.05 }, { x: g.x - 0.1, y: g.y + 0.12 * k }, { x: g.x - 0.62 * k, y: g.y + 0.32 * k }, { x: g.x - 0.62 * k, y: g.y + 0.05 }],
-      [{ x: g.x + 0.72 * k, y: g.y + 0.05 }, { x: g.x + 0.12, y: g.y + 0.12 * k }, { x: g.x + 0.72 * k, y: g.y + 0.32 * k }, { x: g.x + 0.72 * k, y: g.y + 0.05 }],
+      [{ x: g.x - 0.62 * k, y: foldBase }, { x: g.x - 0.1, y: g.y + 0.12 * foldHeight }, { x: g.x - 0.62 * k, y: g.y + 0.32 * foldHeight }, { x: g.x - 0.62 * k, y: foldBase }],
+      [{ x: g.x + 0.72 * k, y: foldBase }, { x: g.x + 0.12, y: g.y + 0.12 * foldHeight }, { x: g.x + 0.72 * k, y: g.y + 0.32 * foldHeight }, { x: g.x + 0.72 * k, y: foldBase }],
     ],
     lowerTeeth: [...f.lowerTeeth, J(6.8, 6.0), J(6.4, 6.2), f.lowerTeeth[0]],
   };

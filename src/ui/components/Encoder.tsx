@@ -4,6 +4,8 @@ import { SLOTS } from "../colors.ts";
 
 export interface EncoderSpec {
   label: string;
+  /** What to listen for as the dial turns. */
+  help?: string;
   value: number;
   min: number;
   max: number;
@@ -44,7 +46,7 @@ export function Encoder(props: EncoderSpec & { slot: number }) {
   const [x0, y0] = at(0, 30), [x1, y1] = at(pos, 30), [px, py] = at(pos, 23);
   const arc = pos > 0.002 ? `M${x0.toFixed(2)} ${y0.toFixed(2)}A30 30 0 ${pos * 270 > 180 ? 1 : 0} 1 ${x1.toFixed(2)} ${y1.toFixed(2)}` : "";
   return (
-    <div className="encoder" style={{ "--slot": color } as React.CSSProperties}>
+    <div className="encoder" title={props.help} style={{ "--slot": color } as React.CSSProperties}>
       <label className="enc-label" htmlFor={id}>
         {label}
       </label>
@@ -88,6 +90,7 @@ export function Encoder(props: EncoderSpec & { slot: number }) {
           id={id}
           className="enc-input"
           type="range"
+          aria-description={props.help}
           {...(step && !log
             ? { min, max, step, value, onChange: (e: React.ChangeEvent<HTMLInputElement>) => onChange(Number(e.target.value)) }
             : { min: 0, max: 1000, step: 1, value: Math.round(pos * 1000), onChange: (e: React.ChangeEvent<HTMLInputElement>) => onChange(fromPos(Number(e.target.value) / 1000)) })}

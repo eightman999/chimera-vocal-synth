@@ -1,0 +1,13 @@
+{
+  "name": "singer-controls",
+  "fsOut": 48000,
+  "samples": 24000,
+  "body": {"female": 0.37, "child": 0, "folds": 1.1, "thickness": 1.14, "tube": 0.92, "fossa": 1.17, "take": 23},
+  "ops": [
+    {"at": 0, "op": "source", "values": {"natural": 1, "pressure": 9.5, "onset": -0.8, "chest": 0.67, "f0": 350, "raw": 0.32}},
+    {"at": 0, "op": "schedule", "offset": 0, "gestures": [
+      {"t0": 0.04, "t1": 0.39, "rampIn": 0.025, "rampOut": 0.05, "strength": 2, "targets": {"breath": 1, "f0": 350, "register": 0.76}}
+    ]},
+    {"at": 13337, "op": "source", "values": {"pressure": 5}}
+  ]
+}

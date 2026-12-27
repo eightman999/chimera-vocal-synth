@@ -4,16 +4,8 @@
  * for everything that is not real time (planning, G2P, geometry, catalogues).
  * `initChimera()` must resolve before anything calls into the engine (main.tsx awaits it).
  */
-type Fn = (...a: number[]) => number;
-export interface ChimeraExports {
-  memory: WebAssembly.Memory;
-  chimera_alloc: Fn;
-  chimera_free: Fn;
-  chimera_call: Fn;
-  chimera_result_ptr: Fn;
-  chimera_result_len: Fn;
-  [name: string]: Fn | WebAssembly.Memory;
-}
+import { jsonCall, type ChimeraExports } from "./jsonCall.ts";
+export type { ChimeraExports } from "./jsonCall.ts";
 
 let module: WebAssembly.Module | null = null;
 let exports: ChimeraExports | null = null;
@@ -54,19 +46,27 @@ function x(): ChimeraExports {
   return exports;
 }
 
-const enc = new TextEncoder();
-const dec = new TextDecoder();
-
-/** Call the engine's JSON interface (crates/chimera-wasm/src/api.rs); throws on an engine error. */
-export function call<T>(fn: string, args: Record<string, unknown> = {}): T {
+/** A dictionary is much larger than a planning request. Pass it as one
+ * UTF-8 buffer, keeping the JSON call for previously built engines. */
+export function loadEnglishDictionary(data: string | Uint8Array): void {
   const e = x();
-  const bytes = enc.encode(JSON.stringify({ fn, ...args }));
+  const load = e.chimera_load_english;
+  if (typeof load !== "function") {
+    const text = typeof data === "string" ? data : new TextDecoder().decode(data);
+    jsonCall(e, "g2pLoad", { text });
+    return;
+  }
+  const bytes = typeof data === "string" ? new TextEncoder().encode(data) : data;
   const p = e.chimera_alloc(bytes.length);
-  new Uint8Array(e.memory.buffer, p, bytes.length).set(bytes);
-  const status = e.chimera_call(p, bytes.length);
-  e.chimera_free(p, bytes.length);
-  const out = dec.decode(new Uint8Array(e.memory.buffer, e.chimera_result_ptr(), e.chimera_result_len()));
-  const v = JSON.parse(out);
-  if (status !== 0) throw new Error(`engine ${fn}: ${v.error}`);
-  return v as T;
+  try {
+    new Uint8Array(e.memory.buffer, p, bytes.length).set(bytes);
+    if (load(p, bytes.length) !== 0) throw new Error("Invalid dictionary encoding");
+  } finally {
+    e.chimera_free(p, bytes.length);
+  }
+}
+
+/** The main thread's instance. A fitting worker owns a separate instance. */
+export function call<T>(fn: string, args: Record<string, unknown> = {}): T {
+  return jsonCall<T>(x(), fn, args);
 }

@@ -14,6 +14,7 @@ const MALE = { female: 0, child: 0 };
 
 await initEngine();
 const { activation } = await import("../src/wasm/engine.ts");
+const { AudioEngine } = await import("../src/audio/AudioEngine.ts");
 const midiToHz = (m: number) => 440 * Math.pow(2, (m - 69) / 12);
 
 const FS = 48000;
@@ -82,6 +83,31 @@ const median = (xs: number[]) => [...xs].sort((a, b) => a - b)[Math.floor(xs.len
 const cents = (f: number, midi: number) => 1200 * Math.log2(f / midiToHz(midi));
 
 describe("Sing mode, live keys", () => {
+  test("a vowel held across keys approaches the break in the direction of the glide", () => {
+    const before = useSing.getState();
+    const glide = (first: number) => {
+      voice = new WasmVoice(FS);
+      useSing.getState().setLyrics("あ -");
+      singNoteOn(first, 90, MALE);
+      run(0.12);
+      singNoteOn(62, 90, MALE);
+      const value = voice.score().flatMap((g) => g.targets.register ?? []).at(-1);
+      singNoteOff(first, MALE);
+      singNoteOff(62, MALE);
+      stopSinging();
+      return value;
+    };
+    try {
+      before.setStyle("solo");
+      before.setRegister(1);
+      expect(glide(57)).toBeLessThan(0.4);
+      expect(glide(69)).toBeGreaterThan(0.6);
+    } finally {
+      stopSinging();
+      useSing.setState(before);
+    }
+  });
+
   test("changing depth from zero keeps the singer's vibrato shape on held notes and tunes", async () => {
     const { lyricsToSyllables, planSong, planNoteOn, planMelisma } = await import("../src/wasm/engine.ts");
     const [syl] = lyricsToSyllables("あ");
@@ -396,7 +422,167 @@ describe("Sing mode, live keys", () => {
   });
 });
 
+test("the first note gets the chosen voice even before the next animation frame", async () => {
+  // Save the real transport above, before installing the stand-in for the UI.
+  const audio = new AudioEngine();
+  const sent: unknown[] = [];
+  Object.assign(audio, { node: { port: { postMessage: (m: unknown) => sent.push(m) } } });
+  audio.setSource({ onset: -1, chest: 0.65 });
+  audio.setSource({ onset: 1 });
+  audio.setArtic({ jaw: 0.3 }, true);
+  audio.scheduleGestures([]);
+  expect(sent).toEqual([
+    { type: "artic", values: { jaw: 0.3 }, tipFree: true },
+    { type: "source", values: { onset: 1, chest: 0.65 } },
+    expect.objectContaining({ type: "schedule", replace: false }),
+  ]);
+  sent.length = 0;
+  audio.setSource({ f0: 150 });
+  audio.setBody(MALE);
+  audio.setSource({ natural: 1 });
+  audio.schedule({ gestures: [], segments: [], end: 0 });
+  audio.setSource({ f0: 220 });
+  audio.gate(1);
+  // A later dial turn still reaches the next frame, without resending earlier values.
+  audio.setSource({ pressure: 7 });
+  await Bun.sleep(35);
+  expect(sent).toEqual([
+    { type: "source", values: { f0: 150 } },
+    { type: "body", body: MALE },
+    { type: "source", values: { natural: 1 } },
+    expect.objectContaining({ type: "schedule", replace: true }),
+    { type: "source", values: { f0: 220 } },
+    { type: "gate", level: 1 },
+    { type: "source", values: { pressure: 7 } },
+  ]);
+});
+
+describe("playing immediately after turning a build dial", () => {
+  test("Play keeps the key's pitch when the build timer would have fired", async () => {
+    const { useStore } = await import("../src/ui/store.ts");
+    const before = useStore.getState();
+    const events: string[] = [];
+    engineStub.setBody = () => events.push("body");
+    engineStub.setSource = () => events.push("pitch");
+    try {
+      useStore.setState({ started: true, mode: "play", body: MALE, heldNotes: [] });
+      before.setBuild({ tube: 1.1 });
+      void before.start();
+      before.noteOn(60);
+      await Bun.sleep(300);
+      expect(events).toEqual(["body", "pitch"]);
+      expect(useStore.getState().source.f0).toBeCloseTo(midiToHz(60));
+    } finally {
+      before.noteOff(60);
+      delete engineStub.setBody;
+      delete engineStub.setSource;
+      useStore.setState(before);
+    }
+  });
+
+  test("a pending Take is in the voice before the key and never cuts it off", async () => {
+    const { useStore } = await import("../src/ui/store.ts");
+    const st = useStore.getState;
+    const before = st();
+    const old = useSing.getState();
+    voice = new WasmVoice(FS);
+    const sent: string[] = [];
+    engineStub.setBody = (b: { take: number }) => sent.push("take " + b.take);
+    engineStub.scheduleGestures = (gs: Gesture[]) => {
+      sent.push("note");
+      fakeEngine.scheduleGestures(gs);
+    };
+    try {
+      useStore.setState({ started: true, mode: "sing", body: MALE });
+      useSing.getState().setLyrics("あ い");
+      st().setBuild({ take: 23 });
+      st().setBuild({ take: 24 });
+      st().noteOn(60);
+      // Moving less than one step, or pushing a dial past its stop, sends the same
+      // setting. Neither an explicit Take nor an implicit default should cut off a key.
+      st().setBuild({ take: 24 });
+      st().setBuild({ thickness: 1 });
+      await Bun.sleep(300);
+      expect(sent).toEqual(["take 24", "note"]);
+      expect(useSing.getState().cursor).toBe(1);
+      expect(useSing.getState().playing).toBeNull();
+      run(0.2);
+      expect(breathNow()).toBeGreaterThan(0.5);
+    } finally {
+      st().noteOff(60);
+      stopSinging();
+      delete engineStub.setBody;
+      engineStub.scheduleGestures = fakeEngine.scheduleGestures;
+      useStore.setState(before);
+      useSing.setState(old);
+    }
+  });
+
+  test("the tune and its recording own the new body before waiting for audio", async () => {
+    const { commitBuild, useStore } = await import("../src/ui/store.ts");
+    const before = useStore.getState();
+    const old = useSing.getState();
+    const events: string[] = [];
+    engineStub.setBody = () => events.push("body");
+    voice = new WasmVoice(FS);
+    try {
+      useStore.setState({ started: true, mode: "sing", body: MALE });
+      useSing.getState().setLang("tr");
+      useSing.getState().setLyrics("a");
+      before.setBuild({ thickness: 1.2 });
+      const started = await playTune("dreamy", commitBuild(), async () => {
+        events.push("ready");
+        await Bun.sleep(300);
+      }, { onStart: () => events.push("start"), onStop: () => events.push("stop") });
+      expect(started).toBe(true);
+      expect(events).toEqual(["body", "ready", "start"]);
+      stopSinging();
+      expect(events).toEqual(["body", "ready", "start", "stop"]);
+    } finally {
+      stopSinging();
+      delete engineStub.setBody;
+      useStore.setState(before);
+      useSing.setState(old);
+    }
+  });
+});
+
 describe("keys pressed before the audio has started", () => {
+  test("the latest of a held key and a tune wins during audio startup", async () => {
+    const { useStore, commitBuild } = await import("../src/ui/store.ts");
+    const before = useStore.getState();
+    const old = useSing.getState();
+    voice = new WasmVoice(FS);
+    try {
+      old.setLang("tr");
+      old.setLyrics("a e");
+      for (const keyFirst of [true, false]) {
+        useStore.setState({ started: false, mode: "sing", body: MALE, heldNotes: [] });
+        old.setCursor(0);
+        const key = () => {
+          void before.start();
+          before.noteOn(60);
+        };
+        if (keyFirst) key();
+        const tune = playTune("dreamy", commitBuild(), async () => {
+          await before.start();
+          if (!useStore.getState().started) throw new Error("no audio");
+        });
+        if (!keyFirst) key();
+        startAudio();
+        expect(await tune).toBe(keyFirst);
+        expect(useSing.getState().cursor).toBe(keyFirst ? 0 : 1);
+        before.noteOff(60);
+        stopSinging();
+      }
+    } finally {
+      before.noteOff(60);
+      stopSinging();
+      useStore.setState(before);
+      useSing.setState(old);
+    }
+  });
+
   test("only the press still down sings, once, and not after the body changed", async () => {
     const { useStore } = await import("../src/ui/store.ts");
     voice = new WasmVoice(FS);
@@ -407,6 +593,8 @@ describe("keys pressed before the audio has started", () => {
     const sg = engineStub.scheduleGestures as typeof fakeEngine.scheduleGestures;
     engineStub.scheduleGestures = (gs: Gesture[], lead?: number) => (scheduled++, sg(gs, lead));
     const st = useStore.getState();
+    // The pending build must commit before the first press waits on audio.
+    st.setBuild({ take: 12 });
     // press, release and press again while audio starts: one note, one syllable
     st.noteOn(50);
     st.noteOff(50);
@@ -430,6 +618,18 @@ describe("keys pressed before the audio has started", () => {
     await new Promise((r) => setTimeout(r, 0));
     expect(scheduled).toBe(0);
     expect(useSing.getState().cursor).toBe(before);
+
+    // Turning a dial after pressing also invalidates the old press, even if
+    // audio starts before the dial's timer fires.
+    useStore.setState({ started: false });
+    st.noteOn(53);
+    st.setBuild({ take: 13 });
+    startAudio();
+    await st.start();
+    expect(scheduled).toBe(0);
+    st.noteOff(52);
+    st.noteOff(53);
+    st.setBody(MALE);
     engineStub.scheduleGestures = sg;
   });
 });
@@ -469,10 +669,14 @@ describe("settings that belong to one tab stay in it", () => {
       expect(sing().kobushi).toBeGreaterThan(0);
       sing().setNatural(0.37);
       expect(sent.source.at(-1)?.natural).toBe(0.37);
+      expect(sing()).toMatchObject({ onset: 0, chest: 0, inhale: 0 });
+      sing().setOnset(-0.6);
+      sing().setChest(0.7);
+      expect(sent.source.at(-1)).toMatchObject({ onset: -0.6, chest: 0.7 });
       st().setMode("speak");
-      expect(sent.source.at(-1)).toMatchObject({ natural: 0, lungSupport: 0, vibratoPulse: 0 });
+      expect(sent.source.at(-1)).toMatchObject({ natural: 0, lungSupport: 0, vibratoPulse: 0, onset: 0, chest: 0 });
       st().setMode("sing");
-      expect(sent.source.at(-1)?.natural).toBe(0.37);
+      expect(sent.source.at(-1)).toMatchObject({ natural: 0.37, onset: -0.6, chest: 0.7 });
       sing().setStyle("speech");
       expect(sing()).toMatchObject({ natural: 0, support: 0, kobushi: 0, vibratoShape: 0 });
       expect(sent.source.at(-1)?.natural).toBe(0);

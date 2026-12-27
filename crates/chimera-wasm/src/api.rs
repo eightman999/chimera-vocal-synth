@@ -272,6 +272,21 @@ pub(crate) fn set_result(out: Res) -> u32 {
     code
 }
 
+/// Load the English dictionary without wrapping several MiB of UTF-8 in
+/// JSON. The index owns its text before returning. Invalid UTF-8 returns
+/// 1 and leaves the previous dictionary intact.
+///
+/// # Safety
+/// `ptr..ptr+len` must be readable (a buffer from `chimera_alloc`). The
+/// caller retains the buffer and frees it with `chimera_free`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn chimera_load_english(ptr: *const u8, len: usize) -> u32 {
+    let bytes = unsafe { core::slice::from_raw_parts(ptr, len) };
+    let Ok(text) = std::str::from_utf8(bytes) else { return 1 };
+    STATE.with(|s| s.borrow_mut().g2p.load_dict(text));
+    0
+}
+
 /// Run one JSON call (see the module docs). Returns 0 on success, 1 if the result is an error.
 ///
 /// # Safety

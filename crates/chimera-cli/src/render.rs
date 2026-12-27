@@ -3,7 +3,7 @@
 use crate::js::{fixed, num, pad_end, pad_start};
 use crate::{Ctx, FS, arg, body, body_mix, peak, repo_path, wav_name};
 use chimera::analysis::lpc::{FormantOpts, estimate_formants};
-use chimera::anatomy::human::{ArticKey, BodyMix, N_ARTIC};
+use chimera::anatomy::human::{ArticKey, BodyMix, BodyTraits, N_ARTIC};
 use chimera::analysis::pitch::{YinOpts, yin_pitch};
 use chimera::control::beat_player::BeatPlayer;
 use chimera::control::score::Gesture;
@@ -611,12 +611,78 @@ fn source_patch(j: Option<&serde_json::Value>) -> Result<SourcePatch, String> {
     serde_json::from_value(j.clone()).map_err(|e| format!("source: {e}"))
 }
 
+/// Only the controls written by Sing's Save voice (src/ui/voiceSettings.ts).
+/// Even when given a whole second score, keep the original part's notes, pitch,
+/// style and vibrato. The optional type identifies the starting preset in the UI.
+fn saved_voice(text: &str) -> Result<(BodyMix, SourcePatch), String> {
+    use serde_json::Value;
+    let j: Value = serde_json::from_str(text).map_err(|e| e.to_string())?;
+    if let Some(name) = j.get("voice") {
+        if name.as_str().and_then(voice_type).is_none() {
+            return Err("unknown voice type".into());
+        }
+    }
+    let field = |obj: &Value, key: &str, min: f64, max: f64| {
+        obj[key].as_f64().filter(|x| (min..=max).contains(x))
+            .ok_or_else(|| format!("expected {key} in {min}..={max}"))
+    };
+    let b = &j["body"];
+    let note = |key: &str, min: f64, max: f64| -> Result<f64, String> {
+        if b.get(key).is_none() { return Ok(0.0); }
+        let x = field(b, key, 0.0, max)?;
+        if x.fract() != 0.0 || (x > 0.0 && x < min) { return Err(format!("invalid {key}")); }
+        Ok(x)
+    };
+    let low = note("low", 28.0, 84.0)?;
+    let high = note("high", 33.0, 96.0)?;
+    if low != 0.0 && high != 0.0 && high < low + 5.0 {
+        return Err("the high note must be at least five semitones above the low note".into());
+    }
+    let take = field(b, "take", 0.0, 99.0)?;
+    if take.fract() != 0.0 { return Err("take must be an integer".into()); }
+    let body = BodyMix {
+        female: field(b, "female", 0.0, 1.0)?,
+        child: field(b, "child", 0.0, 1.0)?,
+        traits: BodyTraits {
+            size: field(b, "size", 0.8, 1.2)?,
+            throat: field(b, "throat", 0.8, 1.25)?,
+            folds: field(b, "folds", 0.6, 1.5)?,
+            thickness: field(b, "thickness", 0.7, 1.3)?,
+            tube: field(b, "tube", 0.85, 1.15)?,
+            fossa: field(b, "fossa", 0.8, 1.2)?,
+            sinuses: field(b, "sinuses", 0.0, 1.0)?,
+            low, high, take,
+        },
+    };
+    let s = &j["source"];
+    let unit = |key: &str| field(s, key, 0.0, 1.0).map(Some);
+    let source = SourcePatch {
+        pressure: Some(field(s, "pressure", 2.0, 22.0)?),
+        tension: unit("tension")?,
+        breathiness: unit("breathiness")?,
+        brightness: unit("brightness")?,
+        roughness: unit("roughness")?,
+        fry: unit("fry")?,
+        cheeks: unit("cheeks")?,
+        falsetto: unit("falsetto")?,
+        growl: unit("growl")?,
+        onset: Some(field(s, "onset", -1.0, 1.0)?),
+        chest: unit("chest")?,
+        strain: Some(field(&j, "strain", 0.0, 1.0)?),
+        raw: Some(field(&j, "raw", 0.0, 1.0)?),
+        inhale: Some(field(&j, "inhale", 0.0, 1.0)?),
+        ..SourcePatch::NONE
+    };
+    Ok((body, source))
+}
+
 /// A melody from a JSON file: `{"bpm", "lyrics", "notes": [[midi, beats], ...], "preset"?, "natural"?, "vibrato"?, "support"?, "gain"?, "openness"?, "style"?, "posture"?, "nasal"?, "meter"?, "upbeat"?, "accent"?, "kobushi"?, "shakuri"?, "fall"?, "vibratoLate"?, "register"?, "pitchAdapt"?, "lungs"?, "catchBreath"?, "vibratoPulse"?, "vibratoShape"?, "softness"?, "voice"?, "body"?, "source"?}`.
 /// `"voice"` starts from a voice type (`voice::types`: "bass", "boysoprano", …): its build, its
 /// source, its vibrato and its preset. `"body"` is a `BodyMix`, a name or `{"female", "child",
-/// "size", "throat", "folds", "sinuses", "low", "high"}` (the last two the notes, MIDI, this person sings with ease); without it, the body on the command line or the voice
+/// "size", "throat", "folds", "sinuses", "thickness", "tube", "fossa", "take", "low", "high"}`
+/// (the last two the notes, MIDI, this person sings with ease); without it, the body on the command line or the voice
 /// type's. `"source"` is a `SourcePatch` over all of these: any of the voice's own parameters
-/// (`"pressure"`, `"tension"`, `"breathiness"`, `"cheeks"`, `"falsetto"`, `"growl"`, …).
+/// (`"pressure"`, `"tension"`, `"breathiness"`, `"cheeks"`, `"falsetto"`, `"growl"`, `"onset"` −1..1, `"chest"` 0..1, …).
 /// `"preset"` selects the same starting controls as Sing ("solo", "opera", "sacred", "choral",
 /// "classical", "pop", "kayo", "enka", "anime", "speech"), including the style and a 4-beat
 /// meter. Explicit controls override these, including zeros. Without a preset the defaults below
@@ -647,7 +713,7 @@ fn source_patch(j: Option<&serde_json::Value>) -> Result<SourcePatch, String> {
 /// flattens what the pressure does to its level, so a render that compares dynamics wants headroom (0.5).
 /// One lyric syllable per sounding note; a note with midi <= 0 is a rest, which splits the
 /// melody into phrases planned separately on one voice.
-/// `render notes <in.json> <out> [body] [--artic tracks.json] [--tele voice.tele]`: `--artic` also
+/// `render notes <in.json> <out> [body] [--voice-file person.json] [--artic tracks.json] [--tele voice.tele]`: `--artic` also
 /// writes the articulators over time (`{"rate", "body", "keys", "frames"}`), to animate a face in
 /// sync; `--tele` writes the voice's whole telemetry over time (see `TeleRecorder`), which the
 /// app's duet page replays on a 3D head. The melody file may give `"syllables"` (IPA
@@ -656,10 +722,16 @@ fn source_patch(j: Option<&serde_json::Value>) -> Result<SourcePatch, String> {
 pub fn notes(ctx: &Ctx, a: &[String]) -> Result<(), String> {
     let mut artic_out: Option<String> = None;
     let mut tele_out: Option<String> = None;
+    let mut person = None;
     let mut rest = Vec::new();
     let mut it = a.iter();
     while let Some(x) = it.next() {
-        if x == "--artic" {
+        if x == "--voice-file" {
+            if person.is_some() { return Err("choose one --voice-file".into()); }
+            let path = it.next().ok_or("--voice-file needs a file")?;
+            let text = std::fs::read_to_string(path).map_err(|e| format!("--voice-file {path}: {e}"))?;
+            person = Some(saved_voice(&text).map_err(|e| format!("--voice-file {path}: {e}"))?);
+        } else if x == "--artic" {
             artic_out = Some(it.next().ok_or("--artic needs a file")?.clone());
         } else if x == "--tele" {
             tele_out = Some(it.next().ok_or("--tele needs a file")?.clone());
@@ -668,7 +740,7 @@ pub fn notes(ctx: &Ctx, a: &[String]) -> Result<(), String> {
         }
     }
     let a = &rest[..];
-    let input = a.first().ok_or("render notes <in.json> <out> [male|female|child] [--artic tracks.json] [--tele voice.tele]")?;
+    let input = a.first().ok_or("render notes <in.json> <out> [male|female|child] [--voice-file person.json] [--artic tracks.json] [--tele voice.tele]")?;
     let out_name = wav_name(arg(a, 1, "out/notes"));
     let text = std::fs::read_to_string(input).map_err(|e| format!("{input}: {e}"))?;
     let j: serde_json::Value = serde_json::from_str(&text).map_err(|e| format!("{input}: {e}"))?;
@@ -684,6 +756,7 @@ pub fn notes(ctx: &Ctx, a: &[String]) -> Result<(), String> {
         (None, None, Some(k)) => k.body,
         (None, name, _) => body_mix(name.map_or("male", |s| s.as_str()))?,
     };
+    let mix = person.as_ref().map_or(mix, |(body, _)| *body);
     let patch = source_patch(j.get("source"))?;
     let bpm = j["bpm"].as_f64().ok_or("bpm missing")?;
     let preset = match j.get("preset") {
@@ -769,6 +842,9 @@ pub fn notes(ctx: &Ctx, a: &[String]) -> Result<(), String> {
         v.set_source(&k.source);
     }
     v.set_source(&patch);
+    if let Some((_, voice)) = person {
+        v.set_source(&voice);
+    }
     v.output_gain *= j["gain"].as_f64().unwrap_or(1.0);
     let (mut t, mut k, mut end) = (t0, 0usize, 0.0f64);
     let mut phrase: Vec<SungNote> = Vec::new();
@@ -778,7 +854,7 @@ pub fn notes(ctx: &Ctx, a: &[String]) -> Result<(), String> {
             return;
         }
         let bar_pos = if meter > 0.0 { (start_beats - upbeat).rem_euclid(meter) } else { 0.0 };
-        let plan = plan_song(phrase, &SongOptions { body: mix, bpm, t0: start, vibrato, natural, support, openness, meter, bar_pos, accent, style: style.clone(), posture, nasal, kobushi, shakuri, fall, vibrato_late, register, pitch_adapt, catch_breath, vibrato_shape });
+        let plan = plan_song(phrase, &SongOptions { body: mix, bpm, t0: start, vibrato, natural, support, openness, meter, bar_pos, accent, style: style.clone(), posture, nasal, kobushi, shakuri, fall, vibrato_late, register, pitch_adapt, catch_breath, lungs: v.source.lungs, vibrato_shape });
         v.schedule(&plan.gestures);
         *end = js_max(*end, plan.end);
         phrase.clear();

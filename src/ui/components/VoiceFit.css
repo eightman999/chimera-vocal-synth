@@ -1,0 +1,118 @@
+dialog.voice-fit {
+  width: min(430px, 95vw);
+  max-width: 95vw;
+  max-height: 92vh;
+  max-height: 92dvh;
+  overflow: auto;
+  overscroll-behavior: contain;
+  border: 1px solid var(--blue);
+  padding: clamp(12px, 4vw, 20px);
+  background: var(--console);
+  color: var(--label);
+  font: 500 14px/1.45 var(--font);
+  text-align: left;
+  letter-spacing: normal;
+  text-transform: none;
+  overflow-wrap: anywhere;
+}
+
+.voice-fit::backdrop {
+  background: rgb(0 0 0 / 75%);
+}
+
+.voice-fit .fit-head,
+.voice-fit .fit-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.voice-fit .fit-head {
+  justify-content: space-between;
+  border-bottom: 1px solid var(--frame);
+  padding-bottom: 10px;
+}
+
+.voice-fit .fit-actions {
+  margin-top: 14px;
+  justify-content: flex-end;
+}
+
+.voice-fit p {
+  margin: 12px 0;
+}
+
+.voice-fit .fit-file {
+  display: grid;
+  align-items: center;
+  grid-template-columns: 16px minmax(0, 1fr) auto;
+  gap: 8px;
+  padding: 4px 0;
+}
+
+.voice-fit input,
+.voice-fit progress,
+.voice-fit table {
+  width: 100%;
+  min-width: 0;
+  accent-color: var(--amber);
+}
+
+.voice-fit button,
+.voice-fit input::file-selector-button {
+  min-height: 34px;
+}
+
+.voice-fit input::file-selector-button {
+  margin-right: 8px;
+  background: var(--inset);
+  color: var(--ink);
+  border: 1px solid var(--line-strong);
+  font: inherit;
+  cursor: pointer;
+}
+
+.voice-fit button:disabled {
+  cursor: default;
+  color: var(--label-quiet);
+  border-color: var(--frame);
+  text-shadow: none;
+  box-shadow: none;
+}
+
+.voice-fit table {
+  border-collapse: collapse;
+  font-size: clamp(12px, 3.5vw, 14px);
+}
+
+.voice-fit th,
+.voice-fit td {
+  font-weight: 500;
+  text-align: right;
+  padding: 3px 0;
+  border-bottom: 1px solid var(--frame);
+}
+
+.voice-fit th:first-child {
+  text-align: left;
+}
+
+.voice-fit td:last-child,
+.voice-fit [role="status"] {
+  color: var(--ink);
+}
+
+.voice-fit .fit-distance > *,
+.voice-fit [role="alert"] {
+  color: var(--amber);
+}
+
+.voice-fit .fit-settings {
+  border-top: 1px solid var(--frame);
+  padding-top: 12px;
+}
+
+.voice-fit .fit-settings span {
+  margin-right: auto;
+}

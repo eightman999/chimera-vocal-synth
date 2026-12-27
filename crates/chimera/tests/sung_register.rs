@@ -135,6 +135,25 @@ fn the_register_follows_the_pitch_across_the_zone_with_hysteresis() {
 }
 
 #[test]
+fn a_live_melisma_crosses_the_break_in_the_direction_of_the_keys() {
+    // A held vowel approaches the same D4 from A3 or A4. The neutral
+    // plan is still useful to clients that do not know the previous key.
+    let target = |from: Option<f64>| {
+        let options: MelismaOptions = serde_json::from_value(serde_json::json!({
+            "vibrato": 0., "tag": 2., "register": 1., "body": "male",
+            "style": "solo", "fromMidi": from
+        })).unwrap();
+        let plan = plan_melisma(62., &options);
+        let g = plan.iter().find(|g| g.targets.get(ControlKey::REGISTER).is_some()).unwrap();
+        assert_eq!(g.tag, Some(3.0));
+        g.targets.get(ControlKey::REGISTER).unwrap()
+    };
+    let (up, first, down) = (target(Some(57.)), target(None), target(Some(69.)));
+    println!("live D4 from A3 / first / from A4: {up:.3} {first:.3} {down:.3}");
+    assert!(up < first - 0.1 && first + 0.1 < down);
+}
+
+#[test]
 fn legato_notes_cross_fade_without_a_dip() {
     // two head notes over a consonant and a melisma: the register never sags between them
     let notes = vec![
@@ -417,4 +436,36 @@ fn opening_for_a_high_note_makes_it_louder() {
     let gain = open[1].db - plain[1].db;
     println!("level {gain:+.1} dB");
     assert!(gain > 1.5, "level {gain:+.1} dB");
+}
+
+#[test]
+fn a_bigger_tract_needs_to_open_at_a_lower_pitch() {
+    use chimera::anatomy::human::BodyTraits;
+    let sizes = [0.82, 1.0, 1.18];
+    for ipa in ["i", "u", "a"] {
+        let results = sizes.map(|size| {
+            let body = BodyMix::MALE.with_traits(BodyTraits { size, ..Default::default() });
+            let patch = sung_vowel_artic(ipa, body, 1.0).unwrap();
+            let est = PitchAdapt::estimated_f1(ipa, body, 1.0, &patch).unwrap();
+            let real = formants(body, &patch).0;
+            println!("size {size:.2} /{ipa}/ F1 est {est:.0}, real {real:.0}");
+            (est, real)
+        });
+        assert!(results.windows(2).all(|w| w[0].0 > w[1].0 && w[0].1 > w[1].1));
+        assert!(results.iter().all(|(est, real)| (est - real).abs() < 0.16 * real));
+    }
+}
+
+#[test]
+fn a_covered_close_vowel_raises_the_tongue_as_the_jaw_opens() {
+    for body in ["female", "male"] {
+        for ipa in ["i", "u"] {
+            let at = |amount| formants(body.into(), &adapted(ipa, body, "solo", amount, 261.63));
+            let before = at(0.);
+            let after = at(1.);
+            println!("{body} /{ipa}/ at C4: {before:.1?} -> {after:.1?}");
+            assert!(after.0 > 261.63 && after.0 < before.0 - 10.);
+            assert!((after.1 / before.1 - 1.).abs() < 0.12);
+        }
+    }
 }

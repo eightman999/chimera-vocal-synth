@@ -37,6 +37,10 @@ for tests and the `chimera` CLI.
 - **Sing**: type words and the **Sing** button sings them to a tune picked by its mood, each line
   fitted to a phrase of it (Tempo and Key on the Voice screen). The [singer menu](docs/singing.md)
   beside Tune starts on **Solo** in a fresh browser. **Original** recalls the old voice.
+  **Voice → Person** changes the singer's anatomy, comfortable range and phrasing.
+  [**Fit**](docs/singing.md#find-a-starting-voice-from-vowels) can suggest settings from
+  short, steady vowels in your browser. **Save voice** keeps the settings for another
+  song in the browser or in `chimera render notes` with `--voice-file`.
   **Record video** sings it again into a
   9:16 clip to share. The keys sing the same words a syllable at a time, legato or not, onto a
   pitch roll; consonants land before the beat. Lyrics can be English, Turkish, Spanish or Finnish

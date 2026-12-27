@@ -4,7 +4,8 @@
  * Usage: bun tools/e2e.ts [url] [outdir]
  */
 import { chromium, type Page } from "playwright-core";
-import { mkdirSync } from "node:fs";
+import { mkdirSync, readFileSync } from "node:fs";
+import { writeWav } from "./lib/wav.ts";
 
 const url = process.argv[2] ?? "http://127.0.0.1:5318/";
 const outDir = process.argv[3] ?? "out/e2e";
@@ -338,6 +339,88 @@ async function run(viewport: { width: number; height: number }, tag: string) {
   await page.keyboard.up("d");
   logs.push(`[first-key] sing before start: rms ${level.toFixed(4)}`);
   if (!(level > 0.01)) errors.push(`[first-key] the first sung key, pressed before audio started, made no sound (${level})`);
+  await page.close();
+}
+
+// A local file exercises the real decoder and fitting worker. This simple
+// harmonic test signal has no recording or pre-computed voice parameters.
+{
+  const page = await browser.newPage({ viewport: { width: 375, height: 812 } });
+  page.on("pageerror", (e) => errors.push(`[fit] pageerror: ${e.message}`));
+  await page.goto(url, { waitUntil: "networkidle" });
+  const mode = (name: string) => page.getByRole("radio", { name, exact: true }).click();
+  const voice = page.locator(".s-voice");
+  const press = (name: string) => voice.getByRole("button", { name, exact: true }).click();
+  await mode("Play");
+  const pitch = voice.getByRole("slider", { name: "Pitch", exact: true });
+  await pitch.press("PageUp");
+  const prior = await pitch.inputValue();
+  await mode("Sing");
+  await page.locator(".lyrics textarea").fill("あいうえお");
+  await press("Person");
+  await press("Fit");
+  const clip = page.locator("#fit-a");
+  const vowel = voice.locator('label[for="fit-a"]');
+  if (await vowel.textContent() !== "あ") errors.push("[fit] kana lyrics did not select Japanese vowels");
+  await press("Japanese vowels");
+  if (await vowel.textContent() !== "A") errors.push("[fit] vowel set can't be changed");
+  await press("Japanese vowels");
+  async function saveVoice(name: string) {
+    const path = `${outDir}/voice-${name}.json`;
+    const [file] = await Promise.all([page.waitForEvent("download"), press("Save voice")]);
+    await file.saveAs(path);
+    return readFileSync(path, "utf8");
+  }
+  const original = await saveVoice("original");
+  const wave = `${outDir}/test-vowel.wav`;
+  const samples = Float32Array.from({ length: 16000 }, (_, i) => {
+    const p = i * 2 * Math.PI * 196 / 16000;
+    return 0.25 * Math.sin(p) + 0.16 * Math.sin(2 * p) + 0.19 * Math.sin(4 * p);
+  });
+  writeWav(wave, [samples], 16000);
+  await clip.setInputFiles(wave);
+  await press("Find settings");
+  await press("Cancel");
+  await press("Find settings");
+  await voice.locator(".fit-distance").waitFor({ timeout: 60000 });
+  const summary = await voice.locator(".voice-fit p:visible").first().innerText();
+  if (!summary.startsWith("あ ")) errors.push("[fit] wrong vowel in result");
+  await press("Apply");
+  const changed = await saveVoice("fitted");
+  if (changed === original || "pitches" in JSON.parse(changed)) errors.push("[fit] expected new dials only");
+  await press("Undo");
+  await press("Apply");
+  await press("Close");
+  await press("Fit");
+  if (await clip.inputValue()) errors.push("[fit] kept the file after close");
+  const settings = page.locator("#fit-settings");
+  await settings.setInputFiles({ name: "bad.json", mimeType: "application/json", buffer: Buffer.from("{}") });
+  await voice.locator(".voice-fit [role=alert]").waitFor();
+  if (await saveVoice("after-error") !== changed) errors.push("[fit] invalid file changed the voice");
+  await settings.setInputFiles(`${outDir}/voice-original.json`);
+  await press("Apply");
+  if (await saveVoice("restored") !== original) errors.push("[fit] settings round trip");
+  await press("Undo");
+  await press("Back");
+  if (await saveVoice("undone") !== changed) errors.push("[fit] undoing settings");
+  await page.keyboard.press("Escape");
+  await mode("Play");
+  if (await pitch.inputValue() !== prior) errors.push("[fit] changed Play's pitch");
+  await mode("Sing");
+  const type = page.getByRole("combobox", { name: "Voice type", exact: true });
+  await type.selectOption("soprano");
+  if (!await voice.getByRole("button", { name: "Fit", exact: true }).count()) await press("Person");
+  await press("Fit");
+  await saveVoice("soprano");
+  await press("Close");
+  await type.selectOption("bass");
+  await press("Fit");
+  await settings.setInputFiles(`${outDir}/voice-soprano.json`);
+  await press("Apply");
+  if (await type.inputValue() !== "soprano") errors.push("[fit] retained previous voice type");
+  await press("Undo");
+  if (await type.inputValue() !== "bass") errors.push("[fit] undo lost previous voice type");
+  await press("Close");
   await page.close();
 }
 

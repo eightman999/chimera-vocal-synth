@@ -83,6 +83,10 @@ interface SingState {
   raw: number;
   /** how loud the breath between phrases is, 0..1 (0, until it is turned up: silent; no style changes it) */
   inhale: number;
+  /** breathy (-1) to firm (+1) at the start of a phrase */
+  onset: number;
+  /** retain chest voice on high notes while pressure is strong */
+  chest: number;
   /** how much of a phrase's last note is cut for a breath (planned songs) */
   catchBreath: number;
   /** pitch ornaments the planner adds, each 0..1 (0: none): a turn before a note change, a scoop into a
@@ -121,6 +125,8 @@ interface SingState {
   setStrain: (x: number) => void;
   setRaw: (x: number) => void;
   setInhale: (x: number) => void;
+  setOnset: (x: number) => void;
+  setChest: (x: number) => void;
   setCatchBreath: (x: number) => void;
   setKobushi: (x: number) => void;
   setShakuri: (x: number) => void;
@@ -140,7 +146,7 @@ const unit = (x: unknown, d: number) => (typeof x === "number" && x >= 0 && x <=
 /** Open new web sessions on Solo. Keep saved overrides, including zeros on an older singer.
  *  The plugin gets its settings from the host project and has no singer presets. */
 function kept() {
-  const d = { lyrics: DEFAULT_LYRICS, lang: "en" as Lang, dialect: "neutro" as DialectPreset, tune: TUNES[0].id, tempo: 1, key: 0, meter: 4, nasal: 0, inhale: 0, ...singerPreset(inPlugin ? "speech" : "solo") };
+  const d = { lyrics: DEFAULT_LYRICS, lang: "en" as Lang, dialect: "neutro" as DialectPreset, tune: TUNES[0].id, tempo: 1, key: 0, meter: 4, nasal: 0, inhale: 0, onset: 0, chest: 0, ...singerPreset(inPlugin ? "speech" : "solo") };
   if (inPlugin) return d;
   try {
     const k = JSON.parse(localStorage.getItem(KEPT) ?? "null") as Record<string, unknown> | null;
@@ -168,6 +174,8 @@ function kept() {
       strain: unit(k.strain, preset.strain),
       raw: unit(k.raw, preset.raw),
       inhale: unit(k.inhale, d.inhale),
+      onset: typeof k.onset === "number" && Math.abs(k.onset) <= 1 ? k.onset : d.onset,
+      chest: unit(k.chest, d.chest),
       catchBreath: unit(k.catchBreath, preset.catchBreath),
       kobushi: unit(k.kobushi, preset.kobushi),
       shakuri: unit(k.shakuri, preset.shakuri),
@@ -262,6 +270,8 @@ export const useSing = create<SingState>((set, get) => ({
   setStrain: (x) => set({ strain: x }),
   setRaw: (x) => set({ raw: x }),
   setInhale: (x) => set({ inhale: x }),
+  setOnset: (x) => set({ onset: x }),
+  setChest: (x) => set({ chest: x }),
   setCatchBreath: (x) => set({ catchBreath: x }),
   setKobushi: (x) => set({ kobushi: x }),
   setShakuri: (x) => set({ shakuri: x }),
@@ -391,7 +401,7 @@ function glide(midi: number, text: string, body: BodyMix): void {
   const t = now();
   engine.release(s.tag + 1);
   const { vibrato, register, style, vibratoShape } = useSing.getState();
-  engine.scheduleGestures(planMelisma(midi, { vibrato, tag: s.tag, register, body, style, vibratoShape }));
+  engine.scheduleGestures(planMelisma(midi, { vibrato, tag: s.tag, fromMidi: s.midi, register, body, style, vibratoShape }));
   s.note.t1 = t;
   s.midi = midi;
   s.note = addNote(midi, t, text);
@@ -553,7 +563,7 @@ export async function playTune(id: string, body: BodyMix, ready?: () => Promise<
   if (!notes.length) return false;
   const bpm = tune.bpm * st.tempo;
   const t0 = 0.35;
-  const plan = planSong(notes, { body, bpm, t0, vibrato: st.vibrato, natural: st.natural, support: st.support, openness: st.openness, meter: st.meter, barPos: 0, accent: st.accent, style: st.style, posture: st.posture, nasal: st.nasal, register: st.register, pitchAdapt: st.pitchAdapt, catchBreath: st.catchBreath, kobushi: st.kobushi, shakuri: st.shakuri, fall: st.fall, vibratoLate: st.vibratoLate, vibratoShape: st.vibratoShape });
+  const plan = planSong(notes, { body, bpm, t0, vibrato: st.vibrato, natural: st.natural, support: st.support, openness: st.openness, meter: st.meter, barPos: 0, accent: st.accent, style: st.style, posture: st.posture, nasal: st.nasal, register: st.register, pitchAdapt: st.pitchAdapt, catchBreath: st.catchBreath, lungs: st.lungs, kobushi: st.kobushi, shakuri: st.shakuri, fall: st.fall, vibratoLate: st.vibratoLate, vibratoShape: st.vibratoShape });
   hooks.onStart?.();
   const beat = 60 / bpm;
   let t = t0;

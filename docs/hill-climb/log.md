@@ -3587,3 +3587,192 @@ the same. Against PJS's man on 25 of his songs, sung by the male voice in the po
   after a song's last note and between staccato notes: now a breath needs an entry to come and 0.12 s.
 - **Left:** he keeps his chest voice, pressed, up to F4 and beyond, where ours turns to head voice; a phrase's first sounds are still 5 dB noisier and
   8 dB weaker than his. Cracks, the strain's amounts and the voice types' ranges are by hand. Nobody has rated any of it.
+
+## Between batches — individual voices and connected notes (2026-12-27, listening candidate)
+
+The comparison starts at `0d22fdb`. The observations below use isolated tones and scales from
+[VocalSet 1.1](https://zenodo.org/records/1203819) (Wilkins et al., 2018, CC BY 4.0),
+original exercises and the physical state of the singer. The project judges are unchanged.
+Their training comparisons against the starting checkout are below. There was no human
+preference test.
+
+### What belongs to a person
+
+- The glottal gate was using an absolute opening after the body had scaled it. A small voice
+  could keep vibrating through a voiceless consonant. Use the relative opening in Natural
+  and leave the actual area in the flow calculation. The old switch at maximum softness
+  also produced an area step.
+- Keep fold length and medial thickness independent. Thickness affects glottal depth,
+  open time and the lag between the two edges. The tube above the glottis and the
+  piriform fossae have independent lengths. The latter move a dip from about 5.2 to
+  3.5 kHz in the test tract. These controls are model choices. [Singing](../singing.md)
+  gives the observations behind them. A take seeds the small fluctuations independently
+  of the build. Repeating one score at one take is deterministic.
+- Onset changes how early the folds adduct relative to the start of pressure. Chest
+  keeps more contact at high effort. Explicit falsetto still takes precedence. A connected
+  slide into the same D4 from below and above now reaches different registers. Resending
+  the same live controls no longer restarts the attack.
+
+### Held notes and their edges
+
+Each synthetic set uses Solo on five vowels at three pitches per body. For a straight
+tone remove a linear trend from a 1.5 s window, then take the median of the within-note
+standard deviations. H1−H2 is radiated, without a formant correction.
+
+| Measure | Before, 30 | After, 30 | Recorded, 234 |
+| --- | ---: | ---: | ---: |
+| Level (dB) | 1.32 | 0.85 | 0.62 |
+| 2–4 kHz against 0–2 kHz (dB) | 2.57 | 1.58 | 1.40 |
+| H1−H2 (dB) | 1.89 | 0.92 | 0.96 |
+
+Reducing breath support made the high/low ratio less steady. The slow change in contact
+correlated with it even after accounting for pressure. Tried 0.04, 0.05, 0.06 and 0.08
+for its contribution to compression, down from 0.12. Kept 0.05. Let the tongue rise
+against the jaw for close /i u/ near the second harmonic's crossing of F1. The separate
+Japanese vowel targets keep their own heights.
+
+- A resonant female E5 /e/ spent much of its central 1.2 s under the peak hold.
+  Reserving 3.9 dB more room at full Natural keeps the level changes. Input gain
+  goes from 0.50 to 0.40 and the peak ceiling from 0.75 to 0.94. The unmastered
+  voice can be quieter. Compare at equal loudness.
+- A uniform scoop came on top of the pitch drop as the lungs came up to pressure.
+  Prepare the folds while quiet and vary the initial tension. Straight attacks above
+  the held pitch went from 0 of 30 to 8 of 15 female and 2 of 15 male. The recordings
+  gave 50 and 26 of 97. Their pitch spread is still wider.
+- The phrase, final stress and release were all easing off together. Carry support
+  farther through a long final vowel. From the last crossing of −3 dB to −20 dB
+  the median went from 160 to 60 ms for the woman and 140 to 65 for the man.
+  Recorded straight notes gave 45 and 60 ms (105 and 101 notes).
+- Give vibrato its own random stream and reduce independent rate wander from 0.16
+  to 0.06. On 35-cent pp and forte exercises, period CV went from 12.51 and 12.06 %
+  to 6.54 and 6.30 %. The medians of 171 and 142 clear recorded windows were 5.03
+  and 4.11 %. Extent CV went from 17.09 and 11.87 % to 18.40 and 19.00 % against
+  19.82 and 13.42 %. The overall forte comparison got worse. The recorded forte
+  swings were also much larger. Do not treat a rate match as a depth match.
+
+### Singing through the change
+
+Adjacent vowels and tied notes used to spend most of the transition catching up.
+Start a wider pitch preparation sooner, with separate times for up and down. For
+a rising second, the first and last halves (10–50 % and 50–90 % of the interval)
+took 20 and 56 ms, now 34 and 24. The medians of 499 recorded transitions were
+38 and 26. On descending seconds, 31 and 36 became 35 and 26 against 34 and 24.
+The same classifier resolved 45 of 96 synthetic transitions before, 81 after.
+These medians describe different subsets. Written bends and consonant times stay put.
+
+With finite lungs a comma may buy much less air than a rest. Account for the next
+onset and borrow up to 40 ms for pressure to build during a silent voiceless stop.
+Female Solo E4, one syllable every 500 ms, comma every six seconds for 36 s.
+Comparing seconds 31–35 with 1–5, the level used to fall 26.1 dB on repeated あ and
+38.4 dB on alternating か and あ. With placement alone the second still lost
+16.9 dB. With the pressure timing both lost 0.2 dB. At 125 ms per syllable without
+a usable gap the finite voice can still run out. Give it a rest.
+
+For connected kana, bring the back of the tongue to the voiced velar, let rounded
+lips touch briefly for うぶ, and start the tongue tip 10 ms earlier to suppress
+the hiss ahead of た. For まど the tongue tip used to aim at exactly the same
+point as for まろ. Following [NINJAL's MRI comparison](https://kotoba.ninjal.ac.jp/qa/yokuaru/qa-246/),
+move the stop to the teeth and leave its span and voicing gesture alone. Holding the
+old constriction longer lost voicing. On eight original seven-mora phrases with four
+voices, the first two kana matched a local lyrics-blind SenseVoice decode in 10 of
+32 before this last change, 12 with a 9 ms earlier closure and 22 at the teeth.
+On nine other phrases with different pitches and takes, 9 of 36 became 20 of 36.
+All 20 control clips matched bit for bit. This tests one recognizer. The distinction
+still needs listeners, especially on short notes.
+
+The labiodental lip curve could fold back on itself. Limit its horizontal tangents
+when that happens. The geometry continuity test can run again. Recalibrating
+consonants changed six lip apertures (/f v/ × three bodies). The child speech and
+beatbox bar goldens also exercise those lips. No vowel table was regenerated.
+
+### Fitting a voice from unaccompanied vowels
+
+A local search from the current voice leaves the reference audio out of
+the instrument. On four development singers, smoothing neighbouring high
+harmonics and preferring small changes helped on vowels withheld from the
+search. Freeze the search before checking the other 16 singers in
+[VocalSet](https://zenodo.org/records/1203819) (Wilkins, Seetharaman, Wahl
+and Pardo, 2018, CC BY 4.0). Use straight tones and the web Solo defaults,
+starting from the adult body corresponding to each dataset folder.
+
+Per singer, fit a/i/u. Measure a separate, level-normalized cepstral envelope
+distance on e/o and on other pitches of a/i/u. Mean over singers on e/o
+(32 clips) fell from 9.287 to 8.620 dB. Thirteen improved and three got
+worse. On the alternate pitches (46 clips) 9.364 became 8.665 dB and
+12 improved. With a alone, only ten improved on e/o and the paired 95%
+bootstrap interval for the gain included zero. This comparison uses the
+original 44.1 kHz input and the browser's wasm trials. It tests steady
+vowels, with no claim about identity or naturalness in a song. The CSD,
+TSP and Whisper judges remain unchanged and this is outside their scores.
+
+Pass the same clips through Chromium's file picker and 48 kHz decoder,
+apply and save the settings, then re-synthesize from the saved values.
+The browser chose the same dials for 19 of the 20 singers including the
+development group. On the 16 held out, e/o went from 9.287 to 8.611 dB
+(13 improved), and other pitches from 9.364 to 8.679 dB (11 improved).
+Two runs gave the same saved controls and 316 identical diagnostic WAVs.
+
+Swap the fitted controls between singers starting from the same body.
+Against the mean distance for other singers' controls (9.554 dB on e/o,
+9.496 dB at other pitches), the singer's own controls did better for
+13 and 12 of 16 singers respectively. They were the closest match for
+just 5 and 4. The 632 comparisons include 78 re-renders with each
+singer's own controls. Those reproduced the previous renders exactly.
+The fit captures some differences between people but is a poor test of
+who is singing.
+
+These measurements use the five IPA targets. For kana, the ordinary /u/
+was a different mouth from sung う. Ask the Japanese front end for all
+five notes. In a separate control, four synthetic voices each singing the
+five kana matched the native CLI sample for sample in the 200 ms window
+at 16-bit resolution. This checks the simulation path only.
+
+### Separating sung し from ひ
+
+A check on the onset of き turned up a different confusion. All four
+voices closed the mouth for 72–76 ms on き, but the noise in し had a
+lower spectral centre of gravity than ひ in all four. Measurements on a
+single male [PJS](https://sites.google.com/site/shinnosuketakamichi/research-topics/pjs_corpus)
+singer gave the reverse order. [Yoshinaga et al.](https://pubmed.ncbi.nlm.nih.gov/33940863/)
+show that the width of the constriction and the airflow matter even
+with similar midsagittal profiles. Our tube model cannot vary the
+cross-sectional shape at a fixed area. Move the tip forward and lower it
+enough to preserve a channel. The 3.87 mm forward and 4.10 mm down at
+reference size and full Natural are model adjustments, scaled with size
+and Natural. Use the actual release time to find the next vowel, including
+when the minimum consonant duration pushes it past the written note.
+
+Median 2–8 kHz power centroid for し went from 3,463 to 4,558 Hz. ひ
+stayed at 3,690 Hz. The band level relative to the following vowel went
+from −6.7 to −7.3 dB while the 5–8 kHz part went from −18.3 to −13.7 dB.
+PJS gave 5,004 and 4,066 Hz respectively for 73 and 7 usable examples.
+The singer and recording conditions limit this comparison.
+
+In a local SenseVoice diagnostic with no prompt, initial し matched
+56 → 82 times out of 92, including 25 → 44 of the 48 examples from
+12 new phrases after fixing the target. Confusions with ひ fell from
+25 to 2 and those with ち rose from 1 to 3. The 88 phrases without し
+were byte identical. Word prediction and kana conversion affect these
+counts. They do not measure perceived naturalness. The project judges
+are unchanged. See `crates/chimera/tests/sung_diction.rs` for the
+spectral, opening, timing and scope checks.
+
+### Checks against the starting checkout
+
+The following comparisons use the training partition and the unmodified
+judges. The comparison point was `0d22fdb`. There was no comparison with
+a saved batch winner.
+
+- TSP gave BETTER, 0.538 → 0.521 (male 0.260 → 0.241, female
+  0.816 → 0.801). Two parallel alignments on macOS crashed. Discard
+  those runs. A complete run with one worker aligned and measured all
+  1,374 inputs with the same acoustic model and dictionary.
+- CSD gave NO CLEAR CHANGE, 0.465 → 0.464. Across 40 songs and 5,793
+  notes, no gestures dropped and no vowel slots were misaligned. Note
+  MCD held at 8.46 dB and envelope correlation at 0.825. Absolute
+  synthesized pitch error went from 5.186 to 5.199 cents. This exercises
+  the default path with Natural at zero and uses phonemes from the score.
+- English speech gave NO CLEAR CHANGE. Whisper made 76 → 73 errors on
+  302 words in 40 sentences (25.17% → 24.17%). After changing the
+  English lexicon's representation, all 80 speech renders and the
+  resulting WER report matched the pre-compaction run byte for byte.

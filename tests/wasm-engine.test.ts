@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, test } from "bun:test";
 import { readFileSync, existsSync } from "node:fs";
 import { writeGestures, writeSteps, scheduleRecords, CONTROL_KEYS, SOURCE_KEYS, LAYOUT_VERSION, GESTURE_RECORD, MAX_BEAT_STEPS } from "../src/wasm/wire.ts";
-import type { Gesture } from "../src/wasm/types.ts";
+import type { BodyMix, Gesture } from "../src/wasm/types.ts";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const WASM = `${ROOT}target/wasm32-unknown-unknown/release/chimera_wasm.wasm`;
@@ -26,11 +26,17 @@ function instance(): Exports {
 type Op = { at: number; op: string; [k: string]: unknown };
 type F = (...a: number[]) => number;
 
-function render(x: Exports, s: { body: string; fsOut: number; samples: number; ops: Op[] }): Float32Array {
+function render(x: Exports, s: { body: string | BodyMix; fsOut: number; samples: number; ops: Op[] }): Float32Array {
   const fn = (name: string) => x[name] as F;
   const h = fn("engine_new")(s.fsOut);
-  const [female, child] = { male: [0, 0], female: [1, 0], child: [0, 1] }[s.body] ?? [0, 0];
-  if (female || child) fn("engine_set_body")(h, female, child);
+  if (typeof s.body === "string") {
+    const [female, child] = { male: [0, 0], female: [1, 0], child: [0, 1] }[s.body] ?? [0, 0];
+    if (female || child) fn("engine_set_body")(h, female, child);
+  } else {
+    const b = s.body;
+    fn("engine_set_body")(h, b.female, b.child, b.size ?? NaN, b.throat ?? NaN, b.folds ?? NaN, b.sinuses ?? NaN, b.low ?? NaN, b.high ?? NaN,
+      b.thickness ?? NaN, b.tube ?? NaN, b.fossa ?? NaN, b.take ?? NaN);
+  }
   const out = new Float32Array(s.samples);
   const ops = [...s.ops].sort((a, b) => a.at - b.at);
   let i = 0, oi = 0;
@@ -115,10 +121,32 @@ describe("wasm engine", () => {
     expect(sections()).toBeGreaterThanOrEqual(small);
     (x.engine_free as F)(h);
   });
+  test.skipIf(!existsSync(WASM))("individual anatomy, attack and mixed voice have independent worklet controls", () => {
+    const x = instance();
+    const s = JSON.parse(readFileSync(`${ROOT}crates/chimera-wasm/examples/voice_controls.json`, "utf8"));
+    const plain = { female: 0, child: 0 };
+    const sing = (body: BodyMix, source = {}) => render(x, {
+      ...s, body, ops: [{ ...s.ops[0], values: { natural: 1, f0: 350, pressure: 9.5, ...source } }, ...s.ops.slice(1)],
+    });
+    const ref = sing(plain);
+    expect(sing({ ...plain, thickness: 1, tube: 1, fossa: 1, take: 0 }, { onset: 0, chest: 0 })).toEqual(ref);
+    for (const [k, v] of Object.entries(s.body)) {
+      if (!["thickness", "tube", "fossa", "take"].includes(k)) continue;
+      const a = sing({ ...plain, [k]: v });
+      expect(a.every(Number.isFinite)).toBe(true);
+      expect(a.some((y, i) => Math.abs(y - ref[i]) > 0.001)).toBe(true);
+    }
+    for (const k of ["onset", "chest"]) {
+      const a = sing(plain, { [k]: 1 });
+      expect(a.every(Number.isFinite)).toBe(true);
+      expect(a.some((y, i) => Math.abs(y - ref[i]) > 0.001)).toBe(true);
+    }
+  });
   test.skipIf(!existsSync(WASM))("renders the voice scenarios bit-identically to the native build", () => {
     const proc = Bun.spawnSync(["cargo", "run", "-q", "--release", "-p", "chimera-wasm", "--example", "render_scenarios"], { cwd: ROOT });
     expect(proc.exitCode).toBe(0);
     const scenarios = JSON.parse(readFileSync(`${ROOT}crates/chimera/tests/golden/voice.json`, "utf8"));
+    scenarios.push(JSON.parse(readFileSync(`${ROOT}crates/chimera-wasm/examples/voice_controls.json`, "utf8")));
     const x = instance();
     for (const s of scenarios) {
       const wasm = render(x, s);

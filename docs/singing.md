@@ -34,6 +34,14 @@ preset controls too. Changes to a score take effect when you sing it again.
 A live key has no known note length or next note, so it uses the selected
 source and posture without the tune's look-ahead.
 
+For a wider, slower vibrato, select **Solo** and hold a vowel for two
+seconds. In **Voice → Song**, start with **Vibrato** at 74 cents and
+**Rate** at 5.4 Hz. Set **Range → Vib shape** and **Ornament → Late vib**
+to zero to hear the swing early. Raise **Vib shape** to let the note
+develop, or turn down **Vibrato** if short notes start to wobble. The
+depth dial sets a target. The actual pitch excursion depends on the
+note, the singer and the take.
+
 To hear the Japanese articulation, try 「わたしのうた」 and 「さくら さくら」.
 With Natural on, a single /t/ between vowels within a kana word has a
 shorter release. A connected /s/ takes less air, even across a space.
@@ -52,13 +60,18 @@ singing style and the vibrato. Everything stays free to change afterwards.
 Male, Female and Child bring back the average bodies. The types were chosen by
 hand. They are not measurements of a singer.
 
-**Voice → Person** holds the person's own dials, in Play and Sing (the last five in Sing only):
+Open **Voice → Person** in Play or Sing. **Build**, **Colour** and **Anatomy**
+shape the person. Sing adds **Range** and **Life** for the performance.
 
 | Dial | Range | What it changes |
 | --- | --- | --- |
 | Size | 80–120 % | The whole head and neck. Every formant moves |
 | Throat | 80–125 % | The pharynx alone. Long is darker |
 | Folds | 60–150 % | The folds' length: the speaking pitch and where the registers change |
+| Thickness | 70–130 % | The depth of the vibrating edge of the folds. Thicker edges stay in contact longer. Try a held vowel at one pitch |
+| Tube | 85–115 % | Length of the narrow passage just above the folds. Turn up to lower the singer's ring |
+| Fossa | 80–120 % | Depth of the two pockets beside the larynx. Deeper pockets move a dip in the upper harmonics down in frequency |
+| Take | 0–99 | Choose a repeatable pattern of small changes in breath, pitch and vocal fold motion. A larger number does not make the changes stronger |
 | Sinuses | 0–100 % | Three more cavities on the nose, beyond the maxillary pair everyone has. Heard when the soft palate is open: ん, or **Style → Nasal** |
 | Falsetto | 0–100 % | The least head register, whatever the note |
 | Growl | 0–100 % | The false folds swing at half the voice's rate (a third above 240 Hz) |
@@ -68,16 +81,83 @@ hand. They are not measurements of a singer.
 | Strain | 0–100 % | What a note outside that range costs. Above it the voice presses, the larynx climbs and the sound roughens. Below it the voice slackens and weakens |
 | Raw | 0–100 % | How unsteady the voice is: rough starts and ends, no two alike, patches of hoarseness, more of it short of air. 50 % is about one untrained-sounding pop singer we measured, 100 % is husky. With Strain as well, high notes crack now and then |
 | Inhale | 0–100 % | How loud the breath before the next phrase is. 0, silent, until you turn it up, whatever the style. 25 % is a little under a real singer's, 100 % is a gasp |
+| Onset | −100–100 % | At the start of an outbreath, move from air before the note through a balanced onset at zero to a firmer attack. Playing legato keeps the breath going |
+| Chest | 0–100 % | Hold on to more chest voice when singing high and strongly. Ease the pressure to return to head voice. Falsetto still sets the minimum |
 
-The lungs are finite in Sing. **Singer → Lungs** sets how much of a real
-person's air they hold (4.8 L for the man, 3.5 for the woman, 100 %). At 0 the
+The lungs are finite in Sing. At 100 % **Singer → Lungs** gives the man
+4.8 L and the woman about 3.5 L. At 50 % they hold twice as much. At 0 the
 breath never ends. A voice that runs short loses pressure and, with Raw, turns
 hoarse. Each singing style starts you with its own Strain and Raw: more
 in pop, enka and anime, less in opera, sacred and choral.
 
-A build dial rebuilds the voice when it rests, which stops the song. Speak uses
-the Natural folds once a voice type is chosen. The plugin does not have these
-controls yet.
+A build change, including **Take**, rebuilds the voice and stops the song.
+Start another note or tune immediately to use the new body. The browser
+remembers Onset and Chest like Inhale. The build belongs to the current
+session. A fresh engine and the same inputs reproduce a take. A running
+instrument keeps its own clock between notes. Speak uses the Natural folds
+once a voice type is chosen. The plugin keeps its existing host controls.
+
+## Find a starting voice from vowels
+
+In the web app, choose a voice near the one you want and set its style.
+Open **Sing → Voice → Person → Fit**. Try **A**, **I** and **U** from the
+same person. Use one steady, unaccompanied vowel per file, ideally in a
+comfortable part of the range. One to five clips work, each 0.45–8 seconds,
+up to 8 MiB and 80–600 Hz. A mono PCM WAV is a good first choice.
+If the lyrics contain kana, **Japanese vowels** starts on. It sends
+あいうえお through Sing's pronunciation rules. Switch it off to use
+the IPA targets /a i u e o/ instead.
+
+**Find settings** compares each clip with CHIMERA singing the vowel at
+that pitch. Files stay in the browser. The search runs in a worker,
+separate from the audio thread. Cancel to stop the search. Close the
+dialog to release the selected files. Singing always uses the physical
+model, including after a fit.
+
+The table shows changes to Size, Throat, Thickness, Tube, Fossa, Pressed,
+Breathy and Bright. The RMS gap in dB measures the difference in relative
+harmonic levels on the chosen clips. **Apply** stops singing and cancels
+any recording in progress. **Undo** works until the dialog closes.
+Listen to words and notes outside the recording before deciding. A single
+high vowel gives little information about the shape of the throat.
+
+**Save voice** downloads the current settings, including any manual edits.
+To keep a suggestion, apply it first. **Load voice** previews the differences
+before applying. The JSON contains the body, voice source controls, range,
+Strain, Raw, Inhale, Onset and Chest. It leaves out recordings, file names,
+pitch, lyrics, tune and style. Choose the same style separately to reproduce
+the way the part is sung. A saved voice type restores the menu and the
+choice of source in Speak. If Fry is on, the search leaves it off for the
+comparison because it can pull the fundamental below the target pitch.
+
+To sing a score with a saved person, keep the files separate.
+
+```sh
+cargo run --release -p chimera-cli -- render notes phrase.json take.wav --voice-file chimera-voice.json
+```
+
+The file overrides the body, tone, range and Life controls. The score
+still sets the words, notes, style, vibrato and timing. The optional voice
+type in the second file does not recall its style over the score. Both
+**Load voice** and `--voice-file` can also read a score containing all the
+saved fields. The two range limits can be omitted for the automatic range.
+
+### How Fit compares voices
+
+This is a small [analysis-by-synthesis search](https://pubmed.ncbi.nlm.nih.gov/21476670/).
+The worker takes a stable 200 ms from each clip. It renders separate trials
+at 48 kHz, without vibrato, skips 250 ms for the attack and compares 200 ms.
+Four overlapping windows measure harmonics through 6 kHz. The search removes
+the mean level in dB, smooths neighbouring upper harmonics and gives each
+vowel equal weight. Two passes try smaller steps along eight controls, with
+at most 33 renders per vowel. Large changes carry a penalty, separate from
+the displayed RMS gap. The current settings win ties.
+
+Many different builds can produce similar levels. On high notes the
+[widely spaced harmonics can miss a resonance](https://newt.phys.unsw.edu.au/~jw/reprints/Joliveauetal.pdf).
+Microphone and room colour also affect the result. The estimates are
+settings for this instrument. They cannot identify a singer or recover
+the dimensions of that person's vocal tract.
 
 ## Render a melody
 
@@ -114,8 +194,22 @@ and `"source"` set any of the dials over it:
   "source": { "growl": 0.4, "cheeks": 0.5 }, "bpm": 72, "lyrics": "…", "notes": [[50, 2]] }
 ```
 
-`"body"` replaces the type's whole body. An unknown name in `"source"` is an
-error. `chimera render text out/hello "Good evening." intimate` speaks as one.
+`"body"` replaces the type's whole body. For example, the following is a
+complete two-note exercise. Try setting `onset` to 0.4 and then `chest` to
+0.8 to hear the start and the higher note separately. Most dials take
+fractions in JSON (100 % is 1). `take` takes a whole number.
+
+```json
+{
+  "preset": "solo", "bpm": 80, "lyrics": "あお",
+  "body": { "female": 1, "child": 0, "thickness": 0.94, "tube": 1.06, "fossa": 1.1, "take": 7 },
+  "source": { "onset": -0.35, "chest": 0.15 },
+  "notes": [[64, 2], [73, 2]]
+}
+```
+
+An unknown name in `"source"` is an error.
+`chimera render text out/hello "Good evening." intimate` speaks as one.
 
 ## What moves
 
@@ -152,12 +246,36 @@ Between phrases the singer waits, then draws the breath just before the next
 entry, for longer when the last phrase used more air. Gaps under 0.12 s go
 without one.
 With a light catch breath, a phrase just over six seconds can finish in
-one breath. A full catch keeps the original six-second threshold.
+one breath. On a long run Natural estimates how much air each catch can
+replace, allowing for the next consonant. Before a voiceless stop such
+as /k/, a short catch can use up to 40 ms more by building pressure
+during the closure. The release stays on time. The sound uses the
+simulated airflow. A comma can give the singer very little time to breathe. If
+**Air** keeps falling through a fast passage, leave a rest between phrases
+or turn down Lungs. At eight syllables a second there may be no vowel
+long enough to borrow time from. Automatic catches leave tied notes intact.
+
+At the beginning of a phrase the folds approach the first pitch while
+still quiet. On a long final vowel the singer carries some pressure into
+the release. Changing vibrato speed with depth at zero leaves the fold
+irregularity alone. On a held syllable played across keys, the direction
+of the pitch change also affects the blend of registers.
 
 The folds are still driven. This model cannot predict spontaneous changes
 of register. The same physical model serves all styles. The instrument
 uses no recorded audio or performance tracks.
 
+- [Hirano et al. (1971)](https://www.jstage.jst.go.jp/article/jibiinkoka1947/74/7/74_7_1189/_article/-char/ja)
+  observed changes in the thickness of a tenor's folds with register.
+  [Zhang (2016)](https://pmc.ncbi.nlm.nih.gov/articles/PMC4818279/)
+  varied thickness and glottal opening independently in a model. Here
+  Thickness changes the glottal depth, the lag between the lower and
+  upper edges and the time spent open. The amounts are estimates.
+- [Kitamura et al. (2005)](https://www.jstage.jst.go.jp/article/ast/26/1/26_1_16/_article/-char/en)
+  found individual differences in the lower throat across vowels.
+  [Dang and Honda (1997)](https://www.jaist.ac.jp/~jdang/DangLabHomePage/JAS00456.pdf)
+  measured how the piriform fossae affect the spectrum. Tube and Fossa
+  change the lengths of these airways independent of the whole tract.
 - The scale of the phase offset comes from [Titze, Jiang and Hsiao (1993)](https://journals.sagepub.com/doi/10.1177/000348949310200111)
   on excised canine larynges. The exact lag, compliance and damping in the model
   are estimates. [Titze (2008)](https://pmc.ncbi.nlm.nih.gov/articles/PMC2811547/)
@@ -184,9 +302,18 @@ uses no recorded audio or performance tracks.
   glottal openings are estimates between spontaneous speech's bursts (25 and
   16 ms) and those of the singer of [PJS](https://sites.google.com/site/shinnosuketakamichi/research-topics/pjs_corpus)
   (20 and 14). The planner shortens the release to fit fast notes.
+- [NINJAL's comparison of ダ and ラ](https://kotoba.ninjal.ac.jp/qa/yokuaru/qa-246/)
+  shows a longer contact farther forward for ダ in speech. In connected
+  Japanese singing the tongue tip reaches the teeth for だ, で and ど.
+  The tap keeps its brief contact farther back. The note times stay put.
 - [Yamakawa et al.](https://www.internationalphoneticassociation.org/icphs-proceedings/ICPhS2011/OnlineProceedings/RegularSession/Yamakawa/Yamakawa.pdf)
   studied Japanese sibilants. We compare the spectrum near release. The
   lip targets and 25 ms transition on either side are synthesis choices.
+- In sung し, Natural brings the tongue tip closer to the front teeth
+  and lowers it to keep the air channel open. This moves more of the
+  friction energy above 5 kHz. The following Japanese vowel determines
+  the gesture, so しゃ and ひ keep their own positions. See
+  [the comparison with ひ](hill-climb/log.md#separating-sung-し-from-ひ).
 - [Measurements of mixed voice](https://pubmed.ncbi.nlm.nih.gov/33518476/)
   place its open quotient between chest and falsetto. The Natural source
   uses a quadratic rise in open time across registers at fixed drive.

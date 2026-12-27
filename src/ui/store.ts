@@ -3,7 +3,7 @@ import { engine } from "../audio/AudioEngine.ts";
 import { inPlugin } from "../audio/pluginBridge.ts";
 import { DEFAULT_SOURCE, VOICE_TYPES, type VoiceSource } from "../wasm/engine.ts";
 import { NEUTRAL, restTip, type HumanArtic } from "../wasm/engine.ts";
-import { defaultF0, PRESETS, sameBody, type BodyMix, type Build } from "./body.ts";
+import { defaultF0, PRESETS, sameBody, TYPE_KEYS, type BodyMix, type Build } from "./body.ts";
 import type { BodyName } from "../worklet/protocol.ts";
 import { creatureById } from "../wasm/engine.ts";
 import type { ParamDef } from "../wasm/types.ts";
@@ -131,12 +131,23 @@ function updateGate(s: { hold: boolean; heldNotes: number[]; mode: Mode; keyCall
   engine.gate(s.hold || (keysBreathe && s.heldNotes.length > 0) ? 1 : 0);
 }
 
-/** What a voice type sets in the source; the others go back to the default. */
-const TYPE_KEYS = ["pressure", "tension", "breathiness", "brightness", "roughness", "fry", "cheeks", "falsetto", "growl"] as const;
-
 /** A build dial's rebuild waits this long (ms) for the next turn: each one is a new airway. */
 const BUILD_REST = 250;
 let buildTimer: ReturnType<typeof setTimeout> | undefined;
+
+/** Rebuilding after the first note would discard its score or reset its pitch. */
+function flushBuild(): void {
+  const s = useStore.getState();
+  if (buildTimer !== undefined) s.setBody(s.body);
+}
+
+/** Claim the voice for a tune before it waits for audio. An earlier key still
+ * waiting for the same startup mustn't replay and cancel the tune. */
+export function commitBuild(): BodyMix {
+  flushBuild();
+  session++;
+  return useStore.getState().body;
+}
 
 /**
  * Sing owns these source controls. Keep them out of Tone presets, other modes and the plugin.
@@ -156,6 +167,8 @@ function applySingVoice() {
     strain: person ? sing.strain : 0,
     raw: person ? sing.raw : 0,
     inhale: singing ? sing.inhale : 0,
+    onset: singing ? sing.onset : 0,
+    chest: singing ? sing.chest : 0,
   });
 }
 
@@ -218,7 +231,7 @@ export const useStore = create<State>((set, get) => ({
     const prev = get().mode;
     if (prev === m) return;
     // a build dial still resting: its voice is wanted before the mode changes
-    if (buildTimer !== undefined) get().setBody(get().body);
+    flushBuild();
     if (inPlugin) {
       // Rust stops the notes and the breath when the mode changes, and applies Beatbox's posture
       // on the audio thread without overwriting Play's host parameters
@@ -378,7 +391,13 @@ export const useStore = create<State>((set, get) => ({
   },
   previewBody: (b) => set({ body: b }),
   setBuild: (v) => {
-    set((s) => ({ body: { ...s.body, ...v } }));
+    const current = get().body;
+    const body = { ...current, ...v };
+    // A drag within one dial step mustn't cancel a key or restart the timer.
+    if (sameBody(current, body)) return;
+    // A key still waiting for audio belonged to the previous body.
+    session++;
+    set({ body });
     clearTimeout(buildTimer);
     buildTimer = setTimeout(() => get().setBody(get().body), BUILD_REST);
   },
@@ -431,6 +450,7 @@ export const useStore = create<State>((set, get) => ({
       engine.pluginNote(midi, true, velocity);
       return;
     }
+    if (get().mode === "sing" || get().mode === "play") flushBuild();
     const s = get();
     const press = ++pressSerial;
     pressOf.set(midi, press);
@@ -523,5 +543,5 @@ engine.onRebuilt(() => {
 
 // the singer follows the Sing store's values (and the mode, in setMode)
 useSing.subscribe((s, p) => {
-  if (s.natural !== p.natural || s.lungs !== p.lungs || s.support !== p.support || s.vibratoPulse !== p.vibratoPulse || s.strain !== p.strain || s.raw !== p.raw || s.inhale !== p.inhale) applySingVoice();
+  if (s.natural !== p.natural || s.lungs !== p.lungs || s.support !== p.support || s.vibratoPulse !== p.vibratoPulse || s.strain !== p.strain || s.raw !== p.raw || s.inhale !== p.inhale || s.onset !== p.onset || s.chest !== p.chest) applySingVoice();
 });

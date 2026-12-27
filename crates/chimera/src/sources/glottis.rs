@@ -22,8 +22,14 @@ pub struct GlottisParams {
     pub chink: f64,
     /// how much of the chink (cm²) the natural folds close when driven ([`CLOSING_EFFORT`])
     pub closed_gap: f64,
+    /// Recruitment of the contacting edges, separate from the residual area.
+    pub contact_strength: f64,
+    /// Convert a physical abduction in cm² back to its reference-size posture.
+    pub inverse_area_scale: f64,
     /// 0..1: how thick the folds are, a woman's to a man's: how firmly the natural ones shut ([`THICK_FIRM`])
     pub thick: f64,
+    /// Relative vertical depth traversed by the mucosal wave.
+    pub thickness: f64,
     /// open quotient 0..1
     pub open_quotient: f64,
     /// how much of the cycle folds held apart lose of their closed phase, per cm² of abduction
@@ -81,7 +87,10 @@ pub const DEFAULT_GLOTTIS: GlottisParams = GlottisParams {
     abduction: 0.0,
     chink: 0.006,
     closed_gap: 0.0,
+    contact_strength: 0.0,
+    inverse_area_scale: 1.0,
     thick: 1.0,
+    thickness: 1.0,
     open_quotient: 0.62,
     open_with_abduction: 0.0,
     skew: 0.62,
@@ -127,10 +136,12 @@ const SHUT_OPEN_PHASE: (f64, f64) = (0.16, -0.08);
 const CONTACT_LAG: f64 = 0.055;
 /// Additional slow 1/f pitch drift (cents) at `natural` 1.
 pub const NAT_DRIFT_CENTS: f64 = 7.0;
-/// Vibrato rate wander (fraction, 1/f drift) and cycle-to-cycle extent SD (AR(1)) at `natural` 1
-/// (Prame 1994; CSD & live singer measurements: rate/extent vary strongly from cycle to cycle).
-pub const NAT_VIB_RATE_WANDER: f64 = 0.16;
-pub const NAT_VIB_EXTENT_SD: f64 = 0.26;
+/// Additional rate wander at `natural` 1. In a sustained tone
+/// (VocalSet long tones) the period varies less than the extent.
+/// The score still shapes how the vibrato builds and speeds up.
+pub const NAT_VIB_RATE_WANDER: f64 = 0.06;
+/// Cycle-to-cycle extent SD (AR(1)).
+pub const NAT_VIB_EXTENT_SD: f64 = 0.15;
 pub const NAT_VIB_EXTENT_CORR: f64 = 0.55;
 pub const NAT_VIB_EXTENT_MAX: f64 = 0.55;
 
@@ -257,32 +268,40 @@ pub struct ParametricGlottis {
 
 impl ParametricGlottis {
     pub fn new(fs: f64) -> Self {
+        Self::with_take(fs, 0)
+    }
+
+    pub(crate) fn with_take(fs: f64, take: u32) -> Self {
+        let seed = |id| crate::math::take_seed(id, take);
+        // Even a perfectly steady unison should not begin in phase. Keep these
+        // draws separate from the cycle perturbations and the vibrato's extent.
+        let phase = |id| if take == 0 { 0.0 } else { Rng::new(seed(id)).next() };
         ParametricGlottis {
             fs,
             params: DEFAULT_GLOTTIS,
-            phase: 0.0,
+            phase: phase(7001),
             cycle_amp: 1.0,
             cycle_period_scale: 1.0,
             cycle_index: 0,
             chaos_x: 0.37,
-            vib_phase: 0.0,
-            rng: Rng::new(777),
-            drift: Drift::new(fs / 32.0, 0.3, 4242),
+            vib_phase: phase(7019),
+            rng: Rng::new(seed(777)),
+            drift: Drift::new(fs / 32.0, 0.3, seed(4242)),
             drift_value: 0.0,
             drift_counter: 0,
             pitch_factor: 1.0,
             vib_extent: 0.0,
-            vib_rng: Rng::new(5113),
+            vib_rng: Rng::new(seed(5113)),
             vib_swing: 0.0,
             pulse_sm: 0.0,
             mix: 0.0,
             cover: Cover::default(),
-            growl: Growl::new(),
-            adduction: Drift::new(fs / 32.0, 0.85, 8111),
+            growl: Growl::new(seed(3301)),
+            adduction: Drift::new(fs / 32.0, 0.85, seed(8111)),
             contact: 0.0,
             spread: 0.0,
-            nat_rng: Rng::new(9187),
-            nat_vib_drift: Drift::new(fs / 32.0, 0.55, 7331),
+            nat_rng: Rng::new(seed(9187)),
+            nat_vib_drift: Drift::new(fs / 32.0, 0.55, seed(7331)),
             nat_vib_rate_val: 0.0,
             nat_vib_ext: 0.0,
             nat_amp_ar: 0.0,
@@ -397,12 +416,15 @@ impl ParametricGlottis {
             // posterior leak. Opening the gap alone made the source faint.
             let driven = smoothstep(CLOSING_EFFORT.0, CLOSING_EFFORT.1, p.effort);
             p.chink = js_max(0.0, p.chink - p.closed_gap * nat * driven) * (1.0 + nat * (0.12 + release));
-            if p.closed_gap > 0.0 {
-                let chest = nat * js_max(0.0, 1.0 - p.register);
+            if p.contact_strength > 0.0 {
+                // Fading to a soft voice used to switch all three terms off
+                // in one step when the last bit of posterior closure went.
+                let contact = nat * p.contact_strength;
+                let chest = contact * js_max(0.0, 1.0 - p.register);
                 let (soft, firm) = (chest * (1.0 - p.thick), chest * driven * p.thick);
                 p.closure_sharpness = js_min(1.0, p.closure_sharpness * lerp(1.0, THIN_SOFT.0, soft) + THICK_FIRM.0 * firm);
                 p.skew += THICK_FIRM.1 * firm - THIN_SOFT.1 * soft;
-                p.open_quotient += lerp(SHUT_OPEN_PHASE.0, SHUT_OPEN_PHASE.1, p.thick) * nat * driven;
+                p.open_quotient += lerp(SHUT_OPEN_PHASE.0, SHUT_OPEN_PHASE.1, p.thick) * contact * driven;
             }
             p.amplitude *= 1.0 + 0.20 * nat;
         }
@@ -415,7 +437,10 @@ impl ParametricGlottis {
 
         // voicing gate: pressure above threshold, adduction sufficient, not forcibly closed
         let pressure_gate = smoothstep(self.threshold * 0.8, self.threshold * 1.6, self.dp_sm);
-        let adduct_gate = 1.0 - smoothstep(0.08, 0.22, self.static_sm - p.chink);
+        // Resting angle, not absolute area, determines how easily the
+        // edges meet (Zhang 2016, JASA 139). Keep the actual area for flow.
+        let abduction = (self.static_sm - p.chink) * lerp(1.0, p.inverse_area_scale, nat);
+        let adduct_gate = 1.0 - smoothstep(0.08, 0.22, abduction);
         let target = pressure_gate * adduct_gate * (1.0 - self.closure_sm);
         self.voicing_sm += self.voice_coef * (target - self.voicing_sm);
         self.voicing = self.voicing_sm;
@@ -473,7 +498,7 @@ impl ParametricGlottis {
         // pulse shape within the cycle
         let mut oq = clamp(p.open_quotient - 0.18 * (p.effort - 0.5), 0.25, 0.98);
         // the chink is left out: it's a gap behind folds that still meet
-        oq = js_min(0.98, oq + p.open_with_abduction * js_max(0.0, self.static_sm - p.chink));
+        oq = js_min(0.98, oq + p.open_with_abduction * js_max(0.0, abduction));
         if p.fry > 0.0 {
             oq = oq * (1.0 - p.fry) + 0.28 * p.fry;
         }
@@ -493,7 +518,7 @@ impl ParametricGlottis {
             // unison. A lingering gap still softens the closing edge.
             let firm = clamp(0.55 + 1.5 * pressed + 3.0 * (0.5 * CONTACT_LAG - self.spread), 0.0, 0.95);
             let sharp = p.closure_sharpness + firm * (1.0 - p.closure_sharpness) * smoothstep(0.0, 0.20, p.closure_sharpness);
-            let raw = longitudinal_area(self.phase, oq_n, skew, p.register, sharp, load, self.spread);
+            let raw = CoverPulse::new(skew, p.register, sharp, load, p.thickness).area(self.phase, oq_n, self.spread);
             // A shorter local return time now that the two sections
             // explicitly account for part of the duration of contact.
             let ta_scale = clamp(1.0 + 0.4 * (oq_n - 0.58) + 0.35 * p.register - 0.25 * (p.effort - 0.65) + self.nat_ta_ar, 0.45, 2.2);
@@ -542,7 +567,10 @@ impl ParametricGlottis {
     /// The curve is a model choice. Its correction vanishes at both ends.
     fn compression(&self, p: &GlottisParams) -> f64 {
         let mixed = REGISTER_OQ * p.register * (1.0 - p.register);
-        0.12 * self.contact + 0.20 * (p.effort - 0.5) + mixed
+        // Let contact drift move the open quotient by at most ten
+        // points. At ±24 it nearly doubled the within-note variation
+        // of the high harmonics on straight vowels (VocalSet).
+        0.05 * self.contact + 0.20 * (p.effort - 0.5) + mixed
     }
 
     /// Smoothed source blend, for matching gain changes to changes of the pulse.
@@ -582,7 +610,9 @@ impl ParametricGlottis {
         if self.vib_phase > 1.0 {
             self.vib_phase -= 1.0;
             let c = NAT_VIB_EXTENT_CORR;
-            let g = clamp(self.nat_rng.gauss(), -2.5, 2.5);
+            // The rate dial must not reorder the perturbations of the
+            // glottal pulse, even when the vibrato is inaudible.
+            let g = clamp(self.vib_rng.gauss(), -2.5, 2.5);
             self.nat_vib_ext = clamp(c * self.nat_vib_ext + sqrt(1.0 - c * c) * NAT_VIB_EXTENT_SD * g, -NAT_VIB_EXTENT_MAX, NAT_VIB_EXTENT_MAX);
         }
         let wave = sin(TAU * self.vib_phase) * (1.0 + nat * self.nat_vib_ext);
@@ -660,8 +690,8 @@ const GROWL_CLOSING: f64 = -3.218875824868201;
 const GROWL_THIRD: f64 = 240.0;
 
 impl Growl {
-    fn new() -> Growl {
-        Growl { every: 2, at: 0, depth: 1.0, rng: Rng::new(3301) }
+    fn new(seed: u32) -> Growl {
+        Growl { every: 2, at: 0, depth: 1.0, rng: Rng::new(seed) }
     }
 
     /// The voice begins a new cycle.
@@ -688,43 +718,65 @@ impl Growl {
     }
 }
 
-/// Two equal lengths of the vibrating slit share one period. The posterior
-/// half opens first and closes last. Preserve the mean local open quotient,
-/// and leave both sections closed before the next cycle begins.
-#[inline]
-fn longitudinal_area(ph: f64, oq: f64, skew: f64, register: f64, sharp: f64, load: f64, spread: f64) -> f64 {
-    let lag = js_min(0.97 - oq, spread);
-    let rear = cover_area(ph, oq + lag, skew, register, sharp, load);
-    let front = if ph < lag { 0.0 } else { cover_area(ph - lag, oq - lag, skew, register, sharp, load) };
-    0.5 * (rear + front)
+/// Both halves of the slit experience the same pressure and vertical
+/// wave. Only their opening times and duration of contact differ.
+struct CoverPulse {
+    skew: f64,
+    extent: f64,
+    sharp: f64,
+    load: f64,
+    delta: f64,
 }
 
-/// Kinematic glottis. The inferior margin opens first and limits the closing
-/// flow, the superior margin limits the opening flow. For two cosine excursions
-/// separated by 2δ, the narrower gap is cos(|θ| + δ). Round their crossing at
-/// the crest and integrate a parabolic gap along the folds (area ∝ gap^1.5).
-/// The assumed modal phase lag is 54° across the active depth, reduced in head
-/// voice. Scale informed by Titze, Jiang & Hsiao (1993), 30–60°/mm in excised
-/// larynges. The driven oscillation keeps the score's period, including at rest.
-#[inline]
-fn cover_area(ph: f64, oq: f64, skew: f64, register: f64, sharp: f64, load: f64) -> f64 {
-    if ph >= oq {
-        return 0.0;
+impl CoverPulse {
+    #[inline]
+    fn new(skew: f64, register: f64, sharp: f64, load: f64, depth: f64) -> Self {
+        Self {
+            skew: clamp(4.0 * (skew - 0.5) + 0.18 * load, -0.85, 0.9),
+            extent: 0.70 - 0.20 * sharp + 0.08 * register,
+            sharp,
+            load,
+            // At a fixed wave speed the phase difference increases with depth.
+            delta: PI * 0.15 * (1.0 - 0.45 * register) * depth,
+        }
     }
-    let t = ph / oq;
-    let skew = clamp(4.0 * (skew - 0.5) + 0.18 * load, -0.85, 0.9);
-    let u = 2.0 * (t - skew * t * (1.0 - t)) - 1.0;
-    // Separate time open (t above) from the angular excursion up to
-    // contact. With long open phases the old edge approached cos(π),
-    // almost stopping both margins just before they met. The resulting
-    // closure lost the upper partials even when the singer pressed harder.
-    let delta = PI * 0.15 * (1.0 - 0.45 * register);
-    let extent = js_min(oq, 0.70 - 0.20 * sharp + 0.08 * register);
-    let edge = cos(PI * extent + delta);
-    let angle = PI * extent * sqrt((u * u + 0.01) / 1.01);
-    let gap = js_max(0.0, (cos(angle + delta) - edge) / (cos(delta) - edge));
-    let width = sqrt(gap);
-    gap * (width + sharp * (1.0 - width)) * (1.0 + 0.18 * load)
+
+    /// Two equal lengths of the vibrating slit share one period. The posterior
+    /// half opens first and closes last. Preserve the mean local open quotient,
+    /// and leave both sections closed before the next cycle begins.
+    #[inline]
+    fn area(&self, ph: f64, oq: f64, spread: f64) -> f64 {
+        let lag = js_min(0.97 - oq, spread);
+        let rear = self.local(ph, oq + lag);
+        let front = if ph < lag { 0.0 } else { self.local(ph - lag, oq - lag) };
+        0.5 * (rear + front)
+    }
+
+    /// Kinematic glottis. The inferior margin opens first and limits the closing
+    /// flow, the superior margin limits the opening flow. For two cosine excursions
+    /// separated by 2δ, the narrower gap is cos(|θ| + δ). Round their crossing at
+    /// the crest and integrate a parabolic gap along the folds (area ∝ gap^1.5).
+    /// The assumed modal phase lag is 54° across the active depth, reduced in head
+    /// voice. Scale informed by Titze, Jiang & Hsiao (1993), 30–60°/mm in excised
+    /// larynges. The driven oscillation keeps the score's period, including at rest.
+    #[inline]
+    fn local(&self, ph: f64, oq: f64) -> f64 {
+        if ph >= oq {
+            return 0.0;
+        }
+        let t = ph / oq;
+        let u = 2.0 * (t - self.skew * t * (1.0 - t)) - 1.0;
+        // Separate time open (t above) from the angular excursion up to
+        // contact. With long open phases the old edge approached cos(π),
+        // almost stopping both margins just before they met. The resulting
+        // closure lost the upper partials even when the singer pressed harder.
+        let extent = js_min(oq, self.extent);
+        let edge = cos(PI * extent + self.delta);
+        let angle = PI * extent * sqrt((u * u + 0.01) / 1.01);
+        let gap = js_max(0.0, (cos(angle + self.delta) - edge) / (cos(self.delta) - edge));
+        let width = sqrt(gap);
+        gap * (width + self.sharp * (1.0 - width)) * (1.0 + 0.18 * self.load)
+    }
 }
 
 /// Normalised area pulse (0..1) at cycle phase ph.
@@ -748,17 +800,18 @@ fn shape(ph: f64, oq: f64, skew: f64, sharp: f64) -> f64 {
 fn a_long_open_phase_still_closes_with_contact() {
     // Fraction of the aperture left 2% before contact. Extending the
     // open phase used to bring the edges nearly to rest at the midline.
-    let remaining = |oq, sharp| cover_area(0.98 * oq, oq, 0.62, 0.4, sharp, 0.0);
+    let remaining = |oq, sharp| CoverPulse::new(0.62, 0.4, sharp, 0.0, 1.0).local(0.98 * oq, oq);
     let modal = remaining(0.65, 0.7);
     let long = remaining(0.90, 0.7);
     assert!(long > 0.8 * modal && long > 2.0 * remaining(0.90, 0.1));
-    assert_eq!(cover_area(0.90, 0.90, 0.62, 0.4, 0.7, 0.0), 0.0);
+    assert_eq!(CoverPulse::new(0.62, 0.4, 0.7, 0.0, 1.0).local(0.90, 0.90), 0.0);
 }
 
 #[test]
 fn staggered_contact_preserves_a_closed_phase() {
-    let slit = |ph, oq, lag| longitudinal_area(ph, oq, 0.62, 0.4, 0.7, 0.0, lag);
-    let local = |ph, oq| cover_area(ph, oq, 0.62, 0.4, 0.7, 0.0);
+    let pulse = CoverPulse::new(0.62, 0.4, 0.7, 0.0, 1.0);
+    let slit = |ph, oq, lag| pulse.area(ph, oq, lag);
+    let local = |ph, oq| pulse.local(ph, oq);
     for ph in [0.01, 0.34, 0.59, 0.70] {
         assert_eq!(slit(ph, 0.6, 0.0), local(ph, 0.6));
     }

@@ -1,6 +1,6 @@
 /**
  * Main-thread side of the audio engine: AudioContext + worklet node + analyser, coalesced
- * parameter messages (at most one per animation frame per kind) and telemetry fan-out.
+ * parameter messages (per animation frame or before an attack) and telemetry fan-out.
  */
 import workletUrl from "../worklet/processor.ts?worker&url";
 import { chimeraModule } from "../wasm/chimera.ts";
@@ -303,6 +303,7 @@ export class AudioEngine {
 
   /** Send a gestural plan (times relative to now). Returns the request id. */
   schedule(plan: { gestures: import("../wasm/types.ts").Gesture[]; segments: import("../wasm/types.ts").PlannedSegment[]; end: number }, replace = true): number {
+    this.flushVoice();
     const id = ++this.speakId;
     this.send({ type: "schedule", gestures: plan.gestures, segments: plan.segments, end: plan.end, id, replace });
     return id;
@@ -440,6 +441,7 @@ export class AudioEngine {
 
   /** Gestures planned on the main thread, times relative to arrival + lead (live playing). */
   scheduleGestures(gestures: import("../wasm/types.ts").Gesture[], lead = 0.006): void {
+    this.flushVoice();
     this.send({ type: "schedule", gestures, segments: [], end: 0, id: ++this.speakId, replace: false, lead });
   }
 
@@ -453,10 +455,13 @@ export class AudioEngine {
   }
 
   setBody(body: BodyMix): void {
+    // A body change resets the base pitch. Don't replay the old pitch over it.
+    this.flushVoice();
     this.send({ type: "body", body });
   }
 
   gate(level: number): void {
+    if (level > 0) this.flushVoice();
     this.send({ type: "gate", level });
   }
 
@@ -474,20 +479,26 @@ export class AudioEngine {
     this.scheduleFlush();
   }
 
+  // A live note starts in 6 ms. Waiting for a frame here can miss the onset
+  // entirely. The already queued callback can still carry later dial changes.
+  private flushVoice(): void {
+    if (this.pendingArtic || this.pendingTipFree !== undefined) {
+      this.send({ type: "artic", values: this.pendingArtic ?? {}, tipFree: this.pendingTipFree });
+      this.pendingArtic = null;
+      this.pendingTipFree = undefined;
+    }
+    if (this.pendingSource) {
+      this.send({ type: "source", values: this.pendingSource });
+      this.pendingSource = null;
+    }
+  }
+
   private scheduleFlush(): void {
     if (this.flushScheduled) return;
     this.flushScheduled = true;
     const flush = () => {
       this.flushScheduled = false;
-      if (this.pendingArtic || this.pendingTipFree !== undefined) {
-        this.send({ type: "artic", values: this.pendingArtic ?? {}, tipFree: this.pendingTipFree });
-        this.pendingArtic = null;
-        this.pendingTipFree = undefined;
-      }
-      if (this.pendingSource) {
-        this.send({ type: "source", values: this.pendingSource });
-        this.pendingSource = null;
-      }
+      this.flushVoice();
       if (this.pendingCParams) {
         this.send({ type: "cparams", values: this.pendingCParams });
         this.pendingCParams = null;

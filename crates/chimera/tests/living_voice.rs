@@ -152,6 +152,59 @@ fn a_note_outside_the_range_strains() {
     assert!(l < -1.0, "below: {l:+.1} dB");
 }
 
+/// The folds feel the pitch being sung, including a bend, at the speed of the glide.
+#[test]
+fn strain_follows_the_bent_note() {
+    let mut v = voice(FS, build(47.0, 61.0), 55.0, &SourcePatch { strain: Some(1.0), ..NONE });
+    let mut b = [0f32; 480]; // 10 ms
+    for _ in 0..45 {
+        v.render(&mut b);
+    }
+    v.bend = 2.0;
+    v.render(&mut b);
+    assert_eq!(v.glottis.params.press, 0.0, "still gliding within the range");
+    for (bend, expected) in [(2.0, 0.8..=1.0), (0.5, -0.6..=-0.25), (1.0, 0.0..=0.0)] {
+        v.bend = bend;
+        for _ in 0..20 {
+            v.render(&mut b);
+        }
+        let press = v.glottis.params.press;
+        assert!(expected.contains(&press), "bend {bend}, press {press}");
+    }
+}
+
+/// Leaving Sing turns the lungs off. Even halfway through an in-breath the folds must close again.
+#[test]
+fn an_interrupted_breath_releases_the_folds() {
+    let mut v = voice(FS, BodyMix::MALE, 55.0, &SourcePatch { lungs: Some(1.0), inhale: Some(1.0), ..NONE });
+    let mut t = VoiceTelemetry::default();
+    let mut b = [0f32; 480];
+    for _ in 0..197 {
+        v.render(&mut b);
+    }
+    v.telemetry(&mut t);
+    assert!(t.p_lung < -0.5, "expected an in-breath, got {} cmH₂O", t.p_lung);
+    for off in ["lungs", "inhale", "score"] {
+        let mut v = v.clone();
+        match off {
+            "lungs" => v.set_source(&SourcePatch { lungs: Some(0.0), ..NONE }),
+            "inhale" => v.set_source(&SourcePatch { inhale: Some(0.0), ..NONE }),
+            _ => v.cancel_score(),
+        }
+        for _ in 0..12 {
+            v.render(&mut b);
+        }
+        v.telemetry(&mut t);
+        assert!(t.p_lung.abs() < 0.01, "{off} off, still drawing {} cmH₂O", t.p_lung);
+        v.set_gate(1.0);
+        for _ in 0..30 {
+            v.render(&mut b);
+        }
+        v.telemetry(&mut t);
+        assert!(t.p_lung > 6.0 && t.voicing > 0.9 && t.out_rms > 1e-4, "{off} off, next note: {} cmH₂O, voicing {}, RMS {}", t.p_lung, t.voicing, t.out_rms);
+    }
+}
+
 /// The breath is drawn just before the next entry, not when the last one ends, and heard. It fills the lungs, and it is
 /// over before the voice comes in.
 #[test]

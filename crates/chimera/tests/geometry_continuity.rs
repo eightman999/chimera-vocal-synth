@@ -271,7 +271,6 @@ fn no_area_jumps_as_the_lower_lip_tucks_for_f() {
 }
 
 #[test]
-#[ignore = "known, not yet fixed: run with --ignored. Found by the batch-2 review; already on main (0.30 cm²)"]
 fn no_area_jumps_as_a_protruded_lower_lip_tucks() {
     // With the lips protruded and narrowed, the first front ray (behind the lower lip's edge, so
     // not under the handover ramp) switches to a higher crossing of the lower lip's curve as the

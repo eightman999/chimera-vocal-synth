@@ -50,7 +50,7 @@ export interface HumanArtic {
 /**
  * A body between the three calibrated ones (mirrors the engine's BodyMix): `female` from the adult
  * male (0) to the adult female (1), `child` from adult (0) to child (1). The rest is one person's
- * build on top of that average (the engine's BodyTraits; left out: 1, 1, 1 and 0s).
+ * build on top of that average (the engine's BodyTraits; lengths default to 1, others to 0).
  */
 export interface BodyMix {
   female: number;
@@ -61,6 +61,14 @@ export interface BodyMix {
   throat?: number;
   /** the vocal folds' length, 0.6..1.5 (longer speaks lower) */
   folds?: number;
+  /** Thickness of the vibrating edge, relative to the body, 0.7..1.3 */
+  thickness?: number;
+  /** Length of the tube just above the folds, 0.85..1.15 */
+  tube?: number;
+  /** Depth of the piriform fossae, 0.8..1.2 */
+  fossa?: number;
+  /** Independent, repeatable performance, 0..99 */
+  take?: number;
   /** the extra paranasal sinuses, 0..1 */
   sinuses?: number;
   /** the lowest and highest notes (MIDI) this person sings with ease (0 or left out: what the build gives, `rangeOf` in src/ui/body.ts) */
@@ -92,6 +100,10 @@ export interface HumanBody {
   lipWidth: number;
   /** length of the membranous vocal fold, the part that vibrates (1 = adult male) */
   foldLength: number;
+  thickness: number;
+  tube: number;
+  fossa: number;
+  take: number;
   /** how much more of the cycle the folds spend apart than an adult man's (0.13 = 13 points of open quotient) */
   openPhase: number;
   /** how far the extra paranasal sinuses open into the nose, 0..1 */
@@ -178,6 +190,10 @@ export interface VoiceSource {
   raw: number;
   /** 0..1 how loud the breath between phrases is drawn; only with lungs > 0 */
   inhale: number;
+  /** -1..1 air before contact to firm attack */
+  onset: number;
+  /** 0..1 carry chest voice into loud high notes */
+  chest: number;
 }
 
 export interface VoiceTelemetry {

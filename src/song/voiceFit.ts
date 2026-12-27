@@ -1,0 +1,146 @@
+/** The vowel search runs away from the audio thread. Only the dial changes
+ * travel back. No samples, filenames, or frame-by-frame controls in a fit. */
+import type { BodyMix, HumanArtic, VoiceSource } from "../wasm/types.ts";
+
+export type Vowel = "a" | "i" | "u" | "e" | "o";
+export const kanaVowels: Record<Vowel, string> = { a: "あ", i: "い", u: "う", e: "え", o: "お" };
+export interface VowelClip {
+  vowel: Vowel;
+  pcm: Float32Array;
+  rate: number;
+}
+
+/** Hold everything else, including range, style and take, fixed. */
+export interface VoiceBasis {
+  body: BodyMix;
+  source: Partial<VoiceSource>;
+  artic?: Partial<HumanArtic>;
+  tipFree?: boolean;
+  /** Use Sing's kana front end for the reference vowels. */
+  kana?: boolean;
+  style: string;
+  natural: number;
+  openness: number;
+  support: number;
+  posture: number;
+  register: number;
+  pitchAdapt: number;
+  nasal: number;
+  lungs: number;
+  strain: number;
+  raw: number;
+  onset: number;
+  chest: number;
+}
+
+export interface VoiceDials {
+  body: Required<Pick<BodyMix, "size" | "throat" | "thickness" | "tube" | "fossa">>;
+  source: Pick<VoiceSource, "tension" | "breathiness" | "brightness">;
+}
+
+export interface VoiceFit {
+  dials: VoiceDials;
+  /** RMS difference in relative harmonic levels, dB. Lower is closer. */
+  before: number;
+  after: number;
+  pitches: { vowel: Vowel; hz: number }[];
+}
+
+export interface FitRequest {
+  module: WebAssembly.Module;
+  basis: VoiceBasis;
+  clips: VowelClip[];
+}
+
+export type FitMessage =
+  | { progress: number }
+  | { problem: "vowel" | "simulation"; vowel?: Vowel }
+  | { result: VoiceFit };
+
+// A few MB of compressed audio can decode to minutes of PCM. Check the
+// container first. Close the media element and revoke the local URL on abort.
+async function clipDuration(file: File, signal: AbortSignal): Promise<number> {
+  const audio = new Audio();
+  const url = URL.createObjectURL(file);
+  let cancel: () => void;
+  try {
+    return await new Promise<number>((resolve) => {
+      cancel = () => resolve(NaN);
+      signal.addEventListener("abort", cancel, { once: true });
+      audio.preload = "metadata";
+      audio.onloadedmetadata = () => resolve(audio.duration);
+      audio.onerror = cancel;
+      audio.src = url;
+    });
+  } finally {
+    signal.removeEventListener("abort", cancel!);
+    audio.onerror = audio.onloadedmetadata = null;
+    audio.removeAttribute("src");
+    audio.load();
+    URL.revokeObjectURL(url);
+  }
+}
+
+/** Decode one short take at a time. A disconnected context never plays the
+ * user's recording. Pick one channel instead of cancelling out-of-phase mics. */
+async function decode(context: OfflineAudioContext, vowel: Vowel, file: File, signal: AbortSignal): Promise<VowelClip> {
+  const label = vowel.toUpperCase();
+  if (file.size > 8 * 1024 * 1024) throw new Error(`${label}: choose a clip under 8 MiB.`);
+  const invalid = new Error(`${label}: could not decode this clip. Try a mono PCM WAV.`);
+  const length = new Error(`${label}: choose 0.45–8 seconds of one vowel.`);
+  const duration = await clipDuration(file, signal);
+  signal.throwIfAborted();
+  if (!Number.isFinite(duration)) throw invalid;
+  if (duration < 0.44 || duration > 8.1) throw length; // allow container padding
+  const bytes = await file.arrayBuffer();
+  signal.throwIfAborted();
+  let audio: AudioBuffer;
+  try {
+    audio = await context.decodeAudioData(bytes);
+  } catch {
+    throw invalid;
+  }
+  signal.throwIfAborted();
+  if (audio.duration < 0.45 || audio.duration > 8) throw length;
+  let best = -1, channel = 0;
+  for (let i = 0; i < audio.numberOfChannels; i++) {
+    let energy = 0;
+    const x = audio.getChannelData(i);
+    for (let j = 0; j < x.length; j++) energy += x[j] * x[j];
+    if (energy > best) { best = energy; channel = i; }
+  }
+  return { vowel, pcm: audio.getChannelData(channel).slice(), rate: audio.sampleRate };
+}
+
+export async function fitFiles(module: WebAssembly.Module, createWorker: () => Worker, basis: VoiceBasis,
+  files: Partial<Record<Vowel, File>>, signal: AbortSignal, progress: (f: number) => void): Promise<VoiceFit> {
+  signal.throwIfAborted();
+  const context = new OfflineAudioContext(1, 1, 48000);
+  const clips: VowelClip[] = [];
+  for (const vowel of ["a", "i", "u", "e", "o"] as const) {
+    const file = files[vowel];
+    if (!file) continue;
+    clips.push(await decode(context, vowel, file, signal));
+    signal.throwIfAborted();
+  }
+  if (!clips.length) throw new Error("Choose at least one vowel.");
+  const worker = createWorker();
+  let cancel: () => void;
+  try {
+    return await new Promise<VoiceFit>((resolve, reject) => {
+      cancel = () => reject(signal.reason);
+      signal.addEventListener("abort", cancel, { once: true });
+      worker.onerror = worker.onmessageerror = () => reject(new Error("Could not start the fitting worker."));
+      worker.onmessage = ({ data }: MessageEvent<FitMessage>) => {
+        if ("progress" in data) progress(data.progress);
+        else if ("result" in data) resolve(data.result);
+        else if (data.vowel) reject(new Error(`${data.vowel.toUpperCase()}: sing a steady vowel at 80–600 Hz without accompaniment.`));
+        else reject(new Error("Could not sing these vowels. Try a different voice type."));
+      };
+      worker.postMessage({ module, basis, clips } satisfies FitRequest, clips.map((c) => c.pcm.buffer));
+    });
+  } finally {
+    signal.removeEventListener("abort", cancel!);
+    worker.terminate();
+  }
+}

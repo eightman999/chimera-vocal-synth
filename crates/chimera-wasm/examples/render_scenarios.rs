@@ -8,9 +8,10 @@ use serde_json::Value;
 fn main() {
     let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
     let scenarios: Value = serde_json::from_str(&std::fs::read_to_string(format!("{root}/crates/chimera/tests/golden/voice.json")).unwrap()).unwrap();
+    let person: Value = serde_json::from_str(include_str!("voice_controls.json")).unwrap();
     let out_dir = format!("{root}/target/native-render");
     std::fs::create_dir_all(&out_dir).unwrap();
-    for s in scenarios.as_array().unwrap() {
+    for s in scenarios.as_array().unwrap().iter().chain([&person]) {
         let name = s["name"].as_str().unwrap();
         let out = render(s);
         let bytes: Vec<u8> = out.iter().flat_map(|x| x.to_le_bytes()).collect();
@@ -25,13 +26,10 @@ fn render(s: &Value) -> Vec<f32> {
     let n = s["samples"].as_u64().unwrap() as usize;
     let h = engine_new(fs);
     unsafe {
-        let (female, child) = match s["body"].as_str().unwrap() {
-            "female" => (1.0, 0.0),
-            "child" => (0.0, 1.0),
-            _ => (0.0, 0.0),
-        };
-        if (female, child) != (0.0, 0.0) {
-            engine_set_body(h, female, child, 1.0, 1.0, 1.0, 0.0, 0.0, 0.0);
+        let body: chimera::anatomy::human::BodyMix = serde_json::from_value(s["body"].clone()).unwrap();
+        if body != chimera::anatomy::human::BodyMix::MALE {
+            let b = body.traits;
+            engine_set_body(h, body.female, body.child, b.size, b.throat, b.folds, b.sinuses, b.low, b.high, b.thickness, b.tube, b.fossa, b.take);
         }
         let mut ops: Vec<&Value> = s["ops"].as_array().unwrap().iter().collect();
         ops.sort_by_key(|o| o["at"].as_u64().unwrap());
@@ -71,7 +69,7 @@ unsafe fn apply(h: *mut Handle, o: &Value) {
             }
             "source" => {
                 vals.fill(f64::NAN);
-                let names = ["f0", "glide", "pressure", "breathiness", "tension", "fry", "roughness", "vibratoDepth", "vibratoRate", "drift", "voiced"];
+                let names = ["f0", "glide", "pressure", "breathiness", "tension", "fry", "roughness", "vibratoDepth", "vibratoRate", "drift", "voiced", "brightness", "lungs", "lungSupport", "vibratoPulse", "natural", "cheeks", "falsetto", "growl", "strain", "raw", "inhale", "onset", "chest"];
                 for (k, v) in o["values"].as_object().unwrap() {
                     let i = names.iter().position(|n| n == k).unwrap();
                     vals[i] = v.as_f64().unwrap_or_else(|| if v.as_bool().unwrap() { 1.0 } else { 0.0 });

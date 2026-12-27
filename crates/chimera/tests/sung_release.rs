@@ -223,3 +223,55 @@ fn speech_open_ended_notes_and_obstruent_endings_plan_as_before() {
     let held = plan_utterance(&segs, &PlanOptions { body: "male".into(), f0: Some(220.0), intonation: Some(Intonation::Flat), open_end: Some(true), ..Default::default() });
     assert!(labelled(&held, EXHALE_LABEL).is_empty());
 }
+
+/// A long sustained tone was tapering three times, once for the phrase,
+/// once for the syllable, once as the folds parted. Measure the final
+/// descent relative to the middle of the note, outside the limiter.
+#[test]
+fn support_carries_a_long_vowel_until_the_folds_part() {
+    use chimera::phonetics::sing::{midi_to_hz, singer_preset};
+    let ps = singer_preset("solo");
+    let mut times = vec![];
+    for (body, midi) in [("male", 60.), ("female", 72.)] {
+        let o = SongOptions {
+            body: body.into(), bpm: 60., t0: 0.3, style: "solo".into(), vibrato: 0.,
+            natural: 1., support: ps.support, openness: ps.openness, meter: 4.,
+            accent: ps.accent, posture: Some(ps.posture), pitch_adapt: ps.pitch_adapt,
+            register: ps.register, lungs: ps.lungs, ..Default::default()
+        };
+        for vowel in ["a", "i", "o"] {
+            let note = SungNote { syl: Syllable { nucleus: Segment::new(vowel), ..Default::default() }, midi, beats: 2. };
+            let p = plan_song(&[note], &o);
+            let mut v = HumanVoice::new(FS, o.body.body(), 2);
+            v.set_source(&SourcePatch {
+                natural: Some(1.), f0: Some(midi_to_hz(midi)), pressure: Some(9.), tension: Some(0.55),
+                lungs: Some(ps.lungs), lung_support: Some(ps.support), strain: Some(ps.strain),
+                raw: Some(ps.raw), ..SourcePatch::NONE
+            });
+            v.output_gain *= 0.125;
+            v.schedule(&p.gestures);
+            let mut s = vec![0.; (2.6 * FS) as usize];
+            v.render(&mut s);
+            let steady = level(&s, 0.6, 1.2);
+            let crossing = |db| (1800..2450).rev().step_by(5).find(|&ms| {
+                let t = ms as f64 / 1000.;
+                level(&s, t - 0.01, t + 0.01) > steady - db
+            }).unwrap();
+            times.push(crossing(20.) - crossing(3.));
+        }
+    }
+    times.sort();
+    println!("last 17 dB of a long vowel, ms: {times:?}");
+    assert!((30..=95).contains(&times[3]));
+}
+
+#[test]
+fn supporting_the_end_does_not_move_a_coda_or_a_short_note() {
+    for (s, beats) in [(syl("l", "a", &["n"]), 2.), (syl("l", "a", &["t"]), 2.), (syl("l", "a", &[]), 0.25)] {
+        let n = [SungNote { syl: s, midi: 60., beats }];
+        let p = |natural| plan_song(&n, &SongOptions { body: "male".into(), t0: 0.3, bpm: 60., support: 1., natural, ..Default::default() });
+        let (before, now) = (p(0.), p(1.));
+        assert_eq!((before.end, &before.segments), (now.end, &now.segments));
+        assert_eq!(ending(&before).0.ramp_in, ending(&now).0.ramp_in);
+    }
+}

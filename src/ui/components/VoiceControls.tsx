@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { inPlugin } from "../../audio/pluginBridge.ts";
 import { VOICE_TYPES } from "../../wasm/engine.ts";
 import { buildOf, rangeOf } from "../body.ts";
@@ -31,9 +31,11 @@ function PersonControls() {
   const strain = useSing((st) => st.strain);
   const raw = useSing((st) => st.raw);
   const inhale = useSing((st) => st.inhale);
-  const { setStrain, setRaw, setInhale } = useSing.getState();
+  const onset = useSing((st) => st.onset);
+  const chest = useSing((st) => st.chest);
+  const { setStrain, setRaw, setInhale, setOnset, setChest } = useSing.getState();
   const note = (midi: number) => ({ value: noteName(440 * 2 ** ((midi - 69) / 12)), unit: "" });
-  const length = (label: string, key: "size" | "throat" | "folds", min: number, max: number) => ({ label, value: build[key], min, max, step: 0.01, onChange: (v: number) => setBuild({ [key]: Math.round(v * 100) / 100 }), format: pct });
+  const length = (label: string, key: "size" | "throat" | "folds" | "thickness" | "tube" | "fossa", min: number, max: number, help?: string) => ({ label, help, value: build[key], min, max, step: 0.01, onChange: (v: number) => setBuild({ [key]: Math.round(v * 100) / 100 }), format: pct });
   // a singer's alone: the other modes give the voice endless air and steady folds
   const singing = useStore((st) => st.mode === "sing");
   const living: EncoderPage[] = [
@@ -51,6 +53,8 @@ function PersonControls() {
       encoders: [
         { label: "Raw", value: raw, min: 0, max: 1, onChange: setRaw, format: pct },
         { label: "Inhale", value: inhale, min: 0, max: 1, onChange: setInhale, format: pct },
+        { label: "Onset", help: "Start each phrase with air (−) or a firm attack (+).", value: onset, min: -1, max: 1, onChange: setOnset, format: pct },
+        { label: "Chest", help: "Carry more chest voice into high notes when singing strongly.", value: chest, min: 0, max: 1, onChange: setChest, format: pct },
       ],
     },
   ];
@@ -69,8 +73,45 @@ function PersonControls() {
       ],
     },
     ...(singing ? living : []),
+    {
+      name: "Anatomy",
+      encoders: [
+        length("Thickness", "thickness", 0.7, 1.3, "Thicker vocal folds stay closed longer in each cycle."),
+        length("Tube", "tube", 0.85, 1.15, "Lengthen the tube above the folds to lower the singer’s ring."),
+        length("Fossa", "fossa", 0.8, 1.2, "Deepen the two pockets beside the larynx to lower the dip in the upper harmonics."),
+        { label: "Take", help: "Rebuild the same voice with a different pattern of breath and pitch variations.", value: build.take, min: 0, max: 99, step: 1, onChange: (v) => setBuild({ take: Math.round(v) }), format: (v) => ({ value: String(Math.round(v)), unit: "" }) },
+      ],
+    },
   ];
   return <EncoderPages label="Person" pages={pages} />;
+}
+
+function FitButton() {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [Panel, setPanel] = useState<typeof import("./VoiceFit.tsx").VoiceFitPanel>();
+  const [failed, setFailed] = useState(false);
+  const open = async () => {
+    dialog.current!.showModal();
+    setFailed(false);
+    try {
+      const { VoiceFitPanel } = await import("./VoiceFit.tsx");
+      if (dialog.current?.open) setPanel(() => VoiceFitPanel);
+    } catch {
+      setFailed(true);
+    }
+  };
+  return (
+    <>
+      <Chip toggle={false} aria-haspopup="dialog" onClick={open} title="Fit this voice to recorded vowels">Fit</Chip>
+      <dialog className="voice-fit" ref={dialog} aria-labelledby="voice-fit-title" onClose={() => setPanel(undefined)} onKeyDown={(e) => e.stopPropagation()}>
+        <div className="fit-head">
+          <h2 className="screen-title" id="voice-fit-title" tabIndex={-1}>Fit voice</h2>
+          <Chip toggle={false} onClick={() => dialog.current?.close()}>Close</Chip>
+        </div>
+        {Panel ? <Panel /> : <p role="status">{failed ? "Could not load Fit. Close and try again." : "Loading…"}</p>}
+      </dialog>
+    </>
+  );
 }
 
 /**
@@ -80,10 +121,14 @@ function PersonControls() {
  */
 export function VoiceScreen(props: { children: ReactNode }) {
   const [person, setPerson] = useState(false);
+  const singing = useStore((s) => s.mode === "sing");
   const chip = (
-    <Chip on={person} onClick={() => setPerson(!person)} title="Build, range, falsetto, growl, hoarseness and breath">
-      Person
-    </Chip>
+    <>
+      <Chip on={person} onClick={() => setPerson(!person)} title="Build, anatomy, take, register and expression">
+        Person
+      </Chip>
+      {person && singing && <FitButton />}
+    </>
   );
   return (
     <Screen className="s-voice" title="Voice" tools={inPlugin ? undefined : chip}>

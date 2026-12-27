@@ -566,6 +566,53 @@ fn closeness(f1: f64, f1_a: f64) -> f64 {
     ((0.66 * f1_a - f1) / (0.15 * f1_a)).clamp(0.0, 1.0)
 }
 
+fn tract_scale(body: BodyMix) -> f64 {
+    let build = body.traits.clamped();
+    build.size * (1.0 + 0.45 * (8.7 / 17.0) * (build.throat - 1.0))
+}
+
+/// When a close vowel is sung with the mouth open, the jaw carries
+/// the tongue away from the palate. If F1 then falls right on H2,
+/// the second harmonic can dominate even a very soft voice. Restore
+/// some of the tongue height, leaving room for the lips and jaw to
+/// open. Release it before R1 has to follow the fundamental.
+fn hold_close_vowel(a: &mut ArticPatch, ipa: &str, body: BodyMix, hz: f64, amount: f64) {
+    use crate::math::smoothstep;
+    if amount <= 0.0 || !matches!(ipa, "i" | "u") {
+        return;
+    }
+    let Some(first) = table_f1(ipa, body) else { return };
+    let ratio = hz * tract_scale(body) / first;
+    let weight = amount * smoothstep(0.44, 0.64, ratio) * smoothstep(0.96, 0.75, ratio);
+    if weight <= 0.0 { return; }
+    let Some(spoken) = vowel_artic(ipa, body) else { return };
+    let centre = |patch: &ArticPatch| {
+        let jaw = patch.get(ArticKey::Jaw)?;
+        Some((jaw, tongue_body_in_head(jaw, patch.get(ArticKey::TbX)?, patch.get(ArticKey::TbY)?)))
+    };
+    let (Some((jaw, tongue)), Some((_, rest))) = (centre(a), centre(&spoken)) else { return };
+    // A rounded /u/ already has a narrow airway at the back. Raising
+    // it past the spoken height makes an audible constriction.
+    let lift = js_max(0.0, rest.y - tongue.y);
+    let lift = if ipa == "i" { lift + js_min(0.10, 0.6 * lift) } else { 0.75 * lift };
+    if lift > 0.0 {
+        let target = tongue_body_in_jaw(jaw, tongue.x, tongue.y + weight * lift);
+        a.set(ArticKey::TbX, target.x);
+        a.set(ArticKey::TbY, target.y);
+    }
+}
+
+/// A small tendency to higher pitch on close vowels. Use it only
+/// during note preparation, before the singer corrects the pitch.
+/// The 18-cent span is a design value (Petersen's review of intrinsic
+/// F0 in singing reports a larger difference for /a/ and /u/).
+pub(super) fn vowel_pitch_bias(ipa: &str, body: BodyMix) -> f64 {
+    match (table_f1(ipa, body), table_f1("a", body)) {
+        (Some(f), Some(a)) => 0.18 * (closeness(f, a) - 0.5),
+        _ => 0.0,
+    }
+}
+
 /// Open the jaw of `a` to `jaw`, the tongue body carried down as `carry` cm of that opening would
 /// and held forward (its articulators are in the jaw's frame).
 fn open_jaw_to(a: &mut ArticPatch, jaw: f64, carry: f64) {
@@ -606,7 +653,10 @@ impl PitchAdapt {
             (Some(x), Some(y)) => x - y,
             _ => 0.0,
         };
-        Some(f1 * (1.0 + F1_PER_LARYNX * larynx))
+        // The tables describe the average build. A custom head scales
+        // the entire tract, and the throat changes 45% of its 8.7 cm
+        // pharynx (HumanAirway::new). Shorter tracts resonate higher.
+        Some(f1 * (1.0 + F1_PER_LARYNX * larynx) / tract_scale(body))
     }
 
     /// The adaptation on one sung vowel at `hz` (after openness and the posture):
@@ -664,6 +714,9 @@ impl PitchAdapt {
         }
         // (c) an open vowel sung open (not a spoken one) opens to three fingers
         let w = if openness.is_nan() { 0.0 } else { openness.clamp(0.0, 1.0) };
+        if self.cover > 0.0 && w > 0.0 {
+            hold_close_vowel(a, ipa, body, hz, amount * (1.0 - need));
+        }
         let high = wide * w * self.zone(crate::math::hz_to_midi(hz)) * amount;
         if let (Some(j), Some(l), Some(lw), true) = (a.get(ArticKey::Jaw), a.get(ArticKey::LipAp), a.get(ArticKey::LipWidth), high > 0.0) {
             open_jaw_to(a, js_max(j, js_min(ADAPT_JAW_MAX, j + HIGH_MOUTH * high)), 0.0);
@@ -959,6 +1012,14 @@ pub fn plan_timed<'a>(input: impl Iterator<Item = TimedSegment<'a>>, o: &PlanOpt
             let d = segs[i].def.as_mut().unwrap();
             d.manner = Manner::Stop;
             d.targets = dental_closure();
+        } else if o.sung == Some(true) && segs[i].ipa == "d" && segs[i].short_ramp == Some(true)
+            && i > 0 && segs[i - 1].vowel.is_some()
+        {
+            // Japanese まど vs まろ. The stop contacts the back of the
+            // teeth, in front of the tap (NINJAL, Q&A 246). Keep its
+            // alveolar tongue body, voicing and release time. Simply
+            // holding the old closure longer costs voicing.
+            segs[i].def.as_mut().unwrap().targets = dental_closure();
         }
     }
     let mut t = o.t0 + 0.06; // breath onset lead
@@ -1035,7 +1096,17 @@ pub fn plan_timed<'a>(input: impl Iterator<Item = TimedSegment<'a>>, o: &PlanOpt
             // The delay leaves the closure 30 ms before its release (its 10 ms minimum hold and
             // its ~20 ms early release), so a short sung stop isn't pushed past its own end.
             Manner::Stop if pre_placed_behind_closure(&segs, i) => add_oral(&def.targets, t0 + js_min(PLACED_CLOSURE_DELAY, js_max(0.0, dur - 0.03)), t1, 1.55, def.ipa),
-            Manner::Stop => add_oral(&def.targets, t0 + js_min(stop_closure_delay(def.place, prev_seg), js_max(0.0, dur - 0.03)), t1, 1.55, def.ipa),
+            Manner::Stop => {
+                let mut delay = stop_closure_delay(def.place, prev_seg);
+                // On a linked Japanese た the folds are already parting
+                // while the tip is still approaching the teeth. Start the
+                // tip 10 ms earlier after a vowel to close off that jet.
+                // Keep the release, aspiration and short-note limit.
+                if o.sung == Some(true) && s.short_ramp == Some(true) && def.ipa == "t̪" && prev_seg.is_some_and(|p| p.vowel.is_some()) {
+                    delay = 0.009;
+                }
+                add_oral(&def.targets, t0 + js_min(delay, js_max(0.0, dur - 0.03)), t1, 1.55, def.ipa);
+            }
             Manner::Nasal => add_oral(&def.targets, t0 + js_min(nasal_closure_delay(def.place), js_max(0.0, dur - 0.03)), t1, 1.55, def.ipa),
             // a light one (`short_ramp`): the tip strikes later, lets go sooner and moves less fast, so it brushes the
             // ridge instead of resting on it for 35 ms
@@ -1080,6 +1151,47 @@ pub fn plan_timed<'a>(input: impl Iterator<Item = TimedSegment<'a>>, o: &PlanOpt
                         }
                     }
                     oral_gestures_into(&rel, &rel.targets, js_max(t0, split - 0.015), t1, 1.4, def.ipa, gestures);
+                }
+            }
+            // Japanese [ɣ] between vowels. With the usual velar's weak front/back
+            // aim, いぎ left 1.4 cm² open and おご nearly stopped voicing. Give
+            // the dorsum four times a vowel's weight on this axis, still a tenth
+            // of the jaw and height. Release those two 8 ms early to match their
+            // lead and let the vowel come through on time.
+            Manner::Fricative if s.short_ramp == Some(true) && def.ipa == "ɣ" && o.sung == Some(true) => {
+                let first = gestures.len();
+                oral_gestures_into(def, &def.targets, t0, t1, 1.3, def.ipa, gestures);
+                for g in &mut gestures[first..] {
+                    if g.targets.has(ArticKey::TbX) {
+                        g.strength = 4.0;
+                    } else if g.targets.has(ArticKey::TbY) {
+                        g.t1 = js_max(t0 + 0.01, t1 - 0.008);
+                    }
+                }
+            }
+            // In つぶ the two う ran together. From rounded lips a brief
+            // contact separates them, without a stop's glottal gesture.
+            // From an open vowel the lips need the full approach instead.
+            Manner::Fricative if s.short_ramp == Some(true) && def.ipa == "β" && o.sung == Some(true)
+                && prev_seg.is_some_and(|v| v.vowel.is_some() && is_rounded(v.ipa)) => {
+                use crate::math::smoothstep;
+                // Leave 18 ms to approach and 17 ms to release. Ease back
+                // on compressed notes and towards the full /b/ span (56 ms)
+                // at low Natural, so a longer span cannot prolong the seal.
+                let touch = smoothstep(0.035, 0.042, dur) * smoothstep(0.056, 0.045, dur);
+                // Shorten the hold before driving the lips together. Moving
+                // both linearly sealed うぶ for 23 ms at Natural 0.6.
+                let timing = js_min(1.0, 2.0 * touch);
+                let first = gestures.len();
+                oral_gestures_into(def, &def.targets, t0, t1, 1.3 + 1.2 * timing, def.ipa, gestures);
+                for g in &mut gestures[first..] {
+                    if let Some(ap) = g.targets.get(ArticKey::LipAp) {
+                        g.targets.set(ArticKey::LipAp, ap - 0.12 * touch);
+                        g.t0 += (0.026 + js_max(0.0, dur - 0.045)) * timing;
+                        g.t1 -= 0.017 * timing;
+                        g.ramp_in -= 0.015 * timing;
+                        g.ramp_out -= 0.008 * timing;
+                    }
                 }
             }
             Manner::Fricative | Manner::Approximant | Manner::Lateral => add_oral(&def.targets, t0, t1, 1.3, def.ipa),

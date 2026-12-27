@@ -91,6 +91,25 @@ fn a_leap_prepares_then_settles_without_moving_syllables_or_crossing_a_breath() 
 }
 
 #[test]
+fn accents_in_a_long_phrase_match_the_short_phrase_scan() {
+    let mut note = melody("あ", &[57.0]).remove(0);
+    note.beats = 0.125;
+    let notes = vec![note; 64];
+    let o = SongOptions { natural: 0., support: 0., accent: 1., meter: 2., t0: 0.5, ..options() };
+    // Keep only the middle of the passage so neither edge changes a knot.
+    let accents = |part: &[SungNote], t0| {
+        let plan = plan_song(part, &SongOptions { t0, ..o.clone() });
+        plan.gestures.iter()
+            .filter(|g| (3.0..6.0).contains(&g.t0))
+            .filter_map(|g| Some((g.t0.to_bits(), g.targets.get(ControlKey::BREATH)?.to_bits())))
+            .collect::<Vec<_>>()
+    };
+    let long = accents(&notes, o.t0);
+    assert!(long.windows(2).any(|p| p[0].1 != p[1].1));
+    assert_eq!(long, accents(&notes[16..48], o.t0 + 2.));
+}
+
+#[test]
 fn one_sustained_vowel_has_one_pressure_swell_across_a_tie() {
     let mut score = GestureScore::new();
     let p = plan_song(&melody("あー", &[57.0, 57.0]), &options());
@@ -180,6 +199,52 @@ fn the_pitch_reaches_the_next_vowel_after_the_voices_own_glide() {
     let (mid, width) = timings(1.0);
     assert!(old_mid > 0.0 && (-0.045..0.0).contains(&mid), "{old_mid} -> {mid}");
     assert!((0.020..0.060).contains(&width) && old_width > width + 0.015, "{old_width} -> {width}");
+}
+
+#[test]
+fn a_joined_pitch_builds_then_arrives_without_dragging() {
+    // The previous gesture reached halfway in ~20 ms, then spent
+    // 50–60 ms chasing the new note. Track the vibrating folds in
+    // both directions and allow a little overshoot before settling.
+    for step in [2.0, -2.0, 4.0, -4.0] {
+        let o = SongOptions { support: 0.0, ..options() };
+        let p = plan_song(&melody("ああ", &[57., 57. + step]), &o);
+        let mut v = HumanVoice::new(48000., o.body.body(), 2);
+        v.set_source(&SourcePatch { f0: Some(220.), natural: Some(1.), ..SourcePatch::NONE });
+        v.schedule(&p.gestures);
+        let mut track = Vec::new();
+        while v.clock < o.t0 + 1.20 {
+            v.render(&mut [0.; 96]);
+            let t = v.clock - o.t0 - 1.;
+            if t >= -0.20 {
+                track.push((t, 12. * (v.glottis.f0_now / 220.).log2()));
+            }
+        }
+        // Use each plateau as sung. A 20-cent drift already accounts for
+        // the first tenth of a whole tone measured from equal temperament.
+        let mean = |samples: &[(f64, f64)]| samples.iter().map(|s| s.1).sum::<f64>() / samples.len() as f64;
+        let start = mean(&track[..30]);
+        let end = mean(&track[track.len() - 30..]);
+        assert!(((end - start) - step).abs() < 0.45);
+        let mut at = [None; 3];
+        let mut peak = 0.0_f64;
+        for &(t, pitch) in &track[30..] {
+            let change = (pitch - start) / (end - start);
+            for (when, part) in at.iter_mut().zip([0.1, 0.5, 0.9]) {
+                if change >= part {
+                    when.get_or_insert(t);
+                }
+            }
+            if t < 0.075 {
+                peak = peak.max((change - 1.) * step.abs());
+            }
+        }
+        let [a, mid, b] = at.map(Option::unwrap);
+        let (early, late) = (mid - a, b - mid);
+        println!("{step:+} semitones: {early:.3}/{late:.3} s, overshoot {peak:.2}");
+        assert!((0.025..0.055).contains(&early) && (0.014..0.043).contains(&late));
+        assert!((-0.04..0.0).contains(&mid) && peak < 0.65);
+    }
 }
 
 #[test]

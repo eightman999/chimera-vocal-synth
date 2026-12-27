@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { inPlugin } from "../../audio/pluginBridge.ts";
-import { useStore } from "../store.ts";
+import { commitBuild, useStore } from "../store.ts";
 import { useSing, playTune, stopSinging, soundingSyllable, sungNow, TUNES, ensureDictionary, METERS, STYLES } from "../singing.ts";
 import { engine } from "../../audio/AudioEngine.ts";
 import { canRecord, Clip } from "../../song/record.ts";
@@ -289,7 +289,7 @@ function SingActions() {
         };
     // a clip waits for the last sound (the song this one replaces) to die away, or it opens on its tail
     const go = record ? async () => (await ready(), await engine.quiet()) : ready;
-    playTune(id, useStore.getState().body, go, hooks)
+    playTune(id, commitBuild(), go, hooks)
       .catch(() => {})
       .finally(() => request.current === n && setPending(false));
   };

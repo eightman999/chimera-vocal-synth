@@ -1,0 +1,143 @@
+/** Analysis by synthesis. A few vowels cannot determine someone's anatomy.
+ * Prefer small edits to the chosen voice and never infer identity or range. */
+import { FFT, hann } from "../../tools/lib/fft.ts";
+import { measureVowel } from "./vowelMeasure.ts";
+import { PROBE_RATE, vowelProbe } from "./vowelProbe.ts";
+import type { FitRequest, VoiceBasis, VoiceDials, VoiceFit, Vowel, VowelClip } from "./voiceFit.ts";
+
+/** Energy in each harmonic's neighbourhood, averaged over four windows.
+ * Use a common pitch grid for the recording and the sung trial. Keep the
+ * harmonics through 6 kHz. A higher note has fewer observations. */
+export function harmonicLevels(pcm: Float32Array, rate: number, hz: number): Float64Array {
+  const count = Math.floor(6000 / hz);
+  const length = Math.round(rate * 0.08);
+  const n = 2 ** Math.ceil(Math.log2(length * 2));
+  const fft = new FFT(n), w = hann(length), levels = new Float64Array(count);
+  const re = new Float64Array(n), im = new Float64Array(n);
+  const bins = hz * n / rate;
+  for (let j = 0; j < 4; j++) {
+    const p = Math.round(j * (pcm.length - length) / 3);
+    re.fill(0);
+    im.fill(0);
+    for (let i = 0; i < length; i++) re[i] = pcm[p + i] * w[i];
+    fft.transform(re, im);
+    for (let k = Math.ceil(0.5 * bins); k < (count + 0.5) * bins; k++) {
+      const h = Math.round(k / bins) - 1;
+      levels[h] += re[k] * re[k] + im[k] * im[k];
+    }
+  }
+  const peak = Math.max(...levels);
+  if (!Number.isFinite(peak) || !(peak > 0)) throw new Error("No vowel energy");
+  // Floor relative to the strongest harmonic, then remove the mean. A
+  // louder recording must not bias the body selection or microphone gain.
+  let mean = 0;
+  for (let i = 0; i < count; i++) {
+    levels[i] = Math.max(-48, 10 * Math.log10(levels[i] / peak));
+    mean += levels[i] / count;
+  }
+  for (let i = 0; i < count; i++) levels[i] -= mean;
+  // The upper harmonics sparsely sample the resonances. Average nearby
+  // log levels so a single trough at this pitch needn't move the whole voice.
+  return levels.map((level, i) => {
+    const radius = (i + 1) * 0.15;
+    let sum = level, weight = 1;
+    for (let k = 1; k < radius; k++) {
+      const w = 1 - k / radius;
+      if (i >= k) { sum += w * levels[i - k]; weight += w; }
+      if (i + k < count) { sum += w * levels[i + k]; weight += w; }
+    }
+    return sum / weight;
+  });
+}
+
+export function voiceDials({ body, source }: VoiceBasis): VoiceDials {
+  const { size = 1, throat = 1, thickness = 1, tube = 1, fossa = 1 } = body;
+  const { tension = 0.5, brightness = 0.25, breathiness = 0.15 } = source;
+  return { body: { size, throat, thickness, tube, fossa }, source: { tension, brightness, breathiness } };
+}
+
+export class UnclearVowel extends Error {
+  constructor(readonly vowel: Vowel) {
+    super("No steady vowel");
+  }
+}
+
+function reference({ vowel, pcm, rate }: VowelClip) {
+  try {
+    const { hz, start, end } = measureVowel(pcm, rate);
+    if (hz < 79.5 || hz > 600.5) throw new UnclearVowel(vowel);
+    return { vowel, hz, levels: harmonicLevels(pcm.subarray(start, end), rate, hz) };
+  } catch {
+    throw new UnclearVowel(vowel);
+  }
+}
+
+// A local neighbourhood of the current voice. Units are the dials'
+// fractions. Two passes, coarse then fine, cost at most 33 trials per vowel.
+const axes = [
+  ["size", 0.04, 0.8, 1.2],
+  ["throat", 0.06, 0.8, 1.25],
+  ["thickness", 0.12, 0.7, 1.3],
+  ["tension", 0.16, 0, 1],
+  ["tube", 0.06, 0.85, 1.15],
+  ["fossa", 0.08, 0.8, 1.2],
+  ["brightness", 0.16, 0, 1],
+  ["breathiness", 0.12, 0, 1],
+] as const;
+
+export function fitVowels({ module, clips, basis }: FitRequest, progress: (f: number) => void): VoiceFit {
+  if (!clips.length || clips.length > 5 || new Set(clips.map((c) => c.vowel)).size !== clips.length) {
+    throw new Error("Choose one clip per vowel");
+  }
+  const refs = clips.map(reference);
+  const probe = vowelProbe(module, basis);
+  const initial = voiceDials(basis);
+  const start = { ...initial.body, ...initial.source };
+  const loss = (dials: VoiceDials, penalty = 0, limit = Infinity) => {
+    let sum = 0;
+    for (const { vowel, hz, levels } of refs) {
+      // All remaining squared errors are nonnegative. Skip the expensive
+      // renders once even a perfect match on every remaining vowel loses.
+      if (sum / refs.length + penalty >= limit) return Infinity;
+      const trial = harmonicLevels(probe(dials, vowel, hz), PROBE_RATE, hz);
+      let distance = 0;
+      for (let i = 0; i < levels.length; i++) distance += (trial[i] - levels[i]) ** 2;
+      sum += distance / levels.length;
+    }
+    return sum / refs.length;
+  };
+
+  const original = loss(initial);
+  let best = initial, cost = original, error = original;
+  const passes = [1, 0.5];
+  const total = 1 + axes.length * 2 * passes.length;
+  let done = 1;
+  progress(done / total);
+  for (const scale of passes) {
+    for (const [key, step, min, max] of axes) {
+      // Compare both directions from the same point. Keep the starting
+      // settings on ties. The regularizer does not enter the reported RMS.
+      const centre = { ...best.body, ...best.source };
+      for (const sign of [-1, 1]) {
+        const v = Math.max(min, Math.min(max, Math.round(100 * (centre[key] + sign * step * scale)) / 100));
+        if (v !== centre[key]) {
+          const values = { ...centre, [key]: v };
+          const { size, throat, thickness, tube, fossa, tension, brightness, breathiness } = values;
+          const dials = { body: { size, throat, thickness, tube, fossa }, source: { tension, brightness, breathiness } };
+          let penalty = 0;
+          for (const [k, unit] of axes) penalty += ((values[k] - start[k]) / unit) ** 2;
+          penalty = 1.5 * penalty / refs.length;
+          const e = loss(dials, penalty, cost);
+          const target = e + penalty;
+          if (target < cost) {
+            best = dials;
+            error = e;
+            cost = target;
+          }
+        }
+        progress(++done / total);
+      }
+    }
+  }
+  return { dials: best, before: Math.sqrt(original), after: Math.sqrt(error), pitches: refs.map(({ vowel, hz }) => ({ vowel, hz })) };
+}

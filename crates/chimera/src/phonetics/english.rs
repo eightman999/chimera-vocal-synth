@@ -5,7 +5,8 @@
 use super::syllables::WordSource;
 use super::{Intonation, Segment};
 pub use super::Phrase;
-use std::collections::HashMap;
+use std::hash::{BuildHasher, RandomState};
+use std::sync::Arc;
 
 fn arpa(base: &str) -> Option<&'static str> {
     Some(match base {
@@ -90,9 +91,61 @@ pub(crate) fn is_phrase_punct(c: char) -> bool {
     matches!(c, '.' | '!' | '?' | ';' | ':' | ',')
 }
 
+/// A read-only index into one copy of CMUdict. Each slot needs only the
+/// byte offset of a line. The spelling and pronunciation stay in the text.
+#[derive(Debug)]
+struct Dictionary {
+    text: Box<str>,
+    offsets: Vec<usize>,
+    hash: RandomState,
+}
+
+impl Dictionary {
+    const EMPTY: usize = usize::MAX;
+
+    fn new(text: &str) -> Self {
+        // At most one entry per tab. Leave at least one slot empty, even
+        // for a one-word dictionary, so a missing word always terminates.
+        let n = text.bytes().filter(|&c| c == b'\t').count();
+        let capacity = (n + n / 2 + 1).next_power_of_two();
+        let mut dict = Self { text: text.into(), offsets: vec![Self::EMPTY; capacity], hash: RandomState::new() };
+        let mut start = 0;
+        for line in text.split('\n') {
+            if let Some((word, _)) = line.split_once('\t')
+                && !word.is_empty()
+            {
+                let slot = dict.slot(word);
+                dict.offsets[slot] = start; // the last pronunciation wins
+            }
+            start += line.len() + 1;
+        }
+        dict
+    }
+
+    fn slot(&self, word: &str) -> usize {
+        let mask = self.offsets.len() - 1;
+        let mut i = self.hash.hash_one(word) as usize & mask;
+        loop {
+            let at = self.offsets[i];
+            if at == Self::EMPTY || self.text[at..].split_once('\t').is_some_and(|(key, _)| key == word) {
+                return i;
+            }
+            i = (i + 1) & mask;
+        }
+    }
+
+    fn get(&self, word: &str) -> Option<&str> {
+        let at = self.offsets[self.slot(word)];
+        if at == Self::EMPTY {
+            return None;
+        }
+        self.text[at + word.len() + 1..].split('\n').next()
+    }
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct EnglishG2P {
-    dict: Option<HashMap<String, String>>,
+    dict: Option<Arc<Dictionary>>,
 }
 
 impl EnglishG2P {
@@ -106,15 +159,7 @@ impl EnglishG2P {
 
     /// The dictionary as text ("word\tPHONES" lines, i.e. `public/data/cmudict.txt.gz` gunzipped).
     pub fn load_dict(&mut self, text: &str) {
-        let mut m = HashMap::new();
-        for line in text.split('\n') {
-            if let Some(tab) = line.find('\t')
-                && tab > 0
-            {
-                m.insert(line[..tab].to_string(), line[tab + 1..].to_string());
-            }
-        }
-        self.dict = Some(m);
+        self.dict = Some(Arc::new(Dictionary::new(text)));
     }
 
     /// Text → phrases of segments.
@@ -169,7 +214,7 @@ impl EnglishG2P {
     pub fn word(&self, w: &str, reduce: bool) -> Vec<Segment> {
         let lower = normalize_apostrophes(w).to_lowercase();
         let clean = lower.trim_matches(['\'', '‘']);
-        let entry = homograph(clean).or_else(|| self.dict.as_ref().and_then(|d| d.get(clean)).map(String::as_str));
+        let entry = homograph(clean).or_else(|| self.dict.as_ref().and_then(|d| d.get(clean)));
         if let Some(entry) = entry.filter(|e| !e.is_empty()) {
             let mut segs = arpabet_to_segments(entry);
             if reduce && is_function_word(clean) {
@@ -219,7 +264,7 @@ impl EnglishG2P {
         if stem.len() < 2 {
             return None;
         }
-        let entry = homograph(stem).or_else(|| dict.get(stem).map(String::as_str))?;
+        let entry = homograph(stem).or_else(|| dict.get(stem))?;
         if entry.is_empty() {
             return None;
         }
@@ -518,4 +563,48 @@ pub fn letter_to_sound(word: &str) -> Vec<Segment> {
             seg
         })
         .collect()
+}
+
+#[cfg(test)]
+mod dictionary_tests {
+    use super::{Dictionary, EnglishG2P};
+    use std::io::Read;
+
+    #[test]
+    fn every_bundled_spelling_finds_its_exact_pronunciation() {
+        let gz = include_bytes!("../../../../public/data/cmudict.txt.gz");
+        let mut text = String::new();
+        flate2::read::GzDecoder::new(&gz[..]).read_to_string(&mut text).unwrap();
+        let d = Dictionary::new(&text);
+        for line in text.lines() {
+            let (word, phones) = line.split_once('\t').unwrap();
+            assert_eq!(d.get(word), Some(phones), "{word}");
+        }
+    }
+
+    #[test]
+    fn custom_dictionaries_keep_file_order_and_only_split_the_first_tab() {
+        let d = Dictionary::new("zz\tZ\nignored\n\tbad\nø\tUW1\r\nzz\t\nzzz\tT\na\tB\tC\na\tAH0\tX");
+        assert_eq!(d.get("zz"), Some(""));
+        assert_eq!(d.get("zzz"), Some("T"));
+        assert_eq!(d.get("ø"), Some("UW1\r"));
+        assert_eq!(d.get("a"), Some("AH0\tX"));
+        for missing in ["", "ignored", "bad", "z", "zzzz", "a\tAH0", "ø\tUW1\r\nzz"] {
+            assert_eq!(d.get(missing), None);
+        }
+    }
+
+    #[test]
+    fn replacing_a_dictionary_does_not_change_another_singer() {
+        let mut original = EnglishG2P::new();
+        assert!(!original.is_loaded());
+        original.load_dict("yep\tY EH1 P");
+        let mut other = original.clone();
+        other.load_dict("");
+        assert!(other.is_loaded());
+        assert_eq!(other.dict.as_ref().unwrap().get("yep"), None);
+        other.load_dict("yep\tY IY1 P");
+        assert_eq!(original.dict.as_ref().unwrap().get("yep"), Some("Y EH1 P"));
+        assert_eq!(other.dict.as_ref().unwrap().get("yep"), Some("Y IY1 P"));
+    }
 }

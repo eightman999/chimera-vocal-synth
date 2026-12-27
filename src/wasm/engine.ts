@@ -4,7 +4,8 @@
  * after `initChimera()` has resolved (main.tsx does this before loading any UI module): the
  * constants below are read from the engine when this module loads.
  */
-import { call } from "./chimera.ts";
+import { call, loadEnglishDictionary } from "./chimera.ts";
+import { unpackDictionary } from "./dictionary.ts";
 import { CREATURE_VISUALS } from "../ui/creatureVisuals.ts";
 import type {
   ArticKey, ArticSpec, BeatPreset, BodyMix, BeatSound, BeatStep, CreatureDef, CreatureTelemetry, DemoSong, Gesture, HumanArtic, HumanBody,
@@ -117,21 +118,20 @@ export class EnglishG2P {
   }
 
   /** Load the gzipped dictionary ("word\tPHONES" lines). */
-  load(url = "/data/cmudict.txt.gz"): Promise<void> {
+  load(url?: string): Promise<void> {
     if (this.isLoaded) return Promise.resolve();
     if (this.loading) return this.loading;
-    this.loading = fetchGzText(url).then(
-      (text) => this.setDictionaryText(text),
-      (e) => {
-        this.loading = null; // allow a retry
+    this.loading = englishDictionary(url)
+      .then((text) => this.setDictionaryText(text))
+      .catch((e) => {
+        this.loading = null; // retry a failed fetch or registration
         throw e;
-      },
-    );
+      });
     return this.loading;
   }
 
-  setDictionaryText(text: string): void {
-    call("g2pLoad", { text });
+  setDictionaryText(text: string | Uint8Array): void {
+    loadEnglishDictionary(text);
     this.isLoaded = true;
   }
 
@@ -146,16 +146,31 @@ export class EnglishG2P {
   }
 }
 
-/** Fetch a gzipped text file (servers differ: some send Content-Encoding: gzip, already inflated). */
-async function fetchGzText(url: string): Promise<string> {
+async function englishDictionary(url?: string): Promise<string | Uint8Array> {
+  if (url === undefined && import.meta.env?.PROD) {
+    try {
+      return unpackDictionary(await fetchGzBytes("/data/cmudict.v1.gz"));
+    } catch {
+      // An older deployment or cache may still serve only the text file.
+    }
+  }
+  return fetchGzText(url ?? "/data/cmudict.txt.gz");
+}
+
+/** Servers with Content-Encoding: gzip deliver already inflated bytes. */
+async function fetchGzBytes(url: string): Promise<Uint8Array> {
   const res = await fetch(url);
   if (!res.ok) throw new Error(`${url}: ${res.status}`);
   const bytes = new Uint8Array(await res.arrayBuffer());
   if (bytes[0] === 0x1f && bytes[1] === 0x8b) {
     const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream("gzip"));
-    return new Response(stream).text();
+    return new Uint8Array(await new Response(stream).arrayBuffer());
   }
-  return new TextDecoder().decode(bytes);
+  return bytes;
+}
+
+async function fetchGzText(url: string): Promise<string> {
+  return new TextDecoder().decode(await fetchGzBytes(url));
 }
 
 /** Han characters, which the Mandarin front end reads once its lexicon is loaded. */
@@ -293,6 +308,8 @@ export interface SongShape extends SungShape {
   vibratoLate?: number;
   /** 0..1: end a phrase that runs into the next early enough for a breath (0.3 s at 1); the next phrase keeps its time */
   catchBreath?: number;
+  /** Match the source's finite lung capacity when placing automatic breaths. */
+  lungs?: number;
 }
 
 export function planSong(notes: SungNote[], options: { body: BodyMix; bpm: number; t0: number; vibrato: number } & SongShape): Plan {
@@ -303,7 +320,7 @@ export function planNoteOn(syl: Syllable, midi: number, options: { body: BodyMix
   return call("planNoteOn", { syl, midi, options });
 }
 
-export function planMelisma(midi: number, options: { vibrato: number; tag: number; register?: number; body?: BodyMix; style?: string; vibratoShape?: number }): Gesture[] {
+export function planMelisma(midi: number, options: { vibrato: number; tag: number; fromMidi?: number; register?: number; body?: BodyMix; style?: string; vibratoShape?: number }): Gesture[] {
   return call("planMelisma", { midi, options });
 }
 

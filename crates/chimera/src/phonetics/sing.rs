@@ -16,12 +16,13 @@
 //! `*_into` over a [`LiveSyllable`] allocates nothing once its `Vec` has capacity (the plugin's
 //! audio thread); the plain ones over a [`Syllable`] return a `Vec` (the browser's JSON API).
 
-use super::inventory::{HELD_JAW, phoneme};
+use super::inventory::{HELD_JAW, Manner, Voicing, phoneme};
 use crate::anatomy::human::{ArticKey, BodyMix, NEUTRAL, tongue_body_in_head, tongue_body_in_jaw};
 use super::planner::{BREATH_RAMP_IN, EXHALE_LABEL, SUNG_BREATH_TAIL, PitchAdapt, PlanOptions, SungPosture, TimedSegment, held_vowel, offglide, onglide, plan_timed, plan_utterance, sung_vowel_artic};
 use super::{Bend, Edge, Intonation, Plan, PlannedSegment, Segment, Syllable};
 use crate::control::score::{ControlKey, Gesture, Label, Targets};
 use crate::math::{PI, clamp, cos, js_max, js_min, smoothstep};
+use crate::voice::human_voice::{LUNG_DEEP_AT, LUNG_FULL, LUNG_INHALE, LUNG_INHALE_DEEP, LUNG_REACTION, LUNG_VC};
 use serde::{Deserialize, Serialize};
 use smallvec::SmallVec;
 
@@ -529,6 +530,10 @@ pub struct SongOptions {
     /// 0 = the plan as before
     #[serde(default)]
     pub catch_breath: f64,
+    /// Match the singer's finite lungs when spacing automatic catch breaths.
+    /// Zero (also when omitted) keeps the six-second rule.
+    #[serde(default)]
+    pub lungs: f64,
     /// 0..1: a held vowel's vibrato takes the style's character ([`style_vibrato`]): its depth and
     /// rate, its growth through the note and its quickening at the end, and a little variety from
     /// note to note. 0 = the vibrato as before
@@ -550,8 +555,8 @@ pub const CATCH_BREATH_MIN_VOWEL: f64 = 0.25;
 /// longer than this (s, from its first note's start to its last note's end) is split by a breath
 /// after one of its notes, as if that syllable ended a phrase; again on what is left. A light
 /// catch in natural singing gives the end of the run a little leeway (see below). With the lungs
-/// on, a 6 s phrase at ~190 cm³/s spends a quarter of the vital capacity, about what one catch
-/// breath gives back. A guess.
+/// on, a 6 s phrase at ~190 cm³/s spends a quarter of the man's vital capacity. Only a full
+/// catch with a long enough vowel and a deep breath can give that much back.
 pub const AUTO_BREATH_MAX: f64 = 6.0;
 /// ... and neither piece of a split is shorter than this (s): a singer doesn't breathe after two
 /// notes. A guess.
@@ -560,14 +565,36 @@ pub const AUTO_BREATH_MIN: f64 = 2.0;
 /// them a note followed by a bar line wins, then the later one. A guess.
 const AUTO_BREATH_NEAR: f64 = 0.1;
 
-/// The breath points a song with catch breaths takes where its words give none: for each run of
-/// notes without a `phrase_end` longer than [`AUTO_BREATH_MAX`], the notes to breathe after
-/// (sorted), chosen piece by piece from the run's start. A candidate ends its word (or is the last
+/// Estimated sung flow (cm³/s), the scale of the sustained-phrase test.
+/// The actual volume still comes only from the acoustic network.
+const SUNG_FLOW: f64 = 190.0;
+
+/// Seconds of song in reserve and seconds recovered per second of deep inhalation.
+/// A run short enough for one breath keeps its ordinary phrasing.
+fn breath_budget(o: &SongOptions, duration: f64) -> (f64, f64) {
+    let lungs = unit(o.lungs) * unit(o.natural);
+    let catch = unit(o.catch_breath) * CATCH_BREATH_GAP;
+    if lungs == 0.0 || catch <= LUNG_REACTION || duration <= AUTO_BREATH_MAX {
+        return (f64::INFINITY, 0.0);
+    }
+    let k = o.body.body().scale;
+    let seconds_per_cc = k * k * k / SUNG_FLOW;
+    let full = (LUNG_FULL - LUNG_DEEP_AT) * LUNG_VC * seconds_per_cc / lungs;
+    // The lung setting changes capacity, but a given flow replaces the same volume.
+    (full, LUNG_INHALE * LUNG_INHALE_DEEP * seconds_per_cc)
+}
+
+/// Automatic catches inside phrases, as sorted indices of the notes to breathe after.
+/// A long song may need a breath sooner than [`AUTO_BREATH_MAX`] when a previous
+/// phrase has left the singer short of air. A candidate ends its word (or is the last
 /// note of a melisma on a word's last syllable), is not followed by a melisma, has a vowel long
 /// enough to give up a catch breath ([`CATCH_BREATH_MIN_VOWEL`], estimated as the catch breath
 /// measures it), and leaves both pieces at least [`AUTO_BREATH_MIN`] with the first at most
-/// [`AUTO_BREATH_MAX`]. The longest note wins (see [`AUTO_BREATH_NEAR`]). A run with no word end
-/// that qualifies takes any boundary that does otherwise; one with none is left alone.
+/// [`AUTO_BREATH_MAX`]. With finite lungs a long run prefers boundaries the singer can
+/// reach and where the next consonant leaves time to inhale. A written phrase end
+/// stays in place and buys only as much air as its gap allows. Among those the longest
+/// note wins (see [`AUTO_BREATH_NEAR`]). A run with no word end that qualifies takes
+/// any boundary that does otherwise; one with none is left alone.
 pub fn auto_breath_points(notes: &[SungNote], o: &SongOptions) -> Vec<usize> {
     let mut out = Vec::new();
     // (a NaN setting is off: it fails `> 0.0`)
@@ -594,15 +621,36 @@ pub fn auto_breath_points(notes: &[SungNote], o: &SongOptions) -> Vec<usize> {
     let len = |k: usize| times[k + 1] - times[k];
     // the vowel a catch breath would take its air from, as `plan_song` measures it (before any
     // squeeze of the consonants)
+    let duration = |segments: &[Segment]| segments.iter().fold(0.0, |sum, c| sum + c.dur.unwrap_or_else(|| cdur(&c.ipa, o.body, 0.8)));
     let vowel = |k: usize| {
         let d = len(k);
-        d - js_min(0.12, 0.3 * d) + vowel_lead(&notes[k].syl) - total(&consonants(&last_of_chain(notes, k).coda, o.body, 0.8))
+        d - js_min(0.12, 0.3 * d) + vowel_lead(&notes[k].syl) - duration(&last_of_chain(notes, k).coda)
     };
     let word_end = |k: usize| notes[k].syl.word_end || (melisma(&notes[k].syl) && last_of_chain(notes, k).word_end);
     // A light catch is a preference, not a deadline to interrupt a word.
     // Allow up to the unused part of a full catch at the end of the run.
     // Punctuation, a full catch and the maximum length before a split stay put.
     let grace = CATCH_BREATH_GAP * unit(o.natural) * (1.0 - unit(o.catch_breath));
+    // A 120 ms catch at the default setting buys at most 80 ms of inflow.
+    // Spend the air above the deep-breath region first, in seconds of song.
+    // A rest starts a new call. Punctuation inside it only allows a quick catch.
+    let (full, recovery) = breath_budget(o, t);
+    let catch = unit(o.catch_breath) * CATCH_BREATH_GAP;
+    // Approximate plan_song's gap before consonant squeezing. The next onset's
+    // voice lag comes from the previous vowel, so only the onset itself costs air time.
+    let refill = |k: usize| {
+        let next = &notes[k + 1].syl;
+        let v = vowel(k);
+        if v < CATCH_BREATH_MIN_VOWEL {
+            return 0.0;
+        }
+        let onset = duration(&next.onset) + if onglide(&next.nucleus.ipa).is_some() { MEDIAL_GLIDE } else { 0.0 };
+        let room = js_min(0.12, 0.3 * len(k)) + CATCH_BREATH_SHARE * v - onset - BREATH_RAMP_IN - SUNG_BREATH_TAIL;
+        js_max(0.0, js_min(catch, room) - LUNG_REACTION) * recovery
+    };
+    let after_catch = |air: f64, from: usize, k: usize| js_min(full, js_max(0.0, air - (times[k + 1] - times[from])) + refill(k));
+    let budgeted = t > full && t > AUTO_BREATH_MAX + grace;
+    let mut air = if budgeted { full } else { f64::INFINITY };
     let mut a = 0;
     while a < notes.len() {
         let mut b = a;
@@ -611,20 +659,38 @@ pub fn auto_breath_points(notes: &[SungNote], o: &SongOptions) -> Vec<usize> {
         }
         // split the run a..=b piece by piece
         let mut from = a;
-        while times[b + 1] - times[from] > AUTO_BREATH_MAX + grace {
+        let mut limit = air.clamp(AUTO_BREATH_MIN, AUTO_BREATH_MAX);
+        while times[b + 1] - times[from] > limit + grace {
             let fits = |k: usize| {
                 let (first, rest) = (times[k + 1] - times[from], times[b + 1] - times[k + 1]);
-                !melisma(&notes[k + 1].syl) && vowel(k) >= CATCH_BREATH_MIN_VOWEL && (AUTO_BREATH_MIN..=AUTO_BREATH_MAX).contains(&first) && rest >= AUTO_BREATH_MIN
+                (AUTO_BREATH_MIN..=AUTO_BREATH_MAX).contains(&first) && rest >= AUTO_BREATH_MIN && !melisma(&notes[k + 1].syl) && vowel(k) >= CATCH_BREATH_MIN_VOWEL
             };
-            let mut cands: Vec<usize> = (from..b).filter(|&k| fits(k) && word_end(k)).collect();
+            let within = (from..b).take_while(|&k| times[k + 1] - times[from] <= AUTO_BREATH_MAX);
+            let mut cands: Vec<usize> = within.clone().filter(|&k| fits(k) && word_end(k)).collect();
             if cands.is_empty() {
-                cands = (from..b).filter(|&k| fits(k)).collect();
+                cands = within.filter(|&k| fits(k)).collect();
+            }
+            if budgeted && !cands.is_empty() {
+                // When none is in reach, use the earliest eligible word end.
+                let first = cands[0];
+                cands.retain(|&k| k == first || times[k + 1] - times[from] <= limit);
+                // A long consonant can use up the bar-line catch. Prefer a close
+                // alternative that actually leaves time to inhale.
+                let best = cands.iter().map(|&k| refill(k)).fold(0.0, js_max);
+                cands.retain(|&k| refill(k) >= (1.0 - AUTO_BREATH_NEAR) * best);
             }
             let Some(longest) = cands.iter().map(|&k| len(k)).reduce(js_max) else { break };
             let near: Vec<usize> = cands.into_iter().filter(|&k| len(k) >= (1.0 - AUTO_BREATH_NEAR) * longest).collect();
             let k = near.iter().rev().find(|&&k| on_bar(k + 1)).copied().unwrap_or(near[near.len() - 1]);
             out.push(k);
+            if budgeted {
+                air = after_catch(air, from, k);
+                limit = air.clamp(AUTO_BREATH_MIN, AUTO_BREATH_MAX);
+            }
             from = k + 1;
+        }
+        if budgeted && b + 1 < notes.len() {
+            air = after_catch(air, from, b);
         }
         a = b + 1;
     }
@@ -921,6 +987,10 @@ pub fn plan_song(notes: &[SungNote], o: &SongOptions) -> Plan {
     let orn = song_ornaments(o);
     // a syllable's own bend at this edge of its note's vowel leaves no room for an ornament there
     let own_bend = |k: usize, edge: Edge| !melisma(&notes[k].syl) && notes[k].syl.pitch.iter().any(|b| b.at == edge);
+    let (full, recovery) = breath_budget(o, t - o.t0);
+    let short_catch = if t - o.t0 > full { LUNG_REACTION + AUTO_BREATH_MIN / recovery } else { 0.0 };
+    let mut breath_end = f64::NEG_INFINITY;
+    let mut carried_onset = None;
     let mut i = 0;
     while i < notes.len() {
         let mut j = i;
@@ -961,8 +1031,8 @@ pub fn plan_song(notes: &[SungNote], o: &SongOptions) -> Plan {
             }
             on
         };
-        let mut onsets: Vec<_> = (i..=j).map(onset_for).collect();
-        let next_onset = (j + 1 < notes.len()).then(|| starts[j + 1] - total(&onset_for(j + 1)));
+        // Look ahead one onset. Fit it once and pass it to the next phrase.
+        let mut onsets: Vec<_> = (i..(j + 2).min(notes.len())).map(|k| carried_onset.take().unwrap_or_else(|| onset_for(k))).collect();
         let mut codas: Vec<Vec<Segment>> = (i..=j)
             .map(|k| if k < j && melisma(&notes[k + 1].syl) { Vec::new() } else { consonants_at(&last_of_chain(notes, k).coda, o.body, 0.8, hz_of(k)) })
             .collect();
@@ -974,7 +1044,15 @@ pub fn plan_song(notes: &[SungNote], o: &SongOptions) -> Plan {
         // a syllable that says so (`Syllable::onset_share`) shortens what comes before its vowel
         // to a share of the time since the vowel before: the coda there, its own consonants and
         // glide, and the voice's lag with its aspiration
-        for k in i..j {
+        // A comma in a fast run need not leave time for a full breath.
+        // A phrase-initial か used to close over almost the entire preceding
+        // sixteenth. Honour the same share across the break, keeping its
+        // phrase-initial articulation and any explicitly timed consonants.
+        let fit_across = natural > 0.0 && notes.get(j + 1).is_some_and(|n| {
+            n.syl.onset_share.is_some_and(|s| s > 0.0)
+                && n.syl.onset.iter().all(|c| c.dur.is_none() && (c.vot.is_none() || c.vot == n.syl.voice_lag))
+        });
+        for k in i..j + usize::from(fit_across) {
             let Some(share) = notes[k + 1].syl.onset_share.filter(|s| *s > 0.0) else { continue };
             let lead = times[k + 1] - starts[k + 1];
             let cons = total(&codas[k - i]) + total(&onsets[k + 1 - i]) + lead;
@@ -988,6 +1066,8 @@ pub fn plan_song(notes: &[SungNote], o: &SongOptions) -> Plan {
                 starts[k + 1] = times[k + 1] - lead * f;
             }
         }
+        carried_onset = if j + 1 < notes.len() { onsets.pop() } else { None };
+        let next_onset = carried_onset.as_ref().map(|onset| starts[j + 1] - total(onset));
         // the call's first phrase has only the time before its first beat, and the plan's time 0
         // is where a render starts. A syllable that leads the beat (`Syllable::voice_lag`)
         // shortens its consonants to fit, as it does on a fast note: sung 90 ms earlier, 窗
@@ -1018,6 +1098,11 @@ pub fn plan_song(notes: &[SungNote], o: &SongOptions) -> Plan {
                 // from the breath, a phrase that starts with か had 50 ms less of one)
                 last_end -= js_min(want - gap, CATCH_BREATH_SHARE * vowel + voice_lag(&notes[j + 1].syl));
             }
+        }
+        // A short vowel can leave too little room for a catch breath.
+        // End at the next closure even if no further shortening was needed.
+        if let Some(at) = next_onset.filter(|_| fit_across) {
+            last_end = js_min(last_end, at);
         }
         // how long past the phrase's end its last sound may be held while the voice fades (a nasal
         // coda's closure): until the voice is gone, but when another phrase
@@ -1062,8 +1147,9 @@ pub fn plan_song(notes: &[SungNote], o: &SongOptions) -> Plan {
             // when a melisma continues the vowel)
             let nuc = n.syl.nucleus.ipa.as_str();
             let rest = vdur;
-            // the syllable whose rhyme this is decides (a melisma's ending is its parent's)
-            let closing = last_of_chain(notes, k).closing.filter(|c| *c > 0.0);
+            // A continuing tie has neither off-glide nor coda. Only the
+            // last note needs its parent's closing-rhyme instructions.
+            let closing = if next_melisma { None } else { last_of_chain(notes, k).closing.filter(|c| *c > 0.0) };
             match (offglide(nuc).filter(|_| !next_melisma), closing) {
                 // a closing rhyme: the vowel moves into the off-glide over the note's end and the
                 // glide is not held (half the movement is the glide coming in, half the vowel letting go)
@@ -1120,12 +1206,27 @@ pub fn plan_song(notes: &[SungNote], o: &SongOptions) -> Plan {
                     true
                 });
             }
+            if short_catch > 0.0 && let Some(b) = plan.gestures.iter_mut().find(|g| g.label_str() == "breath") {
+                // A quick catch before /k/ can be too short even for the
+                // shortest automatic phrase. Build pressure during the silent
+                // closure. Keep its release and every vowel on the same beat.
+                let gap = b.t0 - b.ramp_in - breath_end;
+                if gap > LUNG_REACTION && gap < short_catch
+                    && let Some(p) = phoneme(&segs[0].ipa, o.body)
+                    && p.manner == Manner::Stop && p.voicing == Voicing::Voiceless
+                {
+                    // Never start the ramp after closure begins. Leave at
+                    // least 20 ms at full drive before the release.
+                    let room = js_max(0.0, segs[0].dur.unwrap_or(0.0) - 0.020);
+                    b.t0 += natural * js_min(short_catch - gap, js_min(room, b.ramp_in));
+                }
+                breath_end = b.end();
+            }
             if o.support > 0.0 || (o.accent > 0.0 && o.meter > 0.0) {
-                let knots: Vec<f64> = (i..=j).map(|k| starts[k]).collect();
-                support_breath(&mut plan.gestures, &notes[i..=j], &knots, &beat_pos[i..=j], o);
+                support_breath(&mut plan.gestures, &notes[i..=j], &starts[i..=j], &beat_pos[i..=j], o);
             }
             if o.natural > 0.0 {
-                coordinate_legato(&mut plan.gestures, notes, &vowel_spans, &sound_spans, unit(o.natural));
+                coordinate_legato(&mut plan, notes, &vowel_spans, &sound_spans, natural);
                 release_before_unrounded_u(&mut plan, natural);
             }
             gestures.extend(plan.gestures);
@@ -1220,15 +1321,15 @@ pub fn plan_song(notes: &[SungNote], o: &SongOptions) -> Plan {
     Plan { gestures, segments, end }
 }
 
-/// Join the two scored pitches in a single crossfade. Two overlapping
-/// 60 ms ramps followed by the voice's 30 ms glide took ~75 ms from 20 to
-/// 80% of a step (the recorded legato pairs took ~40 ms). Start earlier
-/// between vowels. An onset consonant already supplies part of that lead.
+/// Join the two scored pitches in a single crossfade. A short symmetric
+/// command plus the voice's 30 ms glide rushed the start and delayed
+/// the finish. Start the change early, then let the correction in
+/// `pitch_transitions` take it through the last part of the interval.
+/// An onset consonant already supplies part of that lead.
 /// Between adjacent vowels the tongue and lips need about 25 ms to move
 /// after the command. Anticipate that lag without moving the beat, any
 /// consonant, lexical pitch curve or phrase boundary.
-fn coordinate_legato(gestures: &mut [Gesture], notes: &[SungNote], vowels: &[(usize, f64, f64)], sounds: &[(f64, f64)], natural: f64) {
-    const WIDTH: f64 = 0.030;
+fn coordinate_legato(plan: &mut Plan, notes: &[SungNote], vowels: &[(usize, f64, f64)], sounds: &[(f64, f64)], natural: f64) {
     let join = |at: f64, pitch: bool| {
         let n = sounds.partition_point(|&(t, _)| t < at - 1e-6);
         if n == 0 || n == sounds.len() || (sounds[n].0 - at).abs() > 1e-6 {
@@ -1241,30 +1342,53 @@ fn coordinate_legato(gestures: &mut [Gesture], notes: &[SungNote], vowels: &[(us
         }
         let amount = natural * smoothstep(0.12, 0.24, js_min(b - a, d - c));
         if !pitch {
-            return ((c - at).abs() < 1e-6).then_some((amount, 0.026));
+            return ((c - at).abs() < 1e-6).then_some((amount, 0.026, 0.0));
         }
         let lead = 0.040 - clamp(c - at, 0.0, 0.025);
-        (notes[prev].midi != notes[next].midi).then_some((amount, lead))
+        // Across an uninterrupted vowel, give tension time to build
+        // before the change. Keep short consonant targets intact.
+        let width = if (c - at).abs() >= 1e-6 {
+            0.030
+        } else if notes[next].midi > notes[prev].midi {
+            0.112
+        } else {
+            0.078
+        };
+        (notes[prev].midi != notes[next].midi).then_some((amount, lead, width))
     };
     // The planner emits vowel and consonant pitches in separate passes.
     // Find each side by time, independent of gesture order.
-    for g in gestures {
+    for g in &mut plan.gestures {
+        if let Some(x) = g.targets.get(ArticKey::TtX) && g.label_str() == "ɕ" {
+            // The raised i distinguishes sung し from しゃ and other languages' /ɕi/.
+            // On very short notes the minimum segment lengths can delay the
+            // vowel, so follow the actual release rather than the nominal beat.
+            let n = plan.segments.partition_point(|s| s.t0 < g.t1 - 1e-6);
+            if plan.segments.get(n).is_some_and(|s| (s.t0 - g.t1).abs() < 1e-6 && s.ipa == "i\u{31d}")
+                && let Some(y) = g.targets.get(ArticKey::TtY)
+            {
+                // Follow the palate forward (template cm). The constriction
+                // was nearly 3 cm behind the teeth, driving the same wall source
+                // as ひ. Lower the tip with the slope to preserve its calibrated
+                // gap. Moving forward alone would turn the fricative into a stop.
+                g.targets.set(ArticKey::TtX, x + 0.45 * natural).set(ArticKey::TtY, y - 0.41 * natural);
+            }
+        }
         let pitch = g.targets.has(ControlKey::F0);
         let vowel = g.targets.has(ArticKey::TbX) && g.targets.has(ArticKey::LipAp) && g.targets.has(ArticKey::Jaw);
         if !pitch && !vowel {
             continue;
         }
-        let half = if pitch { WIDTH * 0.5 } else { 0.0 };
-        if let Some((amount, lead)) = join(g.t0, pitch) {
-            g.t0 -= amount * (lead - half);
+        if let Some((amount, lead, width)) = join(g.t0, pitch) {
+            g.t0 -= amount * (lead - 0.5 * width);
             if pitch {
-                g.ramp_in += amount * (WIDTH - g.ramp_in);
+                g.ramp_in += amount * (width - g.ramp_in);
             }
         }
-        if let Some((amount, lead)) = join(g.t1, pitch) {
-            g.t1 = js_max(g.t0, g.t1 - amount * (lead + half));
+        if let Some((amount, lead, width)) = join(g.t1, pitch) {
+            g.t1 = js_max(g.t0, g.t1 - amount * (lead + 0.5 * width));
             if pitch {
-                g.ramp_out += amount * (WIDTH - g.ramp_out);
+                g.ramp_out += amount * (width - g.ramp_out);
             }
         }
     }
@@ -1306,7 +1430,21 @@ fn pitch_transitions(notes: &[SungNote], vowels: &[(usize, f64, f64)], sounds: &
         }
         if n == 0 {
             if b - a > 0.22 {
-                bump(k, a, -0.38, 0.045, 0.115);
+                // Tension is set before the first sound and corrected in
+                // the first tenth of a second. The rise in air pressure
+                // already pulls the onset low. Let preparation err either
+                // way (76 of 194 straight VocalSet attacks started high).
+                let take = o.body.traits.clamped().take as usize;
+                // A lighter register reaches tension sooner. Keep the
+                // motor variation independent of the pitch class so
+                // transposing one semitone cannot invert a whole attack.
+                let head = head_ness(o.register, notes[k].midi, passaggio(o.body, &o.style), None);
+                let phase = (k + take) as f64 * 0.618_034;
+                let reach = phase - (phase + 0.5).floor();
+                let vowel = held_vowel(&notes[k].syl.nucleus.ipa);
+                let bias = super::planner::vowel_pitch_bias(vowel, o.body);
+                let approach = clamp(1.10 * reach + 0.80 * head - 0.08 + bias, -0.70, 0.70);
+                bump(k, a, approach, 0.045, 0.115);
             }
             continue;
         }
@@ -1316,16 +1454,30 @@ fn pitch_transitions(notes: &[SungNote], vowels: &[(usize, f64, f64)], sounds: &
             continue;
         }
         let change = sounds[n].0;
-        let scale = smoothstep(0.12, 0.34, js_min(end - start, b - a));
+        let joined = (change - end).abs() < 1e-6 && (a - change).abs() < 1e-6;
+        let scale = smoothstep(0.12, if joined { 0.30 } else { 0.34 }, js_min(end - start, b - a));
         if scale == 0.0 {
             continue;
         }
         // The pitch starts moving during the consonant, not at the vowel.
         // End the preparation before the two pitch gestures crossfade.
         if end - start >= 0.28 && change - end < 0.04 && room.slid.is_none_or(|(i, t)| i != prev || t < change - 0.18) {
-            bump(prev, change - 0.090, -0.098 * step * scale, 0.080, 0.045);
+            if joined {
+                bump(prev, change - 0.110, -0.02 * step * scale, 0.070, 0.050);
+            } else {
+                bump(prev, change - 0.090, -0.098 * step * scale, 0.080, 0.045);
+            }
         }
-        bump(k, change + 0.062, 0.11 * step * scale, 0.060, 0.075);
+        if joined {
+            // On a continuous vowel the folds approach the next note
+            // slowly, then pass it and settle. Upward steps overshoot
+            // more than downward ones in VocalSet's straight scales.
+            let (base, slope) = if step > 0.0 { (0.53, 0.09) } else { (0.37, 0.045) };
+            let overshoot = slope * step + base * clamp(step, -1.0, 1.0);
+            bump(k, change + 0.006, overshoot * scale, 0.039, 0.070);
+        } else {
+            bump(k, change + 0.062, 0.11 * step * scale, 0.060, 0.075);
+        }
     }
 }
 
@@ -1510,7 +1662,17 @@ fn support_breath(gestures: &mut Vec<Gesture>, notes: &[SungNote], starts: &[f64
             0.0
         }
     };
-    let accent_at = |t: f64| weights.iter().zip(starts).fold(0.0f64, |m, (&w, &st)| m.max(w * bump(t - st)));
+    // Only a local window can accent this knot. Use bump's own subtraction
+    // at the cutoffs; a hand-timed onset may be out of order.
+    let ordered = weights.len() > 32 && starts.is_sorted();
+    let accent_at = |t: f64| {
+        let mut range = 0..weights.len();
+        if ordered {
+            range.start = starts.partition_point(|&st| t - st >= SUPPORT_ACCENT_DECAY);
+            range.end = starts.partition_point(|&st| t - st >= -SUPPORT_ACCENT_LEAD);
+        }
+        range.fold(0.0f64, |m, k| m.max(weights[k] * bump(t - starts[k])))
+    };
     let depth = (span / SUPPORT_FULL_PHRASE).clamp(0.0, 1.0);
     let smooth = |x: f64| 0.5 - 0.5 * cos(PI * x);
     let arc = |u: f64| {
@@ -1530,7 +1692,24 @@ fn support_breath(gestures: &mut Vec<Gesture>, notes: &[SungNote], starts: &[f64
     let her = natural * clamp(o.body.female, 0.0, 1.0);
     let per_semitone = SUPPORT_PITCH.0 + her * (SUPPORT_PITCH_FEMALE.0 - SUPPORT_PITCH.0);
     let pitch_max = SUPPORT_PITCH.1 + her * (SUPPORT_PITCH_FEMALE.1 - SUPPORT_PITCH.1);
+    // At the end of a sustained vowel the phrase and syllable were
+    // both tapering while the folds parted. The last 17 dB took
+    // ~140 ms instead of 45–75 ms in the isolated long tones. Carry
+    // some pressure into the release, then part the folds later.
+    // Keep the end of the breath, including the next catch, fixed.
+    let mut carry = 0.0;
+    if s * natural > 0.0 {
+        let k = notes.iter().rposition(|n| !melisma(&n.syl)).unwrap_or(0);
+        let syl = &notes[k].syl;
+        if syl.coda.is_empty() && super::planner::is_vowel(&syl.nucleus.ipa, o.body) {
+            if let Some(g) = gestures.iter_mut().find(|g| g.label_str() == EXHALE_LABEL && g.ramp_in > 0.10) {
+                carry = s * natural * smoothstep(0.40, 0.90, t_last - starts[k]);
+                g.ramp_in *= 1.0 - 0.40 * carry;
+            }
+        }
+    }
     let last = ts.len() - 1;
+    let (mut first, mut next) = (0, 0);
     let knots: Vec<Gesture> = (0..=last)
         .map(|i| {
             let t = ts[i];
@@ -1540,13 +1719,15 @@ fn support_breath(gestures: &mut Vec<Gesture>, notes: &[SungNote], starts: &[f64
             if natural > 0.0 {
                 // Swell into the stressed part of a vowel, release toward the
                 // next consonant. A melisma spends one breath across its notes.
-                let mut first = k;
-                while first > 0 && melisma(&notes[first].syl) {
-                    first -= 1;
-                }
-                let mut next = k + 1;
-                while next < notes.len() && melisma(&notes[next].syl) {
-                    next += 1;
+                if k < first || k >= next {
+                    first = k;
+                    while first > 0 && melisma(&notes[first].syl) {
+                        first -= 1;
+                    }
+                    next = k + 1;
+                    while next < notes.len() && melisma(&notes[next].syl) {
+                        next += 1;
+                    }
                 }
                 let len = starts.get(next).copied().unwrap_or(t_last) - starts[first];
                 if len < 0.38 && first == k && next == k + 1 && !melisma(&notes[k].syl)
@@ -1565,6 +1746,9 @@ fn support_breath(gestures: &mut Vec<Gesture>, notes: &[SungNote], starts: &[f64
                     let peak = accent + 0.07 * note_variety(first, notes[first].midi).0;
                     let swell = if u < peak { smooth(u / peak) } else { smooth((1.0 - u) / (1.0 - peak)) };
                     m += natural * s * smoothstep(0.28, 0.70, len) * strength * (swell - 0.5);
+                    if next == notes.len() && carry > 0.0 {
+                        m += 0.20 * carry * smoothstep(peak, 1.0, u);
+                    }
                 }
             }
             let ramp_in = if i == 0 { b.ramp_in } else { t - ts[i - 1] };
@@ -1815,6 +1999,8 @@ fn push_live_register(r: f64, tag: f64, out: &mut Vec<Gesture>) {
 pub struct LiveMelisma {
     pub vibrato: f64,
     pub tag: f64,
+    /// Previous pitch of the vowel, for the same register shift as legato.
+    pub from_midi: Option<f64>,
     /// as `LiveNoteOn::register` and `LiveNoteOn::passaggio`
     pub register: f64,
     pub passaggio: Passaggio,
@@ -1829,7 +2015,8 @@ pub fn plan_melisma_into(midi: f64, o: &LiveMelisma, out: &mut Vec<Gesture>) {
     out.push(Gesture::new(0.0, HOLD, 0.05, 0.06, 6.0, Targets::default().with(ControlKey::F0, midi_to_hz(midi))).label("pitch").tag(tag + 1.0));
     out.push(vibrato_gesture(0.0, HOLD, vibrato, Some(tag + 1.0)));
     push_live_vibrato_rate(0.0, HOLD, o.vibrato_rate, tag, out);
-    push_live_register(head_ness(o.register, midi, o.passaggio, None), tag, out);
+    let prev = o.from_midi.map(|m| head_ness(o.register, m, o.passaggio, None));
+    push_live_register(head_ness(o.register, midi, o.passaggio, prev), tag, out);
 }
 
 /// Key released: the diphthong's glide and the coda (release the note's tags first). Appends to
@@ -1884,12 +2071,20 @@ pub struct NoteOnOptions {
     pub vibrato_shape: f64,
 }
 
-/// Live vowels have a single depth factor throughout the hold.
-fn keep_live_vibrato_shape(gestures: &mut [Gesture], style: VibratoStyle) {
-    if style.depth != 1.0 {
-        for g in gestures.iter_mut().filter(|g| g.targets.has(ControlKey::VIBRATO)) {
-            g.vibrato_scale = Some(style.depth);
-        }
+/// As in a song, crossfade from straight tone. Ramping a lone target
+/// against the resting weight already gives 93% depth on the attack.
+/// Keep both scales for edits from zero and release both with the pitch.
+fn keep_live_vibrato_shape(gestures: &mut Vec<Gesture>, style: VibratoStyle) {
+    if style == VibratoStyle::PLAIN {
+        return;
+    }
+    if let Some(g) = gestures.iter_mut().find(|g| g.targets.has(ControlKey::VIBRATO)) {
+        g.vibrato_scale = Some(style.depth);
+        let start = g.t0 - g.ramp_in;
+        let mut straight = Gesture::new(start, start, 0.06, g.ramp_in, g.strength, Targets::default().with(ControlKey::VIBRATO, 0.0)).label("vibrato");
+        straight.vibrato_scale = Some(0.0);
+        straight.tag = g.tag;
+        gestures.push(straight);
     }
 }
 
@@ -1920,6 +2115,9 @@ pub fn plan_note_on(syl: &Syllable, midi: f64, o: &NoteOnOptions) -> Vec<Gesture
 pub struct MelismaOptions {
     pub vibrato: f64,
     pub tag: f64,
+    /// Key that is sounding when the held vowel changes pitch.
+    #[serde(default)]
+    pub from_midi: Option<f64>,
     /// as `NoteOnOptions::register` (with the body and style, for the passaggio)
     #[serde(default)]
     pub register: f64,
@@ -1934,10 +2132,10 @@ pub struct MelismaOptions {
 
 /// [`plan_melisma_into`].
 pub fn plan_melisma(midi: f64, o: &MelismaOptions) -> Vec<Gesture> {
-    let mut out = Vec::with_capacity(3);
     let v = shaped_vibrato_style(&o.style, o.vibrato_shape);
+    let mut out = Vec::with_capacity(if v == VibratoStyle::PLAIN { 3 } else { 5 });
     let vibrato = if v == VibratoStyle::PLAIN { o.vibrato } else { o.vibrato * v.depth };
-    plan_melisma_into(midi, &LiveMelisma { vibrato, tag: o.tag, register: o.register, passaggio: passaggio(o.body, &o.style), vibrato_rate: v.rate }, &mut out);
+    plan_melisma_into(midi, &LiveMelisma { vibrato, tag: o.tag, from_midi: o.from_midi, register: o.register, passaggio: passaggio(o.body, &o.style), vibrato_rate: v.rate }, &mut out);
     keep_live_vibrato_shape(&mut out, v);
     out
 }

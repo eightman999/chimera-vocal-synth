@@ -9,7 +9,7 @@ use chimera::voice::human_airway::HumanAirway;
 use chimera::voice::human_voice::SourcePatch;
 use chimera::voice::types::{voice_type, voice_types};
 
-const T: BodyTraits = BodyTraits { size: 1.0, throat: 1.0, folds: 1.0, sinuses: 0.0, low: 0.0, high: 0.0 };
+const T: BodyTraits = BodyMix::MALE.traits;
 
 /// A held vowel at `fs`, in blocks of `block`: the second after the first half.
 fn held(fs: f64, body: BodyMix, vowel: &str, p: &SourcePatch, block: usize) -> Vec<f64> {
@@ -56,10 +56,10 @@ fn near(x: &[f64], f: f64) -> f64 {
 fn a_build_clamps_round_trips_and_is_nothing_by_default() {
     assert_eq!(BodyMix::MALE.with_traits(T), BodyMix::MALE);
     assert_eq!(serde_json::to_string(&BodyMix::FEMALE).unwrap(), r#"{"female":1.0,"child":0.0}"#, "a plain body's JSON is as it was");
-    let b = BodyMix::new(0.3, 0.1).with_traits(BodyTraits { size: 1.1, throat: 0.9, folds: 1.3, sinuses: 0.5, low: 41.0, high: 60.0 });
+    let b = BodyMix::new(0.3, 0.1).with_traits(BodyTraits { size: 1.1, throat: 0.9, folds: 1.3, sinuses: 0.5, low: 41.0, high: 60.0, thickness: 0.9, tube: 1.1, fossa: 0.85, take: 9.0 });
     assert_eq!(serde_json::from_str::<BodyMix>(&serde_json::to_string(&b).unwrap()).unwrap(), b);
-    let wild = BodyMix::MALE.with_traits(BodyTraits { size: 9.0, throat: f64::NAN, folds: 0.0, sinuses: -1.0, low: 3.0, high: f64::NAN });
-    assert_eq!(wild.traits, BodyTraits { size: 1.2, throat: 1.0, folds: 0.6, sinuses: 0.0, low: 28.0, high: 0.0 });
+    let wild = BodyMix::MALE.with_traits(BodyTraits { size: 9.0, throat: f64::NAN, folds: 0.0, sinuses: -1.0, low: 3.0, high: f64::NAN, thickness: 22.0, tube: -1.0, fossa: f64::NAN, take: 2.6 });
+    assert_eq!(wild.traits, BodyTraits { size: 1.2, throat: 1.0, folds: 0.6, sinuses: 0.0, low: 28.0, high: 0.0, thickness: 1.3, tube: 0.85, fossa: 1.0, take: 3.0 });
     assert!((default_f0(BodyMix::MALE.with_traits(BodyTraits { folds: 1.25, ..T })) - 88.0).abs() < 1e-9);
 }
 
@@ -71,7 +71,7 @@ fn response(body: BodyMix, vowel: &str, velum: Option<f64>) -> (Vec<f64>, Vec<f6
     }
     let mut w = HumanAirway::new(96000.0, body.body());
     w.apply(&a, 0.0);
-    let freqs: Vec<f64> = (0..760).map(|i| 200.0 + 5.0 * i as f64).collect();
+    let freqs: Vec<f64> = (0..1201).map(|i| 200.0 + 5.0 * i as f64).collect();
     let h = transfer_function(&w.net.linear_elements(), w.pharynx.first_node(), &freqs, &[w.glottis_port]);
     let formants = find_peaks(&freqs, &h.mag, 150.0).iter().map(|p| p.freq).take(3).collect();
     (h.pressure_db, formants)
@@ -88,6 +88,26 @@ fn a_bigger_head_and_a_longer_throat_lower_the_formants() {
 }
 
 #[test]
+fn the_lower_tract_has_its_own_resonances() {
+    for vowel in ["ɑ", "i", "u"] {
+        let at = |tube, fossa| response(BodyMix::MALE.with_traits(BodyTraits { tube, fossa, ..T }), vowel, None);
+        let trough = |fossa| {
+            let db = at(1.0, fossa).0;
+            let notch = (560..1160).min_by(|&i, &j| db[i].total_cmp(&db[j])).unwrap();
+            200 + 5 * notch
+        };
+        let short = trough(0.8);
+        let long = trough(1.2);
+        // A deeper blind branch lowers its quarter-wave antiresonance.
+        assert!((4800..5600).contains(&short) && (3200..3800).contains(&long), "{vowel}: {short} {long}");
+        let a = at(0.85, 1.0).0;
+        let b = at(1.15, 1.0).0;
+        let change = (460..1160).map(|i| (a[i] - b[i]).abs()).fold(0.0, f64::max);
+        assert!(change > 3.0, "{vowel}: changing the laryngeal tube moved the upper band by only {change} dB");
+    }
+}
+
+#[test]
 fn every_build_holds_at_every_device_rate() {
     for (k, body) in [BodyMix::MALE, BodyMix::CHILD].into_iter().enumerate() {
         for size in [0.8, 1.2] {
@@ -101,6 +121,26 @@ fn every_build_holds_at_every_device_rate() {
                     assert!(r > 0.4 * reference && r < 2.5 * reference, "body {k} {:?} at {fs} Hz: {r:.4}, 48 kHz {reference:.4}", b.traits);
                 }
             }
+        }
+    }
+}
+
+#[test]
+fn the_shortest_fossa_and_the_longest_tube_hold_at_device_rates() {
+    // At a low device rate a short piriform branch needs fewer cells
+    // to keep the time step within the Courant limit.
+    for (mix, size, throat, thickness, tube, fossa) in [
+        (BodyMix::CHILD, 0.8, 0.8, 0.7, 0.85, 0.8),
+        (BodyMix::CHILD, 0.8, 1.25, 1.3, 1.15, 0.8),
+        (BodyMix::MALE, 1.2, 1.25, 1.3, 1.15, 1.2),
+    ] {
+        let b = mix.with_traits(BodyTraits { size, throat, thickness, tube, fossa, take: 1.0, ..T });
+        let p = natural(default_f0(b));
+        let reference = rms(&held(48000.0, b, "ɑ", &p, 128));
+        assert!(reference > 1e-3);
+        for fs in [16000.0, 44100.0, 96000.0] {
+            let r = rms(&held(fs, b, "ɑ", &p, 77));
+            assert!((0.4..2.5).contains(&(r / reference)), "{b:?} {fs} Hz: {r:.4}, reference {reference:.4}");
         }
     }
 }

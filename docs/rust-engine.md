@@ -149,7 +149,7 @@ consumption or sums (noise sources, gestures). It retunes nothing. The checks:
     up to 4 096 frames, a command scratch area, and the telemetry block. JS re-creates its
     typed-array views whenever `memory.buffer` has changed, and copies telemetry before the
     next call.
-  - Gestures cross as fixed 296-byte little-endian records, layout version 6. The definitions
+  - Gestures cross as fixed 296-byte little-endian records, layout version 9. The definitions
     in `crates/chimera-wasm/src/lib.rs` and `src/wasm/wire.ts` agree on the following fields.
     - Eight `f64`s for t0, t1, rampIn, rampOut, strength, speed, releaseHold and tag
     - 24 `f64` targets in `ControlKey` order
@@ -157,6 +157,8 @@ consumption or sums (noise sources, gestures). It retunes nothing. The checks:
     - An optional `f64` vibratoScale to retain the singer's envelope during live depth edits
 
     NaN marks an absent optional or target. Labels are cut at a character boundary.
+    Version 9 appends `thickness`, `tube`, `fossa` and `take` to `engine_set_body`
+    and puts `onset` and `chest` at source indices 22 and 23. Gesture size is unchanged.
   - The worklet scope has no `TextEncoder`/`TextDecoder`, so a tiny UTF-8 helper handles
     labels and ids.
 - **Main thread.** Rich, non-real-time calls are JSON in and out through `serde_json`:
@@ -164,6 +166,13 @@ consumption or sums (noise sources, gestures). It retunes nothing. The checks:
   - the anatomy model: frame, transfer function and formants, the `P`/`unP` template maps,
     scale, tube node positions, and branch → drawing position;
   - the creature, beatbox and vowel catalogues.
+
+  For the multi-megabyte English dictionary, `chimera_load_english` takes a borrowed
+  UTF-8 buffer. It validates the bytes before replacing the dictionary. The caller
+  frees the buffer after the call. The index stores one offset per occupied slot
+  into a single copy of the text. The existing `g2pLoad` JSON call remains available
+  to older callers, and the page uses it if the loaded engine lacks the new export.
+  Neither path runs in the worklet.
 
   The TS facade gives the UI the types it uses today. Creature drawing data stays in TS.
 - **Faults.** The crate is built with `panic = "abort"`, so a panic in the worklet traps. The

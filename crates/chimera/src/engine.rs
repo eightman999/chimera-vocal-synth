@@ -55,6 +55,11 @@ pub struct Engine {
     gate_level: f64,
     /// samples rendered so far (sub-block phase)
     pos: u64,
+    /// Last delivered sample and the short ramp across a body change.
+    last: f32,
+    from: f32,
+    ramp_len: usize,
+    ramp_left: usize,
     scratch: Vec<Gesture>,
     beat: BeatPlayer,
     /// a creature playing instead of the human voice (whose clock then stands still)
@@ -65,7 +70,7 @@ impl Engine {
     pub fn new(sample_rate: f64) -> Engine {
         crate::init();
         let body = BodyMix::MALE;
-        Engine { sample_rate, body, voice: Self::make_voice(sample_rate, body), gate_level: 0.0, pos: 0, scratch: Vec::with_capacity(MAX_SCHEDULE), beat: BeatPlayer::new(), creature: None }
+        Engine { sample_rate, body, voice: Self::make_voice(sample_rate, body), gate_level: 0.0, pos: 0, last: 0.0, from: 0.0, ramp_len: 0, ramp_left: 0, scratch: Vec::with_capacity(MAX_SCHEDULE), beat: BeatPlayer::new(), creature: None }
     }
 
     fn make_voice(fs: f64, body: BodyMix) -> HumanVoice {
@@ -110,6 +115,9 @@ impl Engine {
     pub fn install_voice(&mut self, voice: &mut HumanVoice, body: impl Into<BodyMix>) -> VoiceInfo {
         let body: BodyMix = body.into();
         let body = body.clamped();
+        if self.creature.is_none() {
+            self.begin_switch();
+        }
         core::mem::swap(&mut self.voice, voice);
         let prev = voice;
         self.body = body;
@@ -172,6 +180,9 @@ impl Engine {
     /// Play a creature instead of the human voice (`None`: back to the human), starting from
     /// these settings (param index, value). Returns its definition. Allocates (a new airway).
     pub fn set_creature(&mut self, def: Option<&'static CreatureDef>, initial: &[(usize, f64)]) -> Option<&'static CreatureDef> {
+        if self.creature.is_some() || def.is_some() {
+            self.begin_switch();
+        }
         self.creature = def.map(|d| {
             let mut c = CreatureVoice::new(d, self.sample_rate, initial);
             c.set_gate(self.gate_level);
@@ -275,6 +286,17 @@ impl Engine {
         self.voice.clock
     }
 
+    // A fresh airway may start silent; a suspended voice may resume at
+    // full pressure. Bridge either boundary from the last output without
+    // rendering a second voice on the audio thread.
+    fn begin_switch(&mut self) {
+        self.from = self.last;
+        // Capture both counts together. The rate for the next voice can
+        // change between render calls while this transition is still active.
+        self.ramp_len = (self.sample_rate * 0.003) as usize;
+        self.ramp_left = self.ramp_len;
+    }
+
     /// Render `out.len()` samples.
     pub fn render(&mut self, out: &mut [f32]) {
         let mut i = 0;
@@ -290,6 +312,18 @@ impl Engine {
             }
             i += n;
             self.pos += n as u64;
+        }
+        if self.ramp_left > 0 {
+            let len = self.ramp_len as f32;
+            for y in out.iter_mut().take(self.ramp_left) {
+                let t = self.ramp_left as f32 / len;
+                let w = t * t * (3.0 - 2.0 * t);
+                *y = w * self.from + (1.0 - w) * *y;
+                self.ramp_left -= 1;
+            }
+        }
+        if let Some(&y) = out.last() {
+            self.last = y;
         }
     }
 

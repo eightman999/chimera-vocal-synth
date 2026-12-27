@@ -1,15 +1,15 @@
 /**
- * The engine's binary gesture records (layout version 8, crates/chimera-wasm/src/lib.rs): how
+ * The engine's binary gesture records (layout version 9, crates/chimera-wasm/src/lib.rs): how
  * gestures cross into the wasm engine on the audio thread, where JSON and TextEncoder are out of
  * reach. 296 little-endian bytes per gesture; NaN marks an absent value.
  */
-import type { Gesture } from "./types.ts";
+import type { BodyMix, Gesture, HumanArtic, VoiceSource } from "./types.ts";
 
-export const LAYOUT_VERSION = 8;
+export const LAYOUT_VERSION = 9;
 export const GESTURE_RECORD = 296;
 
 /** Source patch slots, in engine_set_source order. */
-export const SOURCE_KEYS = ["f0", "glide", "pressure", "breathiness", "tension", "fry", "roughness", "vibratoDepth", "vibratoRate", "drift", "voiced", "brightness", "lungs", "lungSupport", "vibratoPulse", "natural", "cheeks", "falsetto", "growl", "strain", "raw", "inhale"];
+export const SOURCE_KEYS = ["f0", "glide", "pressure", "breathiness", "tension", "fry", "roughness", "vibratoDepth", "vibratoRate", "drift", "voiced", "brightness", "lungs", "lungSupport", "vibratoPulse", "natural", "cheeks", "falsetto", "growl", "strain", "raw", "inhale", "onset", "chest"];
 
 /** Control keys in the engine's order: the 17 articulators, then the source channels. */
 export const CONTROL_KEYS = [
@@ -51,7 +51,32 @@ export function fromUtf8(b: Uint8Array): string {
 }
 
 /** An engine instance's exports (crates/chimera-wasm), as the worklet holds them. */
-type EngineExports = { memory: WebAssembly.Memory } & Record<string, (...a: number[]) => number>;
+export type EngineExports = { memory: WebAssembly.Memory } & Record<string, (...a: number[]) => number>;
+
+/** Keep the live instrument and offline vowel trials on the same C ABI. */
+export function setBody(x: EngineExports, h: number, b: BodyMix): void {
+  x.engine_set_body(h, b.female, b.child, b.size ?? NaN, b.throat ?? NaN, b.folds ?? NaN, b.sinuses ?? NaN,
+    b.low ?? NaN, b.high ?? NaN, b.thickness ?? NaN, b.tube ?? NaN, b.fossa ?? NaN, b.take ?? NaN);
+}
+
+/** Only the first 17 control slots are articulators. NaN leaves a slot alone. */
+export function setArtic(x: EngineExports, h: number, pose: Partial<HumanArtic>, tipFree?: boolean): void {
+  const values = new Float64Array(x.memory.buffer, x.engine_values(h), 32).fill(NaN);
+  for (const [key, value] of Object.entries(pose)) {
+    const i = KEY_INDEX[key];
+    if (i < 17 && typeof value === "number") values[i] = value;
+  }
+  x.engine_set_artic(h, tipFree === undefined ? 2 : tipFree ? 1 : 0);
+}
+
+export function setSource(x: EngineExports, h: number, source: Partial<VoiceSource>): void {
+  const values = new Float64Array(x.memory.buffer, x.engine_values(h), 32).fill(NaN);
+  for (const [key, value] of Object.entries(source)) {
+    const i = SOURCE_KEYS.indexOf(key);
+    if (i >= 0) values[i] = Number(value);
+  }
+  x.engine_set_source(h);
+}
 
 /** The records the engine's record area holds (`MAX_SCHEDULE` in `crates/chimera/src/engine.rs`). */
 export const MAX_SCHEDULE = 4000;

@@ -143,7 +143,7 @@ impl HumanAirway {
     pub fn new(fs: f64, body: HumanBody) -> Self {
         let k = body.scale;
         let tract = HumanVocalTract::new(body);
-        let mut net = AirwayNetwork::new(fs);
+        let mut net = AirwayNetwork::with_take(fs, body.take);
         let dx_min = (C_SOUND / fs) / 0.93;
         // node counts from the shortest expected lengths (larynx raised, lips retracted)
         let ph_min_len = 8.7 * k * (0.55 + 0.45 * body.pharynx) - 1.6 * k;
@@ -176,8 +176,12 @@ impl HumanAirway {
         let nasal = net.add_tube(TubeSpec::new("nasal", n_na, na_len, Area::Profile(na_areas)).wall(Some(WALL_NOSE)).perimeter(3.2).viscous(1.5));
         // three sections where they fit the time step: a child's 1.5 cm fossa in a 64 kHz airway
         // (a 16 or 32 kHz device) had 0.49 cm sections, Courant number 1.09, and the voice rang 3x loud
-        let n_fo = js_max(1.0, js_min(3.0, (2.0 * k / dx_min).floor())) as usize;
-        let fossa = net.add_tube(TubeSpec::new("piriform", n_fo, 2.0 * k, Area::Uniform(0.9 * k * k)).wall(Some(WALL_SOFT)).perimeter(1.3));
+        // One equivalent blind side tube for the paired recesses. Their
+        // depth moves an antiresonance independently of the vowel (Dang
+        // & Honda, 1997). Recheck the Courant bound after resizing.
+        let fossa_len = 2.0 * k * body.fossa;
+        let n_fo = js_max(1.0, js_min(3.0, (fossa_len / dx_min).floor())) as usize;
+        let fossa = net.add_tube(TubeSpec::new("piriform", n_fo, fossa_len, Area::Uniform(0.9 * k * k)).wall(Some(WALL_SOFT)).perimeter(1.3));
 
         let lungs = net.add_pressure_node("lungs");
         let tr_a = 2.5 * k * k;
@@ -187,7 +191,7 @@ impl HumanAirway {
         let lung_port = net.add_port(lungs, trachea.first_node(), PortSpec::new(tr_a, 1.0).kinetic(0.0, 0.0).resistance(r_ac));
         let lung_port_excess = r_ac - LOWER_AIRWAY_R * (CM_H2O / 1000.0) / (k * k * k);
         let lung_port_coef = 1.0 - exp((-lung_port_excess * k / LOWER_AIRWAY_L) / fs);
-        let glottis_port = net.add_port(trachea.last_node(), pharynx.first_node(), PortSpec::new(0.0, 0.3 * k).kinetic(0.37, 1.0).slit(1.4 * k));
+        let glottis_port = net.add_port(trachea.last_node(), pharynx.first_node(), PortSpec::new(0.0, 0.3 * k * body.thickness).kinetic(0.37, 1.0).slit(1.4 * k));
         net.connect(pharynx.last_node(), oral.first_node());
         let velum_port = net.add_port(pharynx.last_node(), nasal.first_node(), PortSpec::new(0.0, 1.0 * k).kinetic(0.3, 0.8));
         // piriform fossae branch off ≈2.6 cm above the glottis

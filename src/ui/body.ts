@@ -7,6 +7,9 @@ import type { BodyName } from "../worklet/protocol.ts";
 
 export type { BodyMix };
 
+/** Source controls that travel with a person, shared by voice types and settings files. */
+export const TYPE_KEYS = ["pressure", "tension", "breathiness", "brightness", "roughness", "fry", "cheeks", "falsetto", "growl"] as const;
+
 export const PRESETS: Record<BodyName, BodyMix> = {
   male: { female: 0, child: 0 },
   female: { female: 1, child: 0 },
@@ -42,10 +45,14 @@ export function sameBody(a: BodyMix | null | undefined, b: BodyMix | null | unde
 }
 
 /** One person's build on top of the mix (the engine's `BodyTraits`), and its default. */
-export type Build = Required<Pick<BodyMix, "size" | "throat" | "folds" | "sinuses" | "low" | "high">>;
-const AVERAGE: Build = { size: 1, throat: 1, folds: 1, sinuses: 0, low: 0, high: 0 };
+export type Build = Required<Omit<BodyMix, "female" | "child">>;
+const AVERAGE: Build = { size: 1, throat: 1, folds: 1, sinuses: 0, low: 0, high: 0, thickness: 1, tube: 1, fossa: 1, take: 0 };
 
-export const buildOf = (b: BodyMix): Build => ({ size: b.size ?? AVERAGE.size, throat: b.throat ?? AVERAGE.throat, folds: b.folds ?? AVERAGE.folds, sinuses: b.sinuses ?? AVERAGE.sinuses, low: b.low ?? AVERAGE.low, high: b.high ?? AVERAGE.high });
+export const buildOf = (b: BodyMix): Build => ({
+  size: b.size ?? AVERAGE.size, throat: b.throat ?? AVERAGE.throat, folds: b.folds ?? AVERAGE.folds,
+  sinuses: b.sinuses ?? AVERAGE.sinuses, low: b.low ?? AVERAGE.low, high: b.high ?? AVERAGE.high,
+  thickness: b.thickness ?? AVERAGE.thickness, tube: b.tube ?? AVERAGE.tube, fossa: b.fossa ?? AVERAGE.fossa, take: b.take ?? AVERAGE.take,
+});
 
 export const bodyKey = (b: BodyMix) => [b.female, b.child, ...Object.values(buildOf(b))].join();
 

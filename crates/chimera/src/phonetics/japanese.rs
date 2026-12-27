@@ -359,8 +359,8 @@ fn between_vowels(ipa: &str) -> Option<Segment> {
         "t" => return Some(medial_stop("t̪")),
         "k" | "p" => return Some(medial_stop(ipa)),
         "h" => ("ɦ", None, None),
-        "g" => ("ɣ", Some(0.05), None),
-        "b" => ("β", Some(0.045), None),
+        "g" => return Some(Segment { dur: Some(0.05), short_ramp: Some(true), ..Segment::new("ɣ") }),
+        "b" => return Some(Segment { dur: Some(0.045), short_ramp: Some(true), ..Segment::new("β") }),
         "s" => ("s", Some(0.065), Some(0.7)),
         "ɕ" => ("ɕ", Some(0.07), Some(0.8)),
         "ɸ" => ("ɸ", Some(0.05), Some(0.8)),
@@ -369,7 +369,7 @@ fn between_vowels(ipa: &str) -> Option<Segment> {
         "dʑ" => ("ʑ", Some(0.06), None),
         "w" => ("w\u{31c}", None, None),
         "j" => ("j\u{31e}", None, None),
-        "ɾ" => return Some(Segment { short_ramp: Some(true), ..Segment::new("ɾ") }),
+        "d" | "ɾ" => return Some(Segment { short_ramp: Some(true), ..Segment::new(ipa) }),
         _ => return None,
     };
     Some(Segment { dur, abduction_scale, ..Segment::new(say) })

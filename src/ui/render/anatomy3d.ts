@@ -1552,18 +1552,17 @@ export class Anatomy3D {
     let open = 0;
     if (area && area.length) {
       this.strobe = (this.strobe + dt / 1.8) % 1;
-      let maxA = 0.02;
-      for (let i = 0; i < area.length; i++) maxA = Math.max(maxA, area[i]);
       open = Math.min(0.45 * k, (area[Math.floor(this.strobe * area.length) % area.length] / (1.3 * k)) * 2.2);
       // the scope's samples can be missing for a moment (lips held shut, the voice stopped)
       if (!Number.isFinite(open)) open = 0;
     }
     const F = new Lines();
+    const h = model.bodyParams.thickness;
     for (const s of [1, -1]) {
-      F.p(...at(0.72, 0.1, 0)).p(...at(-0.55, 0.1, s * (0.06 + open / k))).end();
+      F.p(...at(0.72, 0.1 * h, 0)).p(...at(-0.55, 0.1 * h, s * (0.06 + open / k))).end();
       F.p(...at(0.72, 0.0, 0)).p(...at(-0.6, 0.0, s * 0.62)).end();
-      F.p(...at(0.65, 0.45, 0)).p(...at(-0.5, 0.45, s * 0.45)).end();
-      F.ellipse(at(-0.72, 0.15, s * (0.3 + open / k)), [0.18 * k, 0, 0], [0, 0.12 * k, 0.12 * k], 10);
+      F.p(...at(0.65, 0.45 * h, 0)).p(...at(-0.5, 0.45 * h, s * 0.45)).end();
+      F.ellipse(at(-0.72, 0.15 * h, s * (0.3 + open / k)), [0.18 * k, 0, 0], [0, 0.12 * k * h, 0.12 * k], 10);
     }
     F.lines.forEach((l, i) => B.line(l, l.length / 3, i % 4 === 0 ? V.white : V.blueMid, i % 4 === 0 ? 1.3 : 1.0, { alpha: i % 4 === 2 ? 0.6 : 0.9, hot: i % 4 === 0 }));
   }

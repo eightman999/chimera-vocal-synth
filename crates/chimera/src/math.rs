@@ -172,6 +172,19 @@ pub fn cents_to_ratio(c: f64) -> f64 {
     pow(2.0, c / 1200.0)
 }
 
+const RNG_STEP: u32 = 0x6d2b_79f5;
+
+/// A repeatable start for each of a singer's independent noise and drift generators.
+/// Mulberry32 advances by addition. Jump by whole stretches of ~33 million draws, so
+/// two takes never start just a few samples apart on the same sequence. Each original
+/// seed supplies an odd multiplier (a permutation of 128 slots). Slot 0 keeps the
+/// original sequence. Use a slightly shorter stride than 2^25 to vary low bits too.
+pub(crate) fn take_seed(seed: u32, take: u32) -> u32 {
+    let slot = take.min(99).wrapping_mul(seed | 1) % 128;
+    let stride = (u32::MAX / 128).wrapping_mul(RNG_STEP);
+    seed.wrapping_add(slot.wrapping_mul(stride))
+}
+
 /// Fast deterministic PRNG (mulberry32 core with 32-bit state), uniform in [0,1).
 #[derive(Clone, Debug)]
 pub struct Rng {
@@ -190,7 +203,7 @@ impl Rng {
     }
     #[inline]
     pub fn next(&mut self) -> f64 {
-        self.s = self.s.wrapping_add(0x6d2b_79f5);
+        self.s = self.s.wrapping_add(RNG_STEP);
         let mut t = self.s;
         t = (t ^ (t >> 15)).wrapping_mul(t | 1);
         t ^= t.wrapping_add((t ^ (t >> 7)).wrapping_mul(t | 61));

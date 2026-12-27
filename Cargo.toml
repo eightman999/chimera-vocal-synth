@@ -14,6 +14,11 @@ lto = "fat"
 panic = "abort"
 debug = false
 
+# The browser needs the C ABI exports, but the private Rust symbol names
+# cost about 120 kB per download before compression. Keep native symbols.
+[profile.release.package.chimera-wasm]
+strip = "symbols"
+
 # Plugins run inside someone else's process: a panic must unwind (nih-plug catches it at the
 # host boundary) instead of aborting the DAW. Build them with `--profile plugin`.
 [profile.plugin]

@@ -186,10 +186,11 @@ impl Singer {
     fn glide(&mut self, e: &mut Engine, midi: u8) {
         let Some(s) = self.sounding.as_mut() else { return };
         e.release(s.tag + 1.0);
+        let from_midi = Some(s.midi as f64);
         s.midi = midi;
         let tag = s.tag;
         self.scratch.clear();
-        plan_melisma_into(midi as f64, &LiveMelisma { vibrato: self.vibrato, tag, register: self.register, passaggio: self.passaggio, vibrato_rate: self.vibrato_rate }, &mut self.scratch);
+        plan_melisma_into(midi as f64, &LiveMelisma { vibrato: self.vibrato, tag, from_midi, register: self.register, passaggio: self.passaggio, vibrato_rate: self.vibrato_rate }, &mut self.scratch);
         e.schedule(&self.scratch, LEAD, false);
     }
 

@@ -298,9 +298,37 @@ pub fn activation(g: &Gesture, t: f64) -> f64 {
     1.0
 }
 
+// Gestures need not be chronological: a plan may add breath or pitch in a second pass.
+// Keep their exact summation order, but skip a whole group whose time span misses
+// the control tick. 32 gestures per span costs 8 KiB at full capacity.
+const GROUP: usize = 32;
+
+#[derive(Clone, Copy, Debug)]
+struct Span {
+    start: f64,
+    end: f64,
+}
+
+impl Span {
+    fn include(spans: &mut Vec<Self>, i: usize, g: &Gesture) {
+        let start = g.t0 - g.ramp_in;
+        // The speed window includes its endpoints and the release hold. Always
+        // cover activation too, even if a caller passes a negative hold.
+        let end = js_max(start, js_max(g.t1 + g.ramp_out, g.end()));
+        if i.is_multiple_of(GROUP) {
+            spans.push(Self { start, end });
+        } else {
+            let span = &mut spans[i / GROUP];
+            span.start = js_min(span.start, start);
+            span.end = js_max(span.end, end);
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct GestureScore {
     gestures: Vec<Gesture>,
+    spans: Vec<Span>,
     /// end time of the latest gesture (s)
     pub end: f64,
     /// gestures refused: the score was full, or they were past what one schedule takes
@@ -318,7 +346,7 @@ impl GestureScore {
     pub const CAPACITY: usize = 16384;
 
     pub fn new() -> Self {
-        GestureScore { gestures: Vec::with_capacity(Self::CAPACITY), end: 0.0, dropped: 0 }
+        GestureScore { gestures: Vec::with_capacity(Self::CAPACITY), spans: Vec::with_capacity(Self::CAPACITY.div_ceil(GROUP)), end: 0.0, dropped: 0 }
     }
 
     pub fn add(&mut self, g: Gesture) {
@@ -326,6 +354,7 @@ impl GestureScore {
             self.dropped += 1;
             return;
         }
+        Span::include(&mut self.spans, self.gestures.len(), &g);
         self.gestures.push(g);
         self.end = js_max(self.end, g.end());
     }
@@ -349,6 +378,7 @@ impl GestureScore {
 
     pub fn clear(&mut self) {
         self.gestures.clear();
+        self.spans.clear();
         self.end = 0.0;
     }
 
@@ -372,7 +402,9 @@ impl GestureScore {
             }
         }
         let mut end = 0.0;
-        for g in &self.gestures {
+        self.spans.clear();
+        for (i, g) in self.gestures.iter().enumerate() {
+            Span::include(&mut self.spans, i, g);
             end = js_max(end, g.end());
         }
         self.end = end;
@@ -390,7 +422,14 @@ impl GestureScore {
         if self.gestures.is_empty() {
             return;
         }
+        let before = self.gestures.len();
         self.gestures.retain(|g| g.end() > t);
+        if before != self.gestures.len() {
+            self.spans.clear();
+            for (i, g) in self.gestures.iter().enumerate() {
+                Span::include(&mut self.spans, i, g);
+            }
+        }
     }
 
     pub fn size(&self) -> usize {
@@ -401,19 +440,30 @@ impl GestureScore {
         &self.gestures
     }
 
+    #[inline]
+    fn candidates(&self, t: f64) -> impl Iterator<Item = &Gesture> + '_ {
+        let groups = self.spans.iter().zip(self.gestures.chunks(GROUP));
+        groups.filter(move |(span, _)| !(t < span.start || t > span.end)).flat_map(|(_, gs)| gs)
+    }
+
     /// Active gestures at time t (for visualisation), in score order.
     pub fn active_at(&self, t: f64) -> impl Iterator<Item = &Gesture> + '_ {
-        self.gestures.iter().filter(move |g| activation(g, t) > 0.0)
+        self.candidates(t).filter(move |g| activation(g, t) > 0.0)
     }
 
     /// When the breath next comes on, after t: the start of the first gesture still to come that asks for any.
     pub fn next_breath(&self, t: f64) -> Option<f64> {
         let k = ControlKey::BREATH.index();
         let mut first = f64::INFINITY;
-        for g in &self.gestures {
-            let from = g.t0 - g.ramp_in;
-            if from > t && from < first && g.targets.0[k] > 0.0 {
-                first = from;
+        for (span, group) in self.spans.iter().zip(self.gestures.chunks(GROUP)) {
+            if span.end <= t || span.start >= first {
+                continue;
+            }
+            for g in group {
+                let from = g.t0 - g.ramp_in;
+                if from > t && from < first && g.targets.0[k] > 0.0 {
+                    first = from;
+                }
             }
         }
         (first < f64::INFINITY).then_some(first)
@@ -450,7 +500,7 @@ impl GestureScore {
         let mut wsum = [0.0f64; N_CONTROL];
         let mut vsum = [0.0f64; N_CONTROL];
         let mut speed = [1.0f64; N_CONTROL];
-        for g in &self.gestures {
+        for g in self.candidates(t) {
             // quick reject: entirely outside its window (activation 0, speed window closed)
             let lo = g.t0 - g.ramp_in;
             let in_speed = g.speed.is_some_and(|s| s != 0.0) && t >= lo && t <= g.end();
@@ -501,6 +551,51 @@ mod tests {
                 assert_eq!(out[k], s.blend(ControlKey::from_index(k), time), "key {k} at {time}");
             }
         }
+    }
+
+    #[test]
+    fn indexed_groups_match_a_full_scan_after_edits() {
+        let mut score = GestureScore::new();
+        let check = |s: &GestureScore| {
+            let mut out = [Blended::default(); N_CONTROL];
+            for tick in -4..84 {
+                let t = tick as f64 / 16.0;
+                s.blend_all(t, &mut out);
+                for (i, b) in out.iter().enumerate() {
+                    let expected = s.blend(ControlKey::from_index(i), t);
+                    let bits = |b: &Blended| [b.value, b.weight, b.speed].map(f64::to_bits);
+                    assert_eq!(bits(b), bits(&expected), "key {i} at {t}");
+                }
+                let active = s.gestures().iter().filter(|g| activation(g, t) > 0.0);
+                assert!(s.active_at(t).map(std::ptr::from_ref).eq(active.map(std::ptr::from_ref)));
+                let next = s.gestures().iter().filter(|g| g.targets.get(ControlKey::BREATH) > Some(0.0))
+                    .map(|g| g.t0 - g.ramp_in).filter(|&start| start > t).min_by(f64::total_cmp);
+                assert_eq!(s.next_breath(t), next);
+            }
+        };
+        // Out-of-order groups, overlapping attacks, speed-only endpoints, a short last group.
+        for i in 0..4 * GROUP + 1 {
+            let start = [3.0, 0.0, 1.0, 2.0, 1.0][i / GROUP] + (i % GROUP) as f64 / 32.0;
+            let targets = Targets::default().with(ControlKey::VIBRATO, 1.0 / (i + 1) as f64)
+                .with(ControlKey::BREATH, if i % 5 == 0 { 1.0 } else { -1.0 });
+            score.add(Gesture::new(start, start + 0.25, 0.125, 0.125, 1.0, targets)
+                .speed(1.5 + i as f64).release_hold(0.125).tag((i % 3) as f64));
+        }
+        check(&score);
+        score.release(1.0, 1.125);
+        check(&score);
+        score.prune(1.0);
+        score.add(Gesture::new(0.0, 0.25, 0.0, 0.0, 1.0, Targets::default().with(ControlKey::BREATH, 1.0)));
+        check(&score);
+        score.clear();
+        check(&score);
+        let cap = score.spans.capacity();
+        for _ in 0..=GestureScore::CAPACITY {
+            score.add(Gesture::new(1.0, 2.0, 0.0, 0.0, 1.0, Targets::default()));
+        }
+        assert_eq!(score.spans.capacity(), cap);
+        assert_eq!(score.spans.len(), GestureScore::CAPACITY.div_ceil(GROUP));
+        assert_eq!(score.dropped, 1);
     }
 
     #[test]

@@ -7,7 +7,7 @@
  * outputs silence from then on and reports once; the main thread may build a new node, which
  * restarts playback state.
  */
-import { schedulePiece, writeSteps, fromUtf8, utf8, CONTROL_KEYS, SOURCE_KEYS } from "../wasm/wire.ts";
+import { schedulePiece, writeSteps, fromUtf8, utf8, setArtic, setBody, setSource, type EngineExports } from "../wasm/wire.ts";
 import { TELE_HEADER, TELE_LABELS, decodeTelemetry, telemetryLength } from "./telemetry.ts";
 import type { ToWorklet, FromWorklet, TelemetryMessage } from "./protocol.ts";
 import type { BodyMix, CreatureTelemetry, Gesture } from "../wasm/types.ts";
@@ -20,11 +20,6 @@ declare class AudioWorkletProcessor {
   constructor(options?: unknown);
 }
 
-type Fn = (...a: number[]) => number;
-type Exports = { memory: WebAssembly.Memory } & Record<string, Fn>;
-
-const ARTIC_KEYS = CONTROL_KEYS.slice(0, 17);
-
 /** What the engine says about the creature it switched to (crates/chimera-wasm/src/lib.rs). */
 interface CreatureInfo {
   id: string;
@@ -35,7 +30,7 @@ interface CreatureInfo {
 }
 
 class ChimeraProcessor extends AudioWorkletProcessor {
-  private readonly x: Exports;
+  private readonly x: EngineExports;
   private readonly h: number;
   private failed = false;
   private telemetryOn = true;
@@ -52,7 +47,7 @@ class ChimeraProcessor extends AudioWorkletProcessor {
 
   constructor(options: { processorOptions: { module: WebAssembly.Module } }) {
     super();
-    this.x = new WebAssembly.Instance(options.processorOptions.module, {}).exports as unknown as Exports;
+    this.x = new WebAssembly.Instance(options.processorOptions.module, {}).exports as unknown as EngineExports;
     this.h = this.x.engine_new(sampleRate);
     this.port.onmessage = (e: MessageEvent<ToWorklet>) => {
       if (this.failed) return;
@@ -104,11 +99,6 @@ class ChimeraProcessor extends AudioWorkletProcessor {
     return v as T;
   }
 
-  /** The engine's value area, cleared to NaN ("unchanged"). */
-  private values(): Float64Array {
-    return new Float64Array(this.mem, this.x.engine_values(this.h), 32).fill(NaN);
-  }
-
   private handle(m: ToWorklet): void {
     const x = this.x, h = this.h;
     switch (m.type) {
@@ -116,30 +106,18 @@ class ChimeraProcessor extends AudioWorkletProcessor {
         {
           const { female, child, ...build } = m.body;
           this.build = build;
-          x.engine_set_body(h, female, child, build.size ?? NaN, build.throat ?? NaN, build.folds ?? NaN, build.sinuses ?? NaN, build.low ?? NaN, build.high ?? NaN);
+          setBody(x, h, m.body);
         }
         // the new voice starts with an empty score and its clock at zero: the rest would land late
         this.rest = null;
         this.postReady();
         break;
-      case "artic": {
-        const v = this.values();
-        for (const [k, val] of Object.entries(m.values)) {
-          const i = ARTIC_KEYS.indexOf(k as never);
-          if (i >= 0 && typeof val === "number") v[i] = val;
-        }
-        x.engine_set_artic(h, m.tipFree === undefined ? 2 : m.tipFree ? 1 : 0);
+      case "artic":
+        setArtic(x, h, m.values, m.tipFree);
         break;
-      }
-      case "source": {
-        const v = this.values();
-        for (const [k, val] of Object.entries(m.values)) {
-          const i = SOURCE_KEYS.indexOf(k);
-          if (i >= 0) v[i] = typeof val === "boolean" ? (val ? 1 : 0) : (val as number);
-        }
-        x.engine_set_source(h);
+      case "source":
+        setSource(x, h, m.values);
         break;
-      }
       case "gate":
         x.engine_set_gate(h, m.level);
         break;

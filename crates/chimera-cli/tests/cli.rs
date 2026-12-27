@@ -420,6 +420,62 @@ fn render_notes_preset_matches_explicit_controls_and_respects_zero_overrides() {
 }
 
 #[test]
+fn render_notes_can_change_the_person_without_replacing_the_part() {
+    use serde_json::{Value, json};
+    let score = tmp("voice-file-score.json");
+    let file = tmp("voice-file-person.json");
+    let stem = tmp("voice-file");
+    let part = json!({
+        "voice": "bass", "preset": "pop", "bpm": 148, "lyrics": "い", "notes": [[61, 1]],
+        "body": {"female": 0, "child": 0}, "source": {"tension": 0.2, "growl": 0.48, "fry": 0.4},
+        "strain": 0.2, "inhale": 0, "raw": 0.3
+    });
+    let person: Value = serde_json::from_str(include_str!("voice-settings.json")).unwrap();
+    let mut manual = part.clone();
+    for k in ["body", "source", "strain", "raw", "inhale"] {
+        manual[k] = person[k].clone();
+    }
+    let render = |j: &Value, extra: &[&str]| {
+        std::fs::write(&score, j.to_string()).unwrap();
+        let mut args = vec!["render", "notes", &score, &stem];
+        args.extend_from_slice(extra);
+        chimera(&args);
+        std::fs::read(format!("{stem}.wav")).unwrap()
+    };
+    let expected = render(&manual, &[]);
+    assert!(render(&part, &[]) != expected, "voice controls had no effect");
+    std::fs::write(&file, person.to_string()).unwrap();
+    assert!(render(&part, &["--voice-file", &file]) == expected, "the file changed the performance");
+
+    // No notes, lyrics, pitch, or tempo from the second file may reach the singer.
+    let mut other = person;
+    other["source"]["f0"] = json!(40);
+    other["bpm"] = json!(55);
+    other["lyrics"] = json!("う");
+    other["notes"] = json!([[72, 2]]);
+    std::fs::write(&file, other.to_string()).unwrap();
+    assert!(render(&part, &["--voice-file", &file]) == expected, "the second score leaked into the part");
+
+    let reject = |extra: &[&str]| {
+        let out = Command::new(env!("CARGO_BIN_EXE_chimera"))
+            .args(["render", "notes", &score, &stem]).args(extra).output().unwrap();
+        assert!(!out.status.success());
+        assert!(String::from_utf8_lossy(&out.stderr).contains("--voice-file"));
+        assert!(std::fs::read(format!("{stem}.wav")).unwrap() == expected);
+    };
+    reject(&["--voice-file"]);
+    reject(&["--voice-file", &file, "--voice-file", &file]);
+    for (key, bad) in [("/body/take", json!(0.5)), ("/body/high", json!(49)),
+        ("/source/chest", json!(1.1)), ("/source/onset", Value::Null),
+        ("/raw", json!("0.3")), ("/voice", json!("made-up"))] {
+        let mut invalid = other.clone();
+        *invalid.pointer_mut(key).unwrap() = bad;
+        std::fs::write(&file, invalid.to_string()).unwrap();
+        reject(&["--voice-file", &file]);
+    }
+}
+
+#[test]
 fn render_notes_rejects_unknown_presets() {
     let melody = tmp("unknown-preset.json");
     std::fs::write(&melody, r#"{"preset":"oprea", "bpm":120, "lyrics":"あ", "notes":[[60,1]]}"#).unwrap();

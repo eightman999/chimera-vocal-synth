@@ -283,6 +283,13 @@ pub struct HumanBody {
     /// his in a woman (1/1.6 in Titze 1989, 10 mm of 17 in Zhang 2021), which puts her peak flow at
     /// 0.63 of his; 6 mm of 17 in a child of 8-10 (Zhang 2021, after Titze 1989).
     pub fold_length: f64,
+    /// Scale of the medial surface depth, independent of the folds' length.
+    pub thickness: f64,
+    /// Length multipliers for the laryngeal tube and the paired piriform recesses.
+    pub tube: f64,
+    pub fossa: f64,
+    /// A different repeatable performance of the same part, 0 for the original sequences.
+    pub take: u32,
     /// how much more of the cycle the folds spend apart than an adult man's (0.13 = 13 points of
     /// open quotient): thinner folds meet for less of it. About 13 points in a woman's flow at normal
     /// loudness (Holmberg et al. 1988, second-hand), about 12 from her 3.5 dB more H1*-H2* (Classen
@@ -297,9 +304,9 @@ pub struct HumanBody {
     pub range: (f64, f64),
 }
 
-pub const BODY_MALE: HumanBody = HumanBody { name: "Adult male", scale: 1.0, pharynx: 1.0, tongue_radius: 2.25, lip_width: 4.6, fold_length: 1.0, open_phase: 0.0, sinuses: 0.0, range: (45.0, 64.0) };
-pub const BODY_FEMALE: HumanBody = HumanBody { name: "Adult female", scale: 0.9, pharynx: 0.88, tongue_radius: 2.2, lip_width: 4.4, fold_length: 0.67, open_phase: 0.13, sinuses: 0.0, range: (55.0, 73.0) };
-pub const BODY_CHILD: HumanBody = HumanBody { name: "Child", scale: 0.74, pharynx: 0.8, tongue_radius: 2.15, lip_width: 4.0, fold_length: 0.35, open_phase: 0.13, sinuses: 0.0, range: (58.0, 75.0) };
+pub const BODY_MALE: HumanBody = HumanBody { name: "Adult male", scale: 1.0, pharynx: 1.0, tongue_radius: 2.25, lip_width: 4.6, fold_length: 1.0, thickness: 1.0, tube: 1.0, fossa: 1.0, take: 0, open_phase: 0.0, sinuses: 0.0, range: (45.0, 64.0) };
+pub const BODY_FEMALE: HumanBody = HumanBody { name: "Adult female", scale: 0.9, pharynx: 0.88, tongue_radius: 2.2, lip_width: 4.4, fold_length: 0.67, thickness: 1.0, tube: 1.0, fossa: 1.0, take: 0, open_phase: 0.13, sinuses: 0.0, range: (55.0, 73.0) };
+pub const BODY_CHILD: HumanBody = HumanBody { name: "Child", scale: 0.74, pharynx: 0.8, tongue_radius: 2.15, lip_width: 4.0, fold_length: 0.35, thickness: 1.0, tube: 1.0, fossa: 1.0, take: 0, open_phase: 0.13, sinuses: 0.0, range: (58.0, 75.0) };
 
 /// How much longer a singer's tube above the folds is (a share of its length): Solo makes a man's 2.4 cm
 /// 3.2 cm. Fitted to 20 singers' spectra (hill-climb log, "twenty singers"): at the spoken length his
@@ -361,6 +368,18 @@ pub struct BodyTraits {
     /// the vocal folds' length, 0.6..1.5: long folds speak lower and move more air
     #[serde(skip_serializing_if = "is_one")]
     pub folds: f64,
+    /// Vertical thickness of the vibrating edge, 0.7..1.3 of this body's.
+    #[serde(skip_serializing_if = "is_one")]
+    pub thickness: f64,
+    /// Laryngeal tube length, 0.85..1.15 of the length set by posture.
+    #[serde(skip_serializing_if = "is_one")]
+    pub tube: f64,
+    /// Depth of the paired piriform fossae, 0.8..1.2.
+    #[serde(skip_serializing_if = "is_one")]
+    pub fossa: f64,
+    /// Select independent motor and breath fluctuations. 0 keeps the original take.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub take: f64,
     /// the extra paranasal sinuses, 0..1 ([`HumanBody::sinuses`])
     #[serde(skip_serializing_if = "is_zero")]
     pub sinuses: f64,
@@ -400,6 +419,10 @@ impl BodyTraits {
             size: c(self.size, 0.8, 1.2, 1.0),
             throat: c(self.throat, 0.8, 1.25, 1.0),
             folds: c(self.folds, 0.6, 1.5, 1.0),
+            thickness: c(self.thickness, 0.7, 1.3, 1.0),
+            tube: c(self.tube, 0.85, 1.15, 1.0),
+            fossa: c(self.fossa, 0.8, 1.2, 1.0),
+            take: crate::math::js_round(c(self.take, 0.0, 99.0, 0.0)),
             sinuses: c(self.sinuses, 0.0, 1.0, 0.0),
             low: note(self.low),
             high: note(self.high),
@@ -420,7 +443,21 @@ impl BodyTraits {
     }
 
     fn on(self, b: HumanBody) -> HumanBody {
-        HumanBody { scale: b.scale * self.size, pharynx: b.pharynx * self.throat, fold_length: b.fold_length * self.folds, sinuses: self.sinuses, range: self.range(b.range), ..b }
+        HumanBody {
+            scale: b.scale * self.size,
+            pharynx: b.pharynx * self.throat,
+            fold_length: b.fold_length * self.folds,
+            thickness: self.thickness,
+            // Thicker medial surfaces stay in contact for longer (Zhang,
+            // JASA 139, 2016). The 9-point excursion is a model choice.
+            open_phase: b.open_phase + 0.30 * (1.0 - self.thickness),
+            tube: self.tube,
+            fossa: self.fossa,
+            take: self.take as u32,
+            sinuses: self.sinuses,
+            range: self.range(b.range),
+            ..b
+        }
     }
 }
 
@@ -433,7 +470,7 @@ impl BodyTraits {
 /// [`BodyTraits`] then build one person from that average.
 ///
 /// Deserializes from a preset name (`"female"`) or `{ "female": f, "child": c }`, with any of
-/// `size`, `throat`, `folds` and `sinuses` beside them.
+/// the person's [`BodyTraits`] beside them.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize)]
 pub struct BodyMix {
     pub female: f64,
@@ -442,7 +479,7 @@ pub struct BodyMix {
     pub traits: BodyTraits,
 }
 
-const PLAIN: BodyTraits = BodyTraits { size: 1.0, throat: 1.0, folds: 1.0, sinuses: 0.0, low: 0.0, high: 0.0 };
+const PLAIN: BodyTraits = BodyTraits { size: 1.0, throat: 1.0, folds: 1.0, thickness: 1.0, tube: 1.0, fossa: 1.0, take: 0.0, sinuses: 0.0, low: 0.0, high: 0.0 };
 
 impl BodyMix {
     pub const MALE: BodyMix = BodyMix { female: 0.0, child: 0.0, traits: PLAIN };
@@ -522,6 +559,10 @@ impl BodyMix {
             tongue_radius: self.blend(|b| b.body().tongue_radius),
             lip_width: self.blend(|b| b.body().lip_width),
             fold_length: self.blend(|b| b.body().fold_length),
+            thickness: 1.0,
+            tube: 1.0,
+            fossa: 1.0,
+            take: 0,
             open_phase: self.blend(|b| b.body().open_phase),
             sinuses: 0.0,
             range: (self.blend(|b| b.body().range.0), self.blend(|b| b.body().range.1)),
@@ -1079,7 +1120,20 @@ impl HumanVocalTract {
         let lower_teeth_pts = [j(6.45, 6.55), j(6.72, 7.15), li_tip, j(7.12, 7.45)];
         // lower lip: from labial base of lower incisor to the edge
         let ll_base = j(7.12, 7.45);
-        bezier3(ll_base, add(ll_base, v(0.25 * k + prot * 0.3, -0.05 * k)), add(ll_edge, v(-0.3 * k, -0.12 * k)), ll_edge, 7, &mut sc.lower_lip_in);
+        // Tucking a protruded lip under the incisors can fold this curve
+        // back on itself. A vertical ray then jumps between crossings.
+        // For horizontal handles a,b and run d, x'/3 is
+        // a(1-t)² + 2(d-a-b)t(1-t) + bt². Shorten only the horizontal
+        // handles just enough to keep it nonnegative (d >= a+b-sqrt(ab)).
+        let left = 0.25 * k + prot * 0.3;
+        let right = 0.3 * k;
+        let run = ll_edge.x - ll_base.x;
+        let shrink = if lab > 0.0 && run < left + right {
+            clamp(run / (left + right - sqrt(left * right)), 0.0, 1.0)
+        } else {
+            1.0
+        };
+        bezier3(ll_base, add(ll_base, v(left * shrink, -0.05 * k)), add(ll_edge, v(-right * shrink, -0.12 * k)), ll_edge, 7, &mut sc.lower_lip_in);
 
         // acoustic inner wall: epiglottis (laryngeal surface) then the tongue root *above* the
         // epiglottis tip — the vallecula pocket is omitted so the wall is single-valued along the
@@ -1466,7 +1520,7 @@ impl HumanVocalTract {
     /// The epilarynx's length (cm). A singer's is longer ([`RING_TUBE`]); speech (epilarynx 0) is as it was.
     fn epi_len(body: &HumanBody, a: &HumanArtic) -> f64 {
         let drawn = smoothstep(0.0, RING_DRAWN, a.epilarynx) - smoothstep(0.7, 1.0, a.epilarynx);
-        2.4 * body.scale * body.pharynx * (1.0 + RING_TUBE * drawn)
+        2.4 * body.scale * body.pharynx * (1.0 + RING_TUBE * drawn) * body.tube
     }
 
     /// Epilarynx area profile at s ∈ [0, epiLen].

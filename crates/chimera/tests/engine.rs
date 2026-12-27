@@ -267,3 +267,66 @@ fn a_plan_past_the_score_stops_at_its_room_and_counts_the_rest() {
     e.schedule(&plan[..10], 0.03, false);
     assert_eq!(e.score().dropped, (plan.len() - 100 + 10) as u64);
 }
+
+#[test]
+fn changing_the_take_during_a_vowel_leaves_no_step_or_hanging_note() {
+    use chimera::anatomy::human::{BodyMix, BodyTraits};
+    let run = |fs: f64, block: usize, next_rate: f64| {
+        let mut e = Engine::new(fs);
+        e.set_source(&SourcePatch { natural: Some(1.0), pressure: Some(9.0), ..SourcePatch::NONE });
+        let note = Targets::default().with(chimera::control::score::ControlKey::BREATH, 1.0);
+        e.schedule(&[Gesture::new(0.0, 5.0, 0.02, 0.02, 2.0, note)], 0.0, true);
+        e.render(&mut vec![0.; (fs * 0.18) as usize]);
+        let mut last = [0.];
+        for _ in 0..(fs * 0.03) as usize {
+            e.render(&mut last);
+            if last[0].abs() > 0.15 { break; }
+        }
+        assert!(last[0].abs() > 0.15);
+        e.stop_speech();
+        e.set_body(BodyMix::MALE.with_traits(BodyTraits { take: 1., ..Default::default() }));
+        let mut out = vec![0.; (fs * 0.01) as usize];
+        for b in out.chunks_mut(block) {
+            e.render(b);
+            // The rate for the next body must not change a fade already
+            // in progress. Dividing the old count by a new one can amplify it.
+            e.sample_rate = next_rate;
+        }
+        assert!((out[0] - last[0]).abs() < 0.001, "{fs} Hz: {} to {}", last[0], out[0]);
+        assert!(out.windows(2).all(|w| (w[1] - w[0]).abs() < 0.04));
+        assert!(out[out.len()/2..].iter().all(|&x| x == 0.));
+        out
+    };
+    for fs in [16000., 48000., 96000.] {
+        assert_eq!(run(fs, 128, fs), run(fs, 17, fs));
+    }
+    assert_eq!(run(48000., 32, 48000.), run(48000., 32, 16000.));
+}
+
+#[test]
+fn leaving_and_resuming_a_sounding_human_voice_is_continuous() {
+    let mut e = Engine::new(48000.);
+    e.set_source(&SourcePatch { f0: Some(220.), pressure: Some(9.), ..SourcePatch::NONE });
+    e.set_gate(1.);
+    e.render(&mut vec![0.; 9600]);
+    let mut last = [0.];
+    for _ in 0..1440 {
+        e.render(&mut last);
+        if last[0].abs() > 0.15 { break; }
+    }
+    assert!(last[0].abs() > 0.15);
+    let bird = chimera::creatures::creature_by_id("songbird").unwrap();
+    e.set_creature(Some(bird), &[]);
+    e.set_gate(0.);
+    let mut gap = vec![0.; 48000];
+    e.render(&mut gap);
+    assert_eq!(gap[0], last[0]);
+    assert!(gap[gap.len() - 1].abs() < 0.001);
+    // The old human's pressure is still waiting when the bird is silent.
+    e.set_creature(None, &[]);
+    e.set_creature(None, &[]); // a redundant message preserves the transition
+    let mut back = [0.; 256];
+    e.render(&mut back);
+    assert_eq!(back[0], gap[gap.len() - 1]);
+    assert!(back.iter().any(|s| s.abs() > 0.01));
+}
