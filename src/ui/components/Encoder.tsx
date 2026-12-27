@@ -152,13 +152,14 @@ export interface EncoderPage {
 export function EncoderPages(props: { pages: EncoderPage[]; footer?: ReactNode; label: string; columns?: number }) {
   const cols = props.columns ?? 4;
   const [page, setPage] = useState(0);
-  const p = props.pages[Math.min(page, props.pages.length - 1)];
+  const active = Math.min(page, props.pages.length - 1);
+  const p = props.pages[active];
   return (
     <div className="enc-pages">
       {props.pages.length > 1 && (
         <div className="enc-tabs" role="group" aria-label={`${props.label} pages`}>
           {props.pages.map((pg, i) => (
-            <button key={pg.name} type="button" className={`enc-tab${i === page ? " on" : ""}`} aria-pressed={i === page} onClick={() => setPage(i)}>
+            <button key={pg.name} type="button" className={`enc-tab${i === active ? " on" : ""}`} aria-pressed={i === active} onClick={() => setPage(i)}>
               {pg.name}
             </button>
           ))}

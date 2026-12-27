@@ -3,12 +3,15 @@
 //! (Bernoulli + inertance), so pulse skewing, F1 ripple and devoicing under oral closure
 //! emerge from the physics.
 //!
-//! Voicing is gated physiologically:
+//! For the default prescribed pulse, voicing is gated physiologically:
 //!  - transglottal pressure must exceed the phonation threshold (≈2–3 cmH₂O),
 //!  - wide abduction (voiceless consonants, /h/) stops vibration.
+//! The optional mechanical pair uses the same airway. Pressure acts on
+//! the tissue, whose motion determines the area and the measured pitch.
 
 use crate::math::{Drift, PI, Rng, TAU, clamp, cos, exp, js_max, js_min, lerp, pow, sin, smoothstep, sqrt};
 use crate::physics::CM_H2O;
+use super::tissue::{Folds, Material, Motor, TissueState};
 
 #[derive(Clone, Copy, Debug)]
 pub struct GlottisParams {
@@ -18,6 +21,8 @@ pub struct GlottisParams {
     pub amplitude: f64,
     /// abduction: static opening between the vocal processes (cm²)
     pub abduction: f64,
+    /// Part of that area behind the moving tissue in the mechanical pair (cm²).
+    pub posterior: f64,
     /// posterior chink leakage (cm²), always open
     pub chink: f64,
     /// how much of the chink (cm²) the natural folds close when driven ([`CLOSING_EFFORT`])
@@ -85,6 +90,7 @@ pub const DEFAULT_GLOTTIS: GlottisParams = GlottisParams {
     f0: 110.0,
     amplitude: 0.16,
     abduction: 0.0,
+    posterior: 0.0,
     chink: 0.006,
     closed_gap: 0.0,
     contact_strength: 0.0,
@@ -213,6 +219,9 @@ pub fn register_shape(r: f64, oq: f64, skew: f64, sharp: f64) -> (f64, f64, f64,
 pub struct ParametricGlottis {
     pub fs: f64,
     pub params: GlottisParams,
+    folds: Folds,
+    previous_area: f64,
+    bridge: f64,
     phase: f64,
     cycle_amp: f64,
     cycle_period_scale: f64,
@@ -236,7 +245,11 @@ pub struct ParametricGlottis {
     growl: Growl,
     adduction: Drift,
     contact: f64,
+    recruited: f64,
     spread: f64,
+    contact_coef: f64,
+    recruitment_coef: f64,
+    spread_coef: f64,
     nat_rng: Rng,
     nat_vib_drift: Drift,
     nat_vib_rate_val: f64,
@@ -279,6 +292,9 @@ impl ParametricGlottis {
         ParametricGlottis {
             fs,
             params: DEFAULT_GLOTTIS,
+            folds: Folds::default(),
+            previous_area: 0.0,
+            bridge: 0.0,
             phase: phase(7001),
             cycle_amp: 1.0,
             cycle_period_scale: 1.0,
@@ -299,7 +315,11 @@ impl ParametricGlottis {
             growl: Growl::new(seed(3301)),
             adduction: Drift::new(fs / 32.0, 0.85, seed(8111)),
             contact: 0.0,
+            recruited: 0.0,
             spread: 0.0,
+            contact_coef: 1.0 - exp(-32.0 / (0.045 * fs)),
+            recruitment_coef: 1.0 - exp(-32.0 / (0.075 * fs)),
+            spread_coef: 1.0 - exp(-32.0 / (0.080 * fs)),
             nat_rng: Rng::new(seed(9187)),
             nat_vib_drift: Drift::new(fs / 32.0, 0.55, seed(7331)),
             nat_vib_rate_val: 0.0,
@@ -323,8 +343,39 @@ impl ParametricGlottis {
         }
     }
 
+    /// A mode change bridges from the last constant aperture. Only one
+    /// model is running at a time. Reapplying controls never restarts it.
+    pub(crate) fn set_tissue(&mut self, enabled: bool, length: f64, scale: f64, material: Material) {
+        if self.folds.active != enabled {
+            self.recruited = 0.0;
+            self.previous_area = self.area;
+            self.bridge = if self.area != 0.0 { 1.0 } else { 0.0 };
+            self.phase = 0.0;
+            self.cycle_period_scale = 1.0;
+            self.cycle_amp = 1.0;
+            self.f0_now = 0.0;
+            self.voicing = 0.0;
+            self.cover = Cover::default();
+            self.pulse_sm = 0.0;
+            self.voicing_sm = 0.0;
+        }
+        self.folds.set(enabled, length, scale, material);
+    }
+
+    pub fn tissue_state(&self) -> &TissueState {
+        &self.folds.state
+    }
+
     /// Reset phase etc.
     pub fn reset(&mut self) {
+        self.folds.reset();
+        self.bridge = 0.0;
+        if self.folds.active {
+            self.f0_now = 0.0;
+            self.voicing = 0.0;
+            self.cycle_period_scale = 1.0;
+            self.cycle_amp = 1.0;
+        }
         self.phase = 0.0;
         self.voicing_sm = 0.0;
         self.dp_sm = 0.0;
@@ -332,6 +383,7 @@ impl ParametricGlottis {
         self.mix = 0.0;
         self.cover = Cover::default();
         self.contact = 0.0;
+        self.recruited = 0.0;
         self.spread = 0.0;
     }
 
@@ -339,6 +391,22 @@ impl ParametricGlottis {
     /// Returns the glottal area (cm²).
     #[inline]
     pub fn next(&mut self, dp: f64) -> f64 {
+        self.next_loaded(dp, 0.0)
+    }
+
+    #[inline]
+    pub(crate) fn next_loaded(&mut self, dp: f64, supra: f64) -> f64 {
+        let mut a = self.area_step(dp, supra);
+        if self.bridge > 0.0 {
+            a += self.bridge * (self.previous_area - a);
+            self.bridge = js_max(0.0, self.bridge - 250.0 / self.fs);
+        }
+        self.area = a;
+        a
+    }
+
+    #[inline]
+    fn area_step(&mut self, dp: f64, supra: f64) -> f64 {
         let mut p = self.params;
         // a head register reshapes the pulse on top of the rest (skipped in chest voice, so that
         // voice is exactly what it was)
@@ -370,6 +438,7 @@ impl ParametricGlottis {
                     self.pulse_sm = 0.0;
                     self.cover = Cover::default();
                     self.contact = 0.0;
+                    self.recruited = 0.0;
                     self.spread = 0.0;
                 }
             }
@@ -382,18 +451,20 @@ impl ParametricGlottis {
             if nat > 0.0 {
                 // Adduction changes over many cycles, independently of pitch. Smooth the
                 // motor drive at muscle scale so it cannot step the area at control rate.
-                let a = 1.0 - exp(-32.0 / (0.045 * self.fs));
                 // Recruit contact most readily around a neutral setting. Near
                 // full compression or release there is less length left to
                 // engage or let go. Keep the same ±2 excursion. Local
                 // contact responds before the lengthwise lag settles.
                 let target_contact = 4.0 * smoothstep(-2.0, 2.0, self.adduction.step()) - 2.0;
-                self.contact += a * (target_contact - self.contact);
+                self.contact += self.contact_coef * (target_contact - self.contact);
+                if self.folds.active {
+                    self.recruited += self.recruitment_coef * (self.contact - self.recruited);
+                }
                 // Under compression a longer stretch of the folds closes
                 // together (Orlikoff et al., PMCID PMC3508318). The lag in
                 // cycles and its slower adjustment are model estimates.
                 let lag = CONTACT_LAG * smoothstep(-0.06, 0.09, 0.05 - self.compression(&p));
-                self.spread += (1.0 - exp(-32.0 / (0.080 * self.fs))) * (lag - self.spread);
+                self.spread += self.spread_coef * (lag - self.spread);
                 self.nat_vib_rate_val = self.nat_vib_drift.step();
                 self.natural_vibrato(&p, nat);
             } else if p.vibrato_pulse > 0.0 {
@@ -432,6 +503,42 @@ impl ParametricGlottis {
         // fry pulls the rate down toward ~45 Hz
         if p.fry > 0.0 {
             f0 = f0 * (1.0 - p.fry) + js_min(f0, 48.0) * p.fry;
+        }
+        if self.folds.active {
+            // The same breathing, register, adduction and vibrato commands
+            // control a different instrument. No area clock or voicing gate.
+            let cycles = self.folds.state.cycles;
+            // A larger fraction of the vibrating tissue participates in
+            // changes of muscle tone when a thick edge closes in chest.
+            let active = (0.85 + 1.85 * p.thick) * (1.0 - 0.55 * p.register);
+            let recruitment = nat * p.thick * (1.0 - p.register) * self.recruited;
+            let motor = Motor {
+                hz: f0 * (1.0 + 0.010 * recruitment),
+                recruitment,
+                compression: nat * self.compression(&p),
+                spread: self.spread / CONTACT_LAG,
+                period_scale: self.cycle_period_scale,
+                loss_scale: clamp(1.0 - active * (self.cycle_amp - 1.0), 0.70, 1.50),
+            };
+            p.open_quotient += VIB_OQ * p.vibrato_pulse * self.vib_swing;
+            let a = self.folds.step(&p, self.fs, dp, supra, motor);
+            self.f0_now = self.folds.state.hz;
+            self.voicing = self.folds.state.voicing;
+            self.phase = self.folds.phase();
+            if cycles != self.folds.state.cycles {
+                self.cycle_index += 1;
+                let alt = if self.cycle_index & 1 == 1 { 1.0 } else { -1.0 };
+                self.cycle_period_scale = clamp(1.0 + p.jitter * self.rng.gauss() + p.diplophonia * 0.08 * alt, 0.65, 1.45);
+                // In this source shimmer varies the resistance to motion.
+                // Keep its memory in seconds, independent of the note.
+                let r = nat * exp(-1.0 / (0.020 * self.f0_now));
+                let change = r * (self.cycle_amp - 1.0) + sqrt(1.0 - r * r) * p.shimmer * self.rng.gauss();
+                self.cycle_amp = 1.0 + clamp(change, -0.5, 0.5);
+                if p.growl > 0.0 {
+                    self.growl.cycle(self.f0_now);
+                }
+            }
+            return if p.growl > 0.0 { self.growl.choke(a, self.phase, p.growl * self.voicing) } else { a };
         }
         self.f0_now = f0;
 
@@ -553,7 +660,6 @@ impl ParametricGlottis {
         if p.growl > 0.0 {
             a = self.growl.choke(a, self.phase, p.growl * self.voicing_sm);
         }
-        self.area = a;
         a
     }
 
@@ -624,7 +730,7 @@ impl ParametricGlottis {
 
     /// How many of the smoothed values are denormal (for tests: none should be).
     pub fn denormal_states(&self) -> usize {
-        [self.dp_sm, self.voicing_sm, self.amp_sm, self.closure_sm, self.static_sm, self.pulse_sm, self.cover.x, self.cover.v, self.contact, self.spread]
+        self.folds.denormals() + [self.dp_sm, self.voicing_sm, self.amp_sm, self.closure_sm, self.static_sm, self.pulse_sm, self.cover.x, self.cover.v, self.contact, self.recruited, self.spread]
             .iter().filter(|x| crate::airway::network::is_denormal(**x)).count()
     }
 
@@ -633,6 +739,7 @@ impl ParametricGlottis {
     /// stall among the denormals. Called at control rate.
     pub fn flush_tiny(&mut self) {
         use crate::airway::network::tiny;
+        self.folds.flush_tiny();
         tiny(&mut self.dp_sm);
         tiny(&mut self.voicing_sm);
         tiny(&mut self.amp_sm);
@@ -642,6 +749,7 @@ impl ParametricGlottis {
         tiny(&mut self.cover.x);
         tiny(&mut self.cover.v);
         tiny(&mut self.contact);
+        tiny(&mut self.recruited);
         tiny(&mut self.spread);
     }
 }

@@ -20,6 +20,8 @@ use std::sync::OnceLock;
 
 /// label of the end-of-breath-group abduction (a live note can drop it when the next one starts)
 pub const EXHALE_LABEL: &str = "exhale";
+/// The light, short-ramp strike used for sung Japanese /ɾ/.
+pub(crate) const LIGHT_TAP_SPEED: f64 = 1.8;
 /// The end of a sung phrase on a vowel or sonorant (s): the folds are fully apart this long after
 /// the last segment's end, having parted over `LET_GO_OPENING` before that; the breath stays on
 /// for `LET_GO_BREATH` after the end. Trained singers' notes fall from -3 to -20 dB in about 50 ms
@@ -1110,7 +1112,7 @@ pub fn plan_timed<'a>(input: impl Iterator<Item = TimedSegment<'a>>, o: &PlanOpt
             Manner::Nasal => add_oral(&def.targets, t0 + js_min(nasal_closure_delay(def.place), js_max(0.0, dur - 0.03)), t1, 1.55, def.ipa),
             // a light one (`short_ramp`): the tip strikes later, lets go sooner and moves less fast, so it brushes the
             // ridge instead of resting on it for 35 ms
-            Manner::Tap if s.short_ramp == Some(true) => add_oral(&def.targets, t0 + 0.008, t1 - 0.004, 1.8, def.ipa),
+            Manner::Tap if s.short_ramp == Some(true) => add_oral(&def.targets, t0 + 0.008, t1 - 0.004, LIGHT_TAP_SPEED, def.ipa),
             Manner::Tap => add_oral(&def.targets, t0, t1, 2.8, def.ipa),
             Manner::Trill => {
                 // driven trill: the articulator strikes the place and is pulled back between

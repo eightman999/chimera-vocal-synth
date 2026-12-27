@@ -194,6 +194,13 @@ export interface VoiceSource {
   onset: number;
   /** 0..1 carry chest voice into loud high notes */
   chest: number;
+  /** 1 for pressure-driven tissue oscillation, 0 for the original pulse source */
+  tissue: number;
+  /** Multipliers for the pressure-driven folds only. All four are neutral at 1. */
+  upperMass: number;
+  foldCoupling: number;
+  foldDamping: number;
+  restGap: number;
 }
 
 export interface VoiceTelemetry {

@@ -411,6 +411,7 @@ impl HumanAirway {
     fn update_noise(&mut self, f: &HumanFrame) {
         let g = self.noise_gain;
         let mut list = core::mem::take(&mut self.noise_list);
+        let mut wall_source = None;
         list.clear();
         // aspiration: jet from the glottis hits the epilarynx/ventricular region
         list.push(NoiseSpec::new(self.glottis_port, self.branch_of(self.pharynx, 1), self.branch_of(self.trachea, self.trachea.n as isize - 2), g.glottis * self.aspiration_scale).band(self.aspiration_hz, 300.0));
@@ -459,6 +460,7 @@ impl HumanAirway {
                     let reach = js_max(1.0, js_round((WALL_REACH * self.body.scale) / dx)) as isize;
                     let wall = to_branch((n_tot - 2).min(min_i + reach));
                     if wall >= 0 && wall != fwd {
+                        wall_source = Some(list.len());
                         list.push(NoiseSpec::new(src as usize, wall as usize, bwd as usize, WALL_GAIN * w_wall).band(WALL_BAND_HZ.0, WALL_BAND_HZ.1));
                     }
                 }
@@ -495,7 +497,7 @@ impl HumanAirway {
                 source.gain *= self.steady_jet_scale;
             }
         }
-        self.net.set_noise_sources(&list);
+        self.net.set_noise_sources_with_wall(&list, wall_source);
         self.noise_list = list;
     }
 }

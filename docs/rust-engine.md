@@ -149,7 +149,7 @@ consumption or sums (noise sources, gestures). It retunes nothing. The checks:
     up to 4 096 frames, a command scratch area, and the telemetry block. JS re-creates its
     typed-array views whenever `memory.buffer` has changed, and copies telemetry before the
     next call.
-  - Gestures cross as fixed 296-byte little-endian records, layout version 9. The definitions
+  - Gestures cross as fixed 296-byte little-endian records, layout version 10. The definitions
     in `crates/chimera-wasm/src/lib.rs` and `src/wasm/wire.ts` agree on the following fields.
     - Eight `f64`s for t0, t1, rampIn, rampOut, strength, speed, releaseHold and tag
     - 24 `f64` targets in `ControlKey` order
@@ -158,7 +158,19 @@ consumption or sums (noise sources, gestures). It retunes nothing. The checks:
 
     NaN marks an absent optional or target. Labels are cut at a character boundary.
     Version 9 appends `thickness`, `tube`, `fossa` and `take` to `engine_set_body`
-    and puts `onset` and `chest` at source indices 22 and 23. Gesture size is unchanged.
+    and puts `onset` and `chest` at source indices 22 and 23. Version 10 appends
+    `tissue`, `upperMass`, `foldCoupling`, `foldDamping` and `restGap` in the
+    source scratch area at 24–28. Both versions keep the gesture size unchanged.
+  - The optional [self-oscillating source](tissue.md) exposes two wrapping `u32`
+    counters. `engine_tissue_steps` counts mechanical integration steps including
+    unvoiced intervals. `engine_tissue_cycles` counts detected periods of the inferior
+    edge. Compare the differences within the same voice, treating them as unsigned.
+    Rebuilding the voice starts fresh counters. Switching sources preserves the totals.
+    `engine_tissue_motion` returns eight `f64` values, in inferior/superior pairs for
+    displacement (cm), half-gap at mid-length (cm), velocity (cm/s) and air force
+    (dyn). The gap is signed. Compression is negative. The values are in the reference
+    fold's coordinates. Copy the returned buffer before another call. Reading the
+    snapshot never advances the simulation or requests ordinary telemetry.
   - The worklet scope has no `TextEncoder`/`TextDecoder`, so a tiny UTF-8 helper handles
     labels and ids.
 - **Main thread.** Rich, non-real-time calls are JSON in and out through `serde_json`:

@@ -21,6 +21,7 @@ pub mod anatomy {
 pub mod sources {
     pub mod glottis;
     pub mod syrinx;
+    pub mod tissue;
     pub mod valves;
 }
 
@@ -34,6 +35,7 @@ pub mod control {
 pub mod voice {
     pub mod human_airway;
     pub mod human_voice;
+    mod singing_posture;
     pub mod types;
 }
 

@@ -3,21 +3,43 @@
 import type { BodyMix, VoiceSource } from "../wasm/types.ts";
 import { buildOf, TYPE_KEYS } from "./body.ts";
 
+export const MECHANICS = [
+  { key: "upperMass", label: "Mass", min: 0.8, max: 1.2, help: "Mass of the upper edge of the vocal folds." },
+  { key: "foldCoupling", label: "Coupling", min: 0.8, max: 1.2, help: "Spring stiffness between the upper and lower edges." },
+  { key: "foldDamping", label: "Damping", min: 0.8, max: 1.2, help: "Viscous damping of the vibrating tissue." },
+  { key: "restGap", label: "Rest gap", min: 0.7, max: 1.3, help: "Opening between the vocal folds at rest." },
+] as const;
+export type FoldMechanics = Pick<VoiceSource, typeof MECHANICS[number]["key"]>;
+export const DEFAULT_MECHANICS: FoldMechanics = { upperMass: 1, foldCoupling: 1, foldDamping: 1, restGap: 1 };
+
+/** A missing multiplier in an older file keeps the neutral model. Only local
+ * session recovery tolerates a broken value, never an imported voice. */
+export function foldMechanics(source: unknown, recover = false): FoldMechanics {
+  const out = { ...DEFAULT_MECHANICS };
+  for (const { key, min, max } of MECHANICS) {
+    if (!source || typeof source !== "object" || !Object.hasOwn(source, key)) continue;
+    const value = (source as Record<string, unknown>)[key];
+    if (typeof value === "number" && value >= min && value <= max) out[key] = value;
+    else if (!recover) throw new Error(`Invalid voice setting: ${key}`);
+  }
+  return out;
+}
+
 type Tone = Pick<VoiceSource, typeof TYPE_KEYS[number]>;
 type Life = Pick<VoiceSource, "strain" | "raw" | "inhale">;
-type Attack = Pick<VoiceSource, "onset" | "chest">;
-export type VoiceSettings = Life & { voice?: string; body: Required<BodyMix>; source: Tone & Attack };
+type Folds = Pick<VoiceSource, "onset" | "chest" | "tissue">;
+export type VoiceSettings = Life & { voice?: string; body: Required<BodyMix>; source: Tone & Folds & FoldMechanics };
 
-export function voiceSettings({ voiceType, body, source, onset, chest, strain, raw, inhale }: Life & Attack & {
+export function voiceSettings({ voiceType, body, source, onset, chest, tissue, strain, raw, inhale }: Life & Folds & {
   voiceType?: string;
   body: BodyMix;
-  source: Tone;
+  source: Tone & Partial<FoldMechanics>;
 }): VoiceSettings {
   const tone = Object.fromEntries(TYPE_KEYS.map((k) => [k, source[k]])) as Tone;
   return {
     ...(voiceType && { voice: voiceType }),
     body: { female: body.female, child: body.child, ...buildOf(body) },
-    source: { ...tone, onset, chest },
+    source: { ...tone, onset, chest, tissue, ...foldMechanics(source) },
     strain, raw, inhale,
   };
 }
@@ -39,6 +61,9 @@ export function readVoiceSettings(json: string, types: readonly { id: string }[]
   const high = body?.high === undefined ? 0 : read(body, "high", 0, 96, true);
   if ((low && low < 28) || (high && high < 33) || (low && high && high < low + 5)) throw new Error("Invalid range");
   const tone = Object.fromEntries(TYPE_KEYS.map((k) => [k, k === "pressure" ? read(source, k, 2, 22) : read(source, k)])) as Tone;
+  // A complete voice saved before the switch uses the original pulse source,
+  // even if the singer currently on screen has Tissue turned on.
+  const tissue = source.tissue === undefined ? 0 : read(source, "tissue", 0, 1, true);
   return {
     ...(voice && { voice }),
     body: {
@@ -48,7 +73,7 @@ export function readVoiceSettings(json: string, types: readonly { id: string }[]
       thickness: read(body, "thickness", 0.7, 1.3), tube: read(body, "tube", 0.85, 1.15),
       fossa: read(body, "fossa", 0.8, 1.2), take: read(body, "take", 0, 99, true),
     },
-    source: { ...tone, onset: read(source, "onset", -1, 1), chest: read(source, "chest") },
+    source: { ...tone, onset: read(source, "onset", -1, 1), chest: read(source, "chest"), tissue, ...foldMechanics(source) },
     strain: read(data, "strain"), raw: read(data, "raw"), inhale: read(data, "inhale"),
   };
 }

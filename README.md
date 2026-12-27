@@ -38,6 +38,9 @@ for tests and the `chimera` CLI.
   fitted to a phrase of it (Tempo and Key on the Voice screen). The [singer menu](docs/singing.md)
   beside Tune starts on **Solo** in a fresh browser. **Original** recalls the old voice.
   **Voice → Person** changes the singer's anatomy, comfortable range and phrasing.
+  Turn on [**Tissue**](docs/singing.md#sing-with-self-oscillating-folds) for vocal folds
+  that start vibrating under air pressure. **Mechanics** adjusts the upper edge's mass,
+  coupling, damping and resting gap. Existing voices start with this switch off.
   [**Fit**](docs/singing.md#find-a-starting-voice-from-vowels) can suggest settings from
   short, steady vowels in your browser. **Save voice** keeps the settings for another
   song in the browser or in `chimera render notes` with `--voice-file`.

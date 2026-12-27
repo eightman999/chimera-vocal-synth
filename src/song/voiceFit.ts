@@ -31,11 +31,13 @@ export interface VoiceBasis {
   raw: number;
   onset: number;
   chest: number;
+  tissue: number;
 }
 
 export interface VoiceDials {
   body: Required<Pick<BodyMix, "size" | "throat" | "thickness" | "tube" | "fossa">>;
-  source: Pick<VoiceSource, "tension" | "breathiness" | "brightness">;
+  source: Pick<VoiceSource, "tension" | "breathiness" | "brightness"> &
+    Partial<Pick<VoiceSource, "upperMass" | "foldCoupling" | "foldDamping" | "restGap">>;
 }
 
 export interface VoiceFit {
@@ -50,6 +52,8 @@ export interface FitRequest {
   module: WebAssembly.Module;
   basis: VoiceBasis;
   clips: VowelClip[];
+  /** Opt in to a short second search when the pressure-driven source is on. */
+  fitTissue?: boolean;
 }
 
 export type FitMessage =
@@ -113,7 +117,7 @@ async function decode(context: OfflineAudioContext, vowel: Vowel, file: File, si
 }
 
 export async function fitFiles(module: WebAssembly.Module, createWorker: () => Worker, basis: VoiceBasis,
-  files: Partial<Record<Vowel, File>>, signal: AbortSignal, progress: (f: number) => void): Promise<VoiceFit> {
+  files: Partial<Record<Vowel, File>>, signal: AbortSignal, progress: (f: number) => void, fitTissue = false): Promise<VoiceFit> {
   signal.throwIfAborted();
   const context = new OfflineAudioContext(1, 1, 48000);
   const clips: VowelClip[] = [];
@@ -135,9 +139,11 @@ export async function fitFiles(module: WebAssembly.Module, createWorker: () => W
         if ("progress" in data) progress(data.progress);
         else if ("result" in data) resolve(data.result);
         else if (data.vowel) reject(new Error(`${data.vowel.toUpperCase()}: sing a steady vowel at 80–600 Hz without accompaniment.`));
-        else reject(new Error("Could not sing these vowels. Try a different voice type."));
+        else reject(new Error(basis.tissue === 1
+          ? "Could not sustain the simulated vowels. Try more breath pressure or a different voice type."
+          : "Could not sing these vowels. Try a different voice type."));
       };
-      worker.postMessage({ module, basis, clips } satisfies FitRequest, clips.map((c) => c.pcm.buffer));
+      worker.postMessage({ module, basis, clips, fitTissue } satisfies FitRequest, clips.map((c) => c.pcm.buffer));
     });
   } finally {
     signal.removeEventListener("abort", cancel!);

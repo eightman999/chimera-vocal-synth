@@ -1609,6 +1609,16 @@ button.primary.large {
   margin-block: -7px -3px;
 }
 
+/* Keep the focus outline clear of the next row without increasing the header height. */
+.s-voice .screen-tools:has(> .chip:nth-child(3)) {
+  margin-block: -10px 0;
+}
+
+/* Leave space for both lit indicators beside Fit on the smallest screens. */
+.s-voice .screen-tools:has(> .chip:nth-child(3)) > .chip {
+  padding-inline: 5px;
+}
+
 .enc-tab {
   appearance: none;
   background: transparent;

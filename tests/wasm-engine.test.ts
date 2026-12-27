@@ -129,17 +129,59 @@ describe("wasm engine", () => {
       ...s, body, ops: [{ ...s.ops[0], values: { natural: 1, f0: 350, pressure: 9.5, ...source } }, ...s.ops.slice(1)],
     });
     const ref = sing(plain);
-    expect(sing({ ...plain, thickness: 1, tube: 1, fossa: 1, take: 0 }, { onset: 0, chest: 0 })).toEqual(ref);
+    expect(sing({ ...plain, thickness: 1, tube: 1, fossa: 1, take: 0 }, { onset: 0, chest: 0, tissue: 0 })).toEqual(ref);
     for (const [k, v] of Object.entries(s.body)) {
       if (!["thickness", "tube", "fossa", "take"].includes(k)) continue;
       const a = sing({ ...plain, [k]: v });
       expect(a.every(Number.isFinite)).toBe(true);
       expect(a.some((y, i) => Math.abs(y - ref[i]) > 0.001)).toBe(true);
     }
-    for (const k of ["onset", "chest"]) {
+    for (const k of ["onset", "chest", "tissue"]) {
       const a = sing(plain, { [k]: 1 });
       expect(a.every(Number.isFinite)).toBe(true);
+      expect(a.some((y) => Math.abs(y) > 0.001)).toBe(true);
       expect(a.some((y, i) => Math.abs(y - ref[i]) > 0.001)).toBe(true);
+    }
+  });
+  test.skipIf(!existsSync(WASM))("the mechanical probe observes both margins without disturbing the voice", () => {
+    const x = instance();
+    const fn = (name: string) => x[name] as F;
+    const h = fn("engine_new")(48000);
+    const source = (tissue: number) => {
+      const v = new Float64Array(x.memory.buffer, fn("engine_values")(h), 32).fill(NaN);
+      v[SOURCE_KEYS.indexOf("tissue")] = tissue;
+      v[SOURCE_KEYS.indexOf("f0")] = 150;
+      fn("engine_set_source")(h);
+    };
+    const probe = () => new Float64Array(x.memory.buffer, fn("engine_tissue_motion")(h), 8).slice();
+    try {
+      expect(probe()).toEqual(new Float64Array(8));
+      source(1);
+      fn("engine_set_gate")(h, 1);
+      const out = new Float32Array(12288);
+      const peaks = new Float64Array(8);
+      let separation = 0;
+      for (let i = 0; i < out.length; i += 6) {
+        const ptr = fn("engine_render")(h, 6);
+        out.set(new Float32Array(x.memory.buffer, ptr, 6), i);
+        const m = probe();
+        m.forEach((v, k) => { peaks[k] = Math.max(peaks[k], Math.abs(v)); });
+        separation = Math.max(separation, Math.abs(m[0] - m[1]));
+      }
+      expect(peaks.every((v) => v > 0 && Number.isFinite(v))).toBe(true);
+      expect(separation).toBeGreaterThan(0.001);
+      expect(fn("engine_tissue_steps")(h)).toBe(2 * out.length);
+      expect(fn("engine_tissue_cycles")(h)).toBeGreaterThan(20);
+      source(0);
+      expect(probe()).toEqual(new Float64Array(8));
+      fn("engine_render")(h, 128);
+      expect(fn("engine_tissue_steps")(h)).toBe(2 * out.length);
+      const ref = render(x, { body: "male", samples: out.length, fsOut: 48000, ops: [
+        { at: 0, op: "source", values: { f0: 150, tissue: 1 } }, { at: 0, op: "gate", level: 1 },
+      ] });
+      expect(ref).toEqual(out);
+    } finally {
+      fn("engine_free")(h);
     }
   });
   test.skipIf(!existsSync(WASM))("renders the voice scenarios bit-identically to the native build", () => {
@@ -147,6 +189,7 @@ describe("wasm engine", () => {
     expect(proc.exitCode).toBe(0);
     const scenarios = JSON.parse(readFileSync(`${ROOT}crates/chimera/tests/golden/voice.json`, "utf8"));
     scenarios.push(JSON.parse(readFileSync(`${ROOT}crates/chimera-wasm/examples/voice_controls.json`, "utf8")));
+    scenarios.push(JSON.parse(readFileSync(`${ROOT}crates/chimera-wasm/examples/tissue_controls.json`, "utf8")));
     const x = instance();
     for (const s of scenarios) {
       const wasm = render(x, s);

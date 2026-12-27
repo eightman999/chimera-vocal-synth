@@ -57,7 +57,8 @@ pub const STEP_RECORD: usize = 48;
 /// 7: cheeks, falsetto and growl in the source values.
 /// 8: strain, raw and inhale in the source values, low and high in `engine_set_body`.
 /// 9: thickness, tube, fossa and take in `engine_set_body`, onset and chest in the source values.
-pub const LAYOUT_VERSION: u32 = 9;
+/// 10: tissue switch and four fold controls appended to the source values.
+pub const LAYOUT_VERSION: u32 = 10;
 /// Largest `engine_render` request (frames).
 pub const MAX_RENDER: usize = 4096;
 
@@ -146,6 +147,8 @@ pub struct Handle {
     tele_block: Vec<f64>,
     /// active gesture labels: up to 4 × (length byte + 24 bytes)
     tele_labels: Vec<u8>,
+    /// Optional offline microscope. Never written on the audio path.
+    motion: [f64; 8],
     /// the creature's telemetry (sized when it is chosen) and its flat block
     ctele: Option<chimera::creatures::voice::CreatureTelemetry>,
     ctele_block: Vec<f64>,
@@ -162,6 +165,7 @@ pub extern "C" fn engine_new(sample_rate: f64) -> *mut Handle {
         tele: VoiceTelemetry::default(),
         tele_block: Vec::with_capacity(TELE_HEADER + 1024),
         tele_labels: vec![0u8; TELE_LABELS],
+        motion: [0.0; 8],
         ctele: None,
         ctele_block: Vec::new(),
     });
@@ -270,9 +274,44 @@ pub unsafe extern "C" fn engine_set_artic(h: *mut Handle, tip_free: u32) {
     h.engine.set_artic(&p, tf);
 }
 
+/// Interior airway time steps run with pressure-driven folds, modulo 2^32.
+/// Useful to verify the source actually used by an offline performance.
+///
+/// # Safety
+/// `h` must be a live handle.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn engine_tissue_steps(h: *mut Handle) -> u32 {
+    handle!(h).engine.voice().glottis.tissue_state().steps
+}
+
+/// Completed oscillations observed at the inferior edge, modulo 2^32.
+///
+/// # Safety
+/// `h` must be a live handle.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn engine_tissue_cycles(h: *mut Handle) -> u32 {
+    handle!(h).engine.voice().glottis.tissue_state().cycles
+}
+
+/// Last mechanical state in reference coordinates, or zeros for the pulse
+/// source. Four pairs of doubles, inferior then superior: displacement (cm),
+/// mid-length half-gap (cm), velocity (cm/s), aerodynamic force (dyn).
+/// No effect on rendering or the regular two-cycle telemetry buffer.
+///
+/// # Safety
+/// `h` must be a live handle. Copy the result before another call or free.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn engine_tissue_motion(h: *mut Handle) -> *const f64 {
+    let h = handle!(h);
+    let s = h.engine.voice().glottis.tissue_state();
+    h.motion = [s.lower, s.upper, s.lower_gap, s.upper_gap, s.lower_velocity, s.upper_velocity, s.drive, s.upper_drive];
+    h.motion.as_ptr()
+}
+
 /// Source values in the value area, in this order (NaN: unchanged): f0, glide, pressure,
 /// breathiness, tension, fry, roughness, vibratoDepth, vibratoRate, drift, voiced (0/1), brightness,
-/// lungs, lungSupport, vibratoPulse, natural, cheeks, falsetto, growl, strain, raw, inhale, onset, chest.
+/// lungs, lungSupport, vibratoPulse, natural, cheeks, falsetto, growl, strain, raw, inhale, onset, chest, tissue (0/1),
+/// upperMass, foldCoupling, foldDamping and restGap (all relative to 1).
 ///
 /// # Safety
 /// `h` must be a live handle.
@@ -306,6 +345,11 @@ pub unsafe extern "C" fn engine_set_source(h: *mut Handle) {
         inhale: opt(v[21]),
         onset: opt(v[22]),
         chest: opt(v[23]),
+        tissue: opt(v[24]),
+        upper_mass: opt(v[25]),
+        fold_coupling: opt(v[26]),
+        fold_damping: opt(v[27]),
+        rest_gap: opt(v[28]),
     };
     h.engine.set_source(&p);
 }

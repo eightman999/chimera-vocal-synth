@@ -57,3 +57,21 @@ fn changing_brightness_during_an_inhale_keeps_the_air_noise() {
     e.set_source(&SourcePatch { brightness: Some(0.5), ..SourcePatch::NONE });
     assert_eq!(e.voice().airway.aspiration_scale, during);
 }
+
+#[test]
+fn cancelling_a_held_vibrato_restores_the_source_even_on_a_repeated_controller_value() {
+    for tissue in [0.0, 1.0] {
+        let mut e = Engine::new(48000.0);
+        let patch = SourcePatch { tissue: Some(tissue), vibrato_depth: Some(0.0), ..SourcePatch::NONE };
+        e.set_source(&patch);
+        let t = Targets::default().with(ControlKey::VIBRATO, 100.0);
+        e.schedule(&[Gesture::new(0., 1., 0.01, 0.01, 4., t)], 0., false);
+        e.set_gate(1.);
+        e.render(&mut [0.; 12000]);
+        assert!(e.voice().glottis.params.vibrato_depth > 90.);
+        e.stop_speech();
+        e.set_source(&patch);
+        e.render(&mut [0.; 512]);
+        assert_eq!(e.voice().glottis.params.vibrato_depth, 0.);
+    }
+}

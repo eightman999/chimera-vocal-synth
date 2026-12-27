@@ -85,7 +85,16 @@ const axes = [
   ["breathiness", 0.12, 0, 1],
 ] as const;
 
-export function fitVowels({ module, clips, basis }: FitRequest, progress: (f: number) => void): VoiceFit {
+// One small step in each direction. Keep the existing fit fixed, including
+// the tract, and return only the mechanical multipliers that actually change.
+const tissueAxes = [
+  ["upperMass", 0.05, 0.8, 1.2],
+  ["foldCoupling", 0.05, 0.8, 1.2],
+  ["foldDamping", 0.05, 0.8, 1.2],
+  ["restGap", 0.08, 0.7, 1.3],
+] as const;
+
+export function fitVowels({ module, clips, basis, fitTissue }: FitRequest, progress: (f: number) => void): VoiceFit {
   if (!clips.length || clips.length > 5 || new Set(clips.map((c) => c.vowel)).size !== clips.length) {
     throw new Error("Choose one clip per vowel");
   }
@@ -99,7 +108,9 @@ export function fitVowels({ module, clips, basis }: FitRequest, progress: (f: nu
       // All remaining squared errors are nonnegative. Skip the expensive
       // renders once even a perfect match on every remaining vowel loses.
       if (sum / refs.length + penalty >= limit) return Infinity;
-      const trial = harmonicLevels(probe(dials, vowel, hz), PROBE_RATE, hz);
+      const pcm = probe(dials, vowel, hz, basis.tissue === 1 ? "fit" : false);
+      if (!pcm) return Infinity;
+      const trial = harmonicLevels(pcm, PROBE_RATE, hz);
       let distance = 0;
       for (let i = 0; i < levels.length; i++) distance += (trial[i] - levels[i]) ** 2;
       sum += distance / levels.length;
@@ -108,9 +119,11 @@ export function fitVowels({ module, clips, basis }: FitRequest, progress: (f: nu
   };
 
   const original = loss(initial);
+  if (!Number.isFinite(original)) throw new Error("No steady simulated vowel at the reference pitch");
   let best = initial, cost = original, error = original;
   const passes = [1, 0.5];
-  const total = 1 + axes.length * 2 * passes.length;
+  const additional = fitTissue === true && basis.tissue === 1 ? tissueAxes : [];
+  const total = 1 + axes.length * 2 * passes.length + additional.length * 2;
   let done = 1;
   progress(done / total);
   for (const scale of passes) {
@@ -137,6 +150,22 @@ export function fitVowels({ module, clips, basis }: FitRequest, progress: (f: nu
         }
         progress(++done / total);
       }
+    }
+  }
+  for (const [key, step, min, max] of additional) {
+    const centre = basis.source[key] ?? 1;
+    for (const sign of [-1, 1]) {
+      const value = Math.max(min, Math.min(max, Math.round(100 * (centre + sign * step)) / 100));
+      if (value !== centre) {
+        const candidate = { body: best.body, source: { ...best.source, [key]: value } };
+        const e = loss(candidate, 0, error);
+        // Ignore differences smaller than the displayed precision (0.001 dB).
+        if (Math.sqrt(error) - Math.sqrt(e) >= 0.001) {
+          best = candidate;
+          error = e;
+        }
+      }
+      progress(++done / total);
     }
   }
   return { dials: best, before: Math.sqrt(original), after: Math.sqrt(error), pitches: refs.map(({ vowel, hz }) => ({ vowel, hz })) };

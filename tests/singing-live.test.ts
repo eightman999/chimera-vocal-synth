@@ -427,13 +427,13 @@ test("the first note gets the chosen voice even before the next animation frame"
   const audio = new AudioEngine();
   const sent: unknown[] = [];
   Object.assign(audio, { node: { port: { postMessage: (m: unknown) => sent.push(m) } } });
-  audio.setSource({ onset: -1, chest: 0.65 });
+  audio.setSource({ onset: -1, chest: 0.65, tissue: 1 });
   audio.setSource({ onset: 1 });
   audio.setArtic({ jaw: 0.3 }, true);
   audio.scheduleGestures([]);
   expect(sent).toEqual([
     { type: "artic", values: { jaw: 0.3 }, tipFree: true },
-    { type: "source", values: { onset: 1, chest: 0.65 } },
+    { type: "source", values: { onset: 1, chest: 0.65, tissue: 1 } },
     expect.objectContaining({ type: "schedule", replace: false }),
   ]);
   sent.length = 0;
@@ -680,6 +680,47 @@ describe("settings that belong to one tab stay in it", () => {
       sing().setStyle("speech");
       expect(sing()).toMatchObject({ natural: 0, support: 0, kobushi: 0, vibratoShape: 0 });
       expect(sent.source.at(-1)?.natural).toBe(0);
+    } finally {
+      st().setMode("play");
+      useSing.setState(before);
+      done();
+    }
+  });
+
+  test("switching tissue during a held note sends a source change, limited to Sing and restored on return", async () => {
+    const { st } = await recording();
+    const sing = useSing.getState;
+    const before = sing();
+    try {
+      const neutral = { upperMass: 1, foldCoupling: 1, foldDamping: 1, restGap: 1 };
+      const custom = { upperMass: 0.84, foldCoupling: 1.17, foldDamping: 1.04, restGap: 1.29 };
+      expect(useSing.getInitialState().tissue).toBe(0);
+      expect(useSing.getInitialState().mechanics).toEqual(neutral);
+      st().setMode("sing");
+      st().noteOn(60);
+      sing().setTissue(true);
+      expect(sent.source.at(-1)?.tissue).toBe(1);
+      for (const key of Object.keys(custom) as (keyof typeof custom)[]) {
+        sing().setMechanic(key, custom[key]);
+        expect(sent.source.at(-1)?.[key]).toBe(custom[key]);
+      }
+      expect(sent.source.at(-1)).toMatchObject(custom);
+      expect(st().heldNotes).toContain(60);
+      st().noteOff(60);
+      sing().setStyle("pop");
+      expect(sing().tissue).toBe(1);
+      for (const mode of ["play", "speak", "beatbox", "bestiary"] as const) {
+        st().setMode(mode);
+        expect(sent.source.at(-1)).toMatchObject({ tissue: 0, ...neutral });
+        st().setMode("sing");
+        expect(sent.source.at(-1)).toMatchObject({ tissue: 1, ...custom });
+      }
+      rebuilt();
+      expect(sent.source.at(-1)).toMatchObject({ tissue: 1, ...custom });
+      sing().setTissue(false);
+      expect(sent.source.at(-1)).toMatchObject({ tissue: 0, ...neutral });
+      sing().setTissue(true);
+      expect(sent.source.at(-1)).toMatchObject({ tissue: 1, ...custom });
     } finally {
       st().setMode("play");
       useSing.setState(before);

@@ -497,6 +497,12 @@ impl GestureScore {
     /// Blend every key at time t in one pass over the score (same sums, in the same order, as
     /// calling `blend` per key).
     pub fn blend_all(&self, t: f64, out: &mut [Blended; N_CONTROL]) {
+        self.blend_with(t, out, |_, a| a);
+    }
+
+    /// The performer can read and shape the active envelopes in the
+    /// same pass as blending. Targets, speed holds and times stay intact.
+    pub(crate) fn blend_with(&self, t: f64, out: &mut [Blended; N_CONTROL], mut adjust: impl FnMut(&Gesture, f64) -> f64) {
         let mut wsum = [0.0f64; N_CONTROL];
         let mut vsum = [0.0f64; N_CONTROL];
         let mut speed = [1.0f64; N_CONTROL];
@@ -508,6 +514,7 @@ impl GestureScore {
             if act <= 0.0 && !in_speed {
                 continue;
             }
+            let act = if act > 0.0 { adjust(g, act) } else { act };
             let w = act * g.strength;
             let gs = g.speed.unwrap_or(0.0);
             for (i, target) in g.targets.0.iter().enumerate() {

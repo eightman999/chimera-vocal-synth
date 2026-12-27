@@ -3776,3 +3776,24 @@ a saved batch winner.
   302 words in 40 sentences (25.17% → 24.17%). After changing the
   English lexicon's representation, all 80 speech renders and the
   resulting WER report matched the pre-compaction run byte for byte.
+
+## 2026-12-27 — experimental self-oscillating singer, unscored
+
+The [two-mass source](../tissue.md) is opt-in. The hypothesis was that
+air-driven motion, including a finite time to start, could carry a tune
+when the performer coordinates adduction and pressure. At fixed pressure
+it starts with the pitch controller removed, then decays when pressure
+is cut. In a separate
+full-engine test all 180 sustained vowel and pitch conditions across 11
+presets and one breathier setting established periodic motion. The weak
+pressure tests also include failed onsets. We keep those as such.
+
+Against the preceding local singer, a matched set of 30 vowel conditions
+reduced the median discrepancy in high-band balance from 5.15 to 3.76 dB.
+The absolute H1–H2 discrepancy worsened from 3.05 to 3.69 dB. The new
+source started periodic motion about 10 ms later in the driven note grid.
+In four local singing sessions a fixed recogniser made fewer kana edits
+on isolated voices but more on the original backing levels. This is a
+diagnostic on the material used for development. No listening panel or
+official batch result is implied. The comparison judges are unchanged.
+With the new source disabled the pre-experiment golden files are identical.

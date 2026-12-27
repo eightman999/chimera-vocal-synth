@@ -21,6 +21,7 @@ dialog.voice-fit {
 }
 
 .voice-fit .fit-head,
+.voice-fit .fit-options,
 .voice-fit .fit-actions {
   display: flex;
   align-items: center;

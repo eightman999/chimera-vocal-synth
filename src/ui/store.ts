@@ -8,6 +8,7 @@ import type { BodyName } from "../worklet/protocol.ts";
 import { creatureById } from "../wasm/engine.ts";
 import type { ParamDef } from "../wasm/types.ts";
 import { BEAT_PRESETS, BASS_NOTE, beatReady, parseBeat, type BeatStep } from "../wasm/engine.ts";
+import { DEFAULT_MECHANICS } from "./voiceSettings.ts";
 import { singNoteOn, singNoteOff, stopSinging, useSing } from "./singing.ts";
 import { stopSpeaking, cutSpeech } from "./speech.ts";
 import { connectMidi, disconnectMidi, type MidiStatus } from "./midi.ts";
@@ -169,6 +170,8 @@ function applySingVoice() {
     inhale: singing ? sing.inhale : 0,
     onset: singing ? sing.onset : 0,
     chest: singing ? sing.chest : 0,
+    tissue: singing ? sing.tissue : 0,
+    ...(singing && sing.tissue ? sing.mechanics : DEFAULT_MECHANICS),
   });
 }
 
@@ -543,5 +546,5 @@ engine.onRebuilt(() => {
 
 // the singer follows the Sing store's values (and the mode, in setMode)
 useSing.subscribe((s, p) => {
-  if (s.natural !== p.natural || s.lungs !== p.lungs || s.support !== p.support || s.vibratoPulse !== p.vibratoPulse || s.strain !== p.strain || s.raw !== p.raw || s.inhale !== p.inhale || s.onset !== p.onset || s.chest !== p.chest) applySingVoice();
+  if (s.natural !== p.natural || s.lungs !== p.lungs || s.support !== p.support || s.vibratoPulse !== p.vibratoPulse || s.strain !== p.strain || s.raw !== p.raw || s.inhale !== p.inhale || s.onset !== p.onset || s.chest !== p.chest || s.tissue !== p.tissue || s.mechanics !== p.mechanics) applySingVoice();
 });

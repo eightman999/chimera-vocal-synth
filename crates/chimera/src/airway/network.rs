@@ -216,6 +216,7 @@ pub struct NoiseSource {
     pub fwd: usize,
     pub bwd: usize,
     pub gain: f64,
+    distant_wall: bool,
     // band-shaping filter state
     hp: f64,
     lp1: f64,
@@ -326,6 +327,8 @@ pub struct AirwayNetwork {
     port_kin: Vec<f64>,
     port_kex: Vec<f64>,
     port_slit: Vec<f64>,
+    /// Branch whose jet uses the hydraulic diameter of a slit.
+    slit_jet: Option<usize>,
     port_half: Vec<bool>,
     port_extra_r: Vec<f64>,
     /// branch "effective" area used for telemetry and Reynolds numbers
@@ -464,6 +467,7 @@ impl AirwayNetwork {
             port_kin: Vec::new(),
             port_kex: Vec::new(),
             port_slit: Vec::new(),
+            slit_jet: None,
             port_half: Vec::new(),
             port_extra_r: Vec::new(),
             branch_area: Vec::new(),
@@ -806,6 +810,12 @@ impl AirwayNetwork {
         self.port_area_target[branch] = js_max(0.0, area);
     }
 
+    /// Long dimension of a slit in cm (the viscous loss scales with its square).
+    pub(crate) fn set_glottal_slit(&mut self, branch: usize, width: f64, hydraulic: bool) {
+        self.port_slit[branch] = width;
+        self.slit_jet = hydraulic.then_some(branch);
+    }
+
     /// Immediately set a port area (per-sample sources such as the glottis call this every sample).
     #[inline]
     pub fn set_port_area(&mut self, branch: usize, area: f64) {
@@ -948,14 +958,19 @@ impl AirwayNetwork {
     /// Replace the set of turbulence noise sources (called at control rate). Filter states of
     /// sources whose (src, fwd) pair persists are kept, to avoid clicks.
     pub fn set_noise_sources(&mut self, list: &[NoiseSpec]) {
+        self.set_noise_sources_with_wall(list, None);
+    }
+
+    pub(crate) fn set_noise_sources_with_wall(&mut self, list: &[NoiseSpec], wall: Option<usize>) {
         self.noise_next.clear();
-        for s in list {
+        for (index, s) in list.iter().enumerate() {
             let prev = self.noise.iter().find(|o| o.src == s.src && o.fwd == s.fwd);
             self.noise_next.push(NoiseSource {
                 src: s.src,
                 fwd: s.fwd,
                 bwd: s.bwd,
                 gain: s.gain,
+                distant_wall: wall == Some(index) && self.slit_jet.is_some(),
                 hp: prev.map_or(0.0, |p| p.hp),
                 lp1: prev.map_or(0.0, |p| p.lp1),
                 lp2: prev.map_or(0.0, |p| p.lp2),
@@ -1394,10 +1409,22 @@ impl AirwayNetwork {
             let mut amp = 0.0;
             if a > self.closed_area {
                 // Re = v·d_h/ν with d_h = 2√(A/π) → Re = |U|·2/(ν·√(πA))
-                let re = (u.abs() * 2.0) / (NU * sqrt(PI * a));
+                let half_perimeter = if self.slit_jet == Some(s.src) {
+                    let length = self.port_slit[s.src];
+                    length + a / length
+                } else {
+                    sqrt(PI * a)
+                };
+                let re = (u.abs() * 2.0) / (NU * half_perimeter);
                 if re > RE_CRIT {
                     let x = re * re - RE_CRIT * RE_CRIT;
                     amp = (s.gain * scale * x) / (1.0 + x / sat); // bounded growth at very high Re
+                    // The far palate only sees a fraction of a weak jet.
+                    // Its momentum flux scales as flow²/area, hence Re².
+                    // Keep the local source and the reverse jet unchanged.
+                    if s.distant_wall && u > 0.0 {
+                        amp *= crate::math::smoothstep(0.0, 6800.0 * 6800.0 - RE_CRIT * RE_CRIT, x);
+                    }
                 }
             }
             // white → high-pass (1st order) → 2nd-order low-pass
@@ -1427,7 +1454,14 @@ impl AirwayNetwork {
                 // constrictions above, then smooth the turbulent fraction over
                 // the convection time. No fixed hiss behind a closed glottis.
                 let area = self.branch_area[self.vt_src];
-                let critical_sq = 0.25 * RE_CRIT * RE_CRIT * NU * NU * PI * area;
+                let threshold = 0.25 * RE_CRIT * RE_CRIT * NU * NU;
+                let critical_sq = if self.slit_jet == Some(self.vt_src) {
+                    let length = self.port_slit[self.vt_src];
+                    let half_perimeter = length + area / length;
+                    threshold * half_perimeter * half_perimeter
+                } else {
+                    threshold * PI * area
+                };
                 let flow_sq = u_g * u_g;
                 let turbulent = if area > self.closed_area && flow_sq > critical_sq {
                     1.0 - critical_sq / flow_sq

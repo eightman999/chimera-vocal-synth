@@ -72,6 +72,28 @@ fn perform(s: &mut Singer, e: &mut Engine, buf: &mut [f32]) {
 }
 
 #[test]
+fn a_live_material_change_and_the_mechanical_source_do_not_allocate() {
+    use chimera::voice::human_voice::SourcePatch;
+    let mut e = Engine::new(48000.0);
+    let mut buf = [0.0; 128];
+    e.set_gate(1.0);
+    e.render(&mut buf);
+    let before = counts();
+    for i in 0..250 {
+        let amount = (i % 16) as f64 / 50.0;
+        e.set_source(&SourcePatch {
+            tissue: Some(if (110..123).contains(&i) { 0.0 } else { 1.0 }),
+            natural: Some(1.0), upper_mass: Some(1.15 - amount),
+            fold_coupling: Some(0.85 + amount), rest_gap: Some(1.15 - amount),
+            fold_damping: Some(0.85 + amount), ..SourcePatch::NONE
+        });
+        e.render(&mut buf);
+    }
+    assert_eq!(counts(), before);
+    assert!(e.voice().glottis.tissue_state().cycles > 18);
+}
+
+#[test]
 fn the_singer_does_not_allocate() {
     // clusters, diphthongs, a rhotic, an affricate, codas, melismas, a phrase end
     let lyrics = "Strengths high - - hour church, thy joy air - sixths bright. Twelfths around";

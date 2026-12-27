@@ -2,6 +2,7 @@ import { useRef, useState, type ReactNode } from "react";
 import { inPlugin } from "../../audio/pluginBridge.ts";
 import { VOICE_TYPES } from "../../wasm/engine.ts";
 import { buildOf, rangeOf } from "../body.ts";
+import { MECHANICS } from "../voiceSettings.ts";
 import { useSing } from "../singing.ts";
 import { useStore } from "../store.ts";
 import { Menu } from "./Controls.tsx";
@@ -33,7 +34,9 @@ function PersonControls() {
   const inhale = useSing((st) => st.inhale);
   const onset = useSing((st) => st.onset);
   const chest = useSing((st) => st.chest);
-  const { setStrain, setRaw, setInhale, setOnset, setChest } = useSing.getState();
+  const tissue = useSing((st) => st.tissue);
+  const mechanics = useSing((st) => st.mechanics);
+  const { setStrain, setRaw, setInhale, setOnset, setChest, setMechanic } = useSing.getState();
   const note = (midi: number) => ({ value: noteName(440 * 2 ** ((midi - 69) / 12)), unit: "" });
   const length = (label: string, key: "size" | "throat" | "folds" | "thickness" | "tube" | "fossa", min: number, max: number, help?: string) => ({ label, help, value: build[key], min, max, step: 0.01, onChange: (v: number) => setBuild({ [key]: Math.round(v * 100) / 100 }), format: pct });
   // a singer's alone: the other modes give the voice endless air and steady folds
@@ -83,6 +86,15 @@ function PersonControls() {
       ],
     },
   ];
+  if (singing && tissue) {
+    pages.push({
+      name: "Mechanics",
+      encoders: MECHANICS.map(({ key, ...dial }) => ({
+        ...dial, value: mechanics[key], step: 0.01, format: pct,
+        onChange: (v) => setMechanic(key, Math.round(v * 100) / 100),
+      })),
+    });
+  }
   return <EncoderPages label="Person" pages={pages} />;
 }
 
@@ -122,12 +134,20 @@ function FitButton() {
 export function VoiceScreen(props: { children: ReactNode }) {
   const [person, setPerson] = useState(false);
   const singing = useStore((s) => s.mode === "sing");
+  const tissue = useSing((s) => s.tissue === 1);
   const chip = (
     <>
       <Chip on={person} onClick={() => setPerson(!person)} title="Build, anatomy, take, register and expression">
         Person
       </Chip>
-      {person && singing && <FitButton />}
+      {person && singing && (
+        <>
+          <Chip on={tissue} onClick={() => useSing.getState().setTissue(!tissue)} title="Use breath pressure to drive the vibration of the vocal folds">
+            Tissue
+          </Chip>
+          <FitButton />
+        </>
+      )}
     </>
   );
   return (

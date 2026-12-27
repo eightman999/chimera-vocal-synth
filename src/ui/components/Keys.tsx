@@ -3,6 +3,7 @@ import { useStore } from "../store.ts";
 import { midiSupported } from "../midi.ts";
 import { nearestBody, type BodyMix } from "../body.ts";
 import { Chip } from "./Screen.tsx";
+import { KeyPresses } from "../keyPresses.ts";
 import { hostOwnsLetters } from "../hostKeys.ts";
 
 /** Computer-keyboard layout: two rows like a piano (A W S E D F T G Y H U J K O L P ;). */
@@ -23,15 +24,9 @@ export function Keys() {
   const octave = useRef(0);
   const [shownOctave, setShownOctave] = useState(0);
   const base = BASE(body) + shownOctave * 12;
-  /**
-   * on-screen key held by a pointer → the note it played, released when that pointer lifts
-   * anywhere: Z, X or a body change can redraw the keys under a held finger and drop its button
-   */
-  const byPointer = useRef(new Map<number, number>());
+  const [presses] = useState(() => new KeyPresses());
 
   useEffect(() => {
-    /** pressed key → the note it played (released as that note, whatever the body or octave now) */
-    const down = new Map<string, number>();
     const hostKeys = hostOwnsKeys();
     const onDown = (e: KeyboardEvent) => {
       if (e.repeat || e.metaKey || e.ctrlKey || e.altKey) return;
@@ -45,30 +40,17 @@ export function Keys() {
         octave.current = Math.max(-2, Math.min(2, octave.current + (k === "z" ? -1 : 1)));
         setShownOctave(octave.current);
       }
-      if (hostKeys || !(k in KEYMAP) || down.has(k)) return;
+      if (hostKeys || !(k in KEYMAP)) return;
       const midi = BASE(useStore.getState().body) + octave.current * 12 + KEYMAP[k];
-      down.set(k, midi);
       void start();
-      noteOn(midi);
+      presses.press(k, midi, noteOn);
       e.preventDefault();
     };
-    const onUp = (e: KeyboardEvent) => {
-      const k = e.key.toLowerCase();
-      const midi = down.get(k);
-      if (midi === undefined) return;
-      down.delete(k);
-      noteOff(midi);
-    };
-    const onBlur = () => {
-      for (const midi of down.values()) noteOff(midi);
-      down.clear();
-    };
-    const onPointerUp = (e: PointerEvent) => {
-      const midi = byPointer.current.get(e.pointerId);
-      if (midi === undefined) return;
-      byPointer.current.delete(e.pointerId);
-      noteOff(midi);
-    };
+    const onUp = (e: KeyboardEvent) => presses.release(e.key.toLowerCase(), noteOff);
+    const onBlur = () => presses.releaseAll(noteOff);
+    // The button can disappear under a finger on an octave or body change.
+    // Release by pointer id at the window, wherever the pointer lifts.
+    const onPointerUp = (e: PointerEvent) => presses.release(e.pointerId, noteOff);
     window.addEventListener("keydown", onDown);
     window.addEventListener("keyup", onUp);
     window.addEventListener("blur", onBlur);
@@ -81,16 +63,15 @@ export function Keys() {
       window.removeEventListener("pointerup", onPointerUp);
       window.removeEventListener("pointercancel", onPointerUp);
     };
-  }, [noteOn, noteOff, start]);
+  }, [noteOn, noteOff, presses, start]);
 
   const notes = Array.from({ length: 25 }, (_, i) => base + i);
   const isBlack = (m: number) => [1, 3, 6, 8, 10].includes(((m % 12) + 12) % 12);
   const whites = notes.filter((m) => !isBlack(m));
   const press = (m: number) => (e: React.PointerEvent) => {
     (e.target as Element).setPointerCapture(e.pointerId);
-    byPointer.current.set(e.pointerId, m);
     void start();
-    noteOn(m);
+    presses.press(e.pointerId, m, noteOn);
   };
   return (
     <div className="keys-row">

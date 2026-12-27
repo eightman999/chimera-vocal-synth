@@ -36,7 +36,8 @@ export const singWords = mouthWords(sungNow, V.green);
 /** Sing mode's lines over the face: the note, the syllable, the ring */
 export const singInfo: InfoFn = (_m, _f, tele) => {
   const out: string[] = [];
-  if (tele && tele.t.voicing > 0.3) out.push(`Note ${noteName(tele.t.f0)} ${tele.t.f0.toFixed(0)} Hz`);
+  // The meter decays briefly after the last measured tissue period.
+  if (tele && tele.t.voicing > 0.3 && tele.t.f0 > 0) out.push(`Note ${noteName(tele.t.f0)} ${tele.t.f0.toFixed(0)} Hz`);
   const syl = syllableNow();
   if (syl) out.push(`Syllable ${syl}`);
   if (tele && !inPlugin && useSing.getState().lungs > 0) out.push(`Air ${Math.round(tele.t.lungVolume * 100)}%`);

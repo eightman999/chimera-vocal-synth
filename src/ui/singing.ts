@@ -15,6 +15,7 @@ import { hasHan, lyricsToSyllables, type DialectPreset, type Lang, type Syllable
 import { planSong, planNoteOn, planNoteOff, planMelisma } from "../wasm/engine.ts";
 import { EXHALE_LABEL, STYLES, singerPreset } from "../wasm/engine.ts";
 import type { Gesture } from "../wasm/types.ts";
+import { DEFAULT_MECHANICS, foldMechanics, type FoldMechanics } from "./voiceSettings.ts";
 import { nearestBody, type BodyMix } from "./body.ts";
 import { TUNES } from "../song/tunes.ts";
 import { fitSong, la } from "../song/fit.ts";
@@ -87,6 +88,9 @@ interface SingState {
   onset: number;
   /** retain chest voice on high notes while pressure is strong */
   chest: number;
+  /** The singer's fold model stays with the person across changes of style. */
+  tissue: number;
+  mechanics: FoldMechanics;
   /** how much of a phrase's last note is cut for a breath (planned songs) */
   catchBreath: number;
   /** pitch ornaments the planner adds, each 0..1 (0: none): a turn before a note change, a scoop into a
@@ -127,6 +131,8 @@ interface SingState {
   setInhale: (x: number) => void;
   setOnset: (x: number) => void;
   setChest: (x: number) => void;
+  setTissue: (on: boolean) => void;
+  setMechanic: (key: keyof FoldMechanics, value: number) => void;
   setCatchBreath: (x: number) => void;
   setKobushi: (x: number) => void;
   setShakuri: (x: number) => void;
@@ -146,7 +152,7 @@ const unit = (x: unknown, d: number) => (typeof x === "number" && x >= 0 && x <=
 /** Open new web sessions on Solo. Keep saved overrides, including zeros on an older singer.
  *  The plugin gets its settings from the host project and has no singer presets. */
 function kept() {
-  const d = { lyrics: DEFAULT_LYRICS, lang: "en" as Lang, dialect: "neutro" as DialectPreset, tune: TUNES[0].id, tempo: 1, key: 0, meter: 4, nasal: 0, inhale: 0, onset: 0, chest: 0, ...singerPreset(inPlugin ? "speech" : "solo") };
+  const d = { lyrics: DEFAULT_LYRICS, lang: "en" as Lang, dialect: "neutro" as DialectPreset, tune: TUNES[0].id, tempo: 1, key: 0, meter: 4, nasal: 0, inhale: 0, onset: 0, chest: 0, tissue: 0, mechanics: DEFAULT_MECHANICS, ...singerPreset(inPlugin ? "speech" : "solo") };
   if (inPlugin) return d;
   try {
     const k = JSON.parse(localStorage.getItem(KEPT) ?? "null") as Record<string, unknown> | null;
@@ -176,6 +182,8 @@ function kept() {
       inhale: unit(k.inhale, d.inhale),
       onset: typeof k.onset === "number" && Math.abs(k.onset) <= 1 ? k.onset : d.onset,
       chest: unit(k.chest, d.chest),
+      tissue: k.tissue === 1 ? 1 : 0,
+      mechanics: foldMechanics(k.mechanics, true),
       catchBreath: unit(k.catchBreath, preset.catchBreath),
       kobushi: unit(k.kobushi, preset.kobushi),
       shakuri: unit(k.shakuri, preset.shakuri),
@@ -272,6 +280,8 @@ export const useSing = create<SingState>((set, get) => ({
   setInhale: (x) => set({ inhale: x }),
   setOnset: (x) => set({ onset: x }),
   setChest: (x) => set({ chest: x }),
+  setTissue: (on) => set({ tissue: on ? 1 : 0 }),
+  setMechanic: (key, value) => set((s) => ({ mechanics: { ...s.mechanics, [key]: value } })),
   setCatchBreath: (x) => set({ catchBreath: x }),
   setKobushi: (x) => set({ kobushi: x }),
   setShakuri: (x) => set({ shakuri: x }),

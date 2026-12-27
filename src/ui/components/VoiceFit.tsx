@@ -2,7 +2,7 @@ import { useLayoutEffect, useRef, useState } from "react";
 import { fitVoice } from "../../song/fitClient.ts";
 import { kanaVowels, type VoiceBasis, type VoiceFit, type Vowel } from "../../song/voiceFit.ts";
 import { hasKana, VOICE_TYPES } from "../../wasm/engine.ts";
-import { readVoiceSettings, voiceSettings, type VoiceSettings } from "../voiceSettings.ts";
+import { MECHANICS, readVoiceSettings, voiceSettings, type VoiceSettings } from "../voiceSettings.ts";
 import { useSing } from "../singing.ts";
 import { useStore } from "../store.ts";
 import { Chip } from "./Screen.tsx";
@@ -16,10 +16,12 @@ const labels = {
   sinuses: "Sinuses", thickness: "Thickness", tube: "Tube", fossa: "Fossa", take: "Take",
   low: "Lowest", high: "Highest", pressure: "Breath", tension: "Pressed", breathiness: "Breathy",
   brightness: "Bright", roughness: "Rough", fry: "Fry", cheeks: "Cheeks", growl: "Growl",
-  falsetto: "Falsetto", strain: "Strain", raw: "Raw", inhale: "Inhale", onset: "Onset", chest: "Chest",
+  upperMass: "Upper mass", foldCoupling: "Coupling", foldDamping: "Damping", restGap: "Rest gap",
+  falsetto: "Falsetto", strain: "Strain", raw: "Raw", inhale: "Inhale", onset: "Onset", chest: "Chest", tissue: "Tissue",
 };
 type Dial = keyof typeof labels;
 function show(k: Dial, x: number) {
+  if (k === "tissue") return x ? "On" : "Off";
   if (k === "take") return String(x);
   if (k === "low" || k === "high") return x ? String(x) : "Auto";
   if (k === "pressure") return `${+x.toFixed(2)} cmH₂O`;
@@ -29,8 +31,8 @@ const values = ({ body, source, strain, raw, inhale }: VoiceSettings) => ({ ...b
 
 function basis(kana = false) {
   const { body, source, artic, tipFree, voiceType } = useStore.getState();
-  const { style, natural, openness, support, posture, register, pitchAdapt, nasal, lungs, strain, raw, onset, chest, inhale } = useSing.getState();
-  const basis = { body, source, artic, tipFree, style, natural, openness, support, posture, register, pitchAdapt, nasal, lungs, strain, raw, onset, chest } satisfies VoiceBasis;
+  const { style, natural, openness, support, posture, register, pitchAdapt, nasal, lungs, strain, raw, onset, chest, tissue, mechanics, inhale } = useSing.getState();
+  const basis = { body, source: { ...source, ...mechanics }, artic, tipFree, style, natural, openness, support, posture, register, pitchAdapt, nasal, lungs, strain, raw, onset, chest, tissue } satisfies VoiceBasis;
   return { ...basis, inhale, kana, voiceType };
 }
 
@@ -57,15 +59,18 @@ function Suggestion({ start, next, fit, retry }: Preview & { retry: () => void }
   const apply = () => {
     const s = useStore.getState();
     const { body, source, strain, raw, inhale, voice } = applied ? original : next;
-    const { chest, onset, ...tone } = source;
+    const { chest, onset, tissue, upperMass, foldCoupling, foldDamping, restGap, ...tone } = source;
     // setBody resets Play's pitch. Never import it from the file or the vowels.
     s.setBody(applied ? start.body : body);
     s.setSource({ ...tone, f0: start.source.f0 });
+    if (fit && MECHANICS.some(({ key }) => fit.dials.source[key] !== undefined)) {
+      useSing.setState({ mechanics: { upperMass, foldCoupling, foldDamping, restGap } });
+    }
     if (!fit) {
       // Recall the base type for Speak without reapplying the preset over
       // the imported dials or changing the current singing style.
       useStore.setState({ voiceType: voice ?? "" });
-      useSing.setState({ chest, onset, strain, raw, inhale });
+      useSing.setState({ chest, onset, tissue, mechanics: { upperMass, foldCoupling, foldDamping, restGap }, strain, raw, inhale });
     }
     setApplied(!applied);
   };
@@ -98,6 +103,8 @@ function Suggestion({ start, next, fit, retry }: Preview & { retry: () => void }
 
 export function VoiceFitPanel() {
   const [kana, setKana] = useState(() => hasKana(useSing.getState().lyrics));
+  const tissue = useSing((s) => s.tissue === 1);
+  const [fitTissue, setFitTissue] = useState(false);
   const fry = useStore((s) => s.source.fry);
   const [files, setFiles] = useState<Partial<Record<Vowel, File>>>({});
   const [progress, setProgress] = useState<number | null>(null);
@@ -151,7 +158,7 @@ export function VoiceFitPanel() {
     try {
       const fit = await fitVoice(start, files, signal, (fraction) => {
         if (!signal.aborted) setProgress(fraction);
-      });
+      }, tissue && fitTissue);
       if (!signal.aborted) {
         const next = voiceSettings({ ...start, body: { ...start.body, ...fit.dials.body }, source: { ...start.source, ...fit.dials.source } });
         setPreview({ start, fit, next });
@@ -175,7 +182,11 @@ export function VoiceFitPanel() {
         <p>Choose 1–5 clips from one singer, up to 8 MiB each. Try {kana ? "あ, い and う" : "A, I and U"} together. Hold one vowel per clip for 0.45–8 seconds at 80–600 Hz without accompaniment.</p>
         <p>Audio stays on this device and is discarded on close. Your voice stays unchanged until you apply.</p>
         {fry > 0 && <p>Fry is off during the pitch comparison. It stays on your voice.</p>}
-        <Chip on={kana} onClick={() => setKana(!kana)}>Japanese vowels</Chip>
+        <div className="fit-options">
+          <Chip on={kana} onClick={() => setKana(!kana)}>Japanese vowels</Chip>
+          {tissue && <Chip on={fitTissue} onClick={() => setFitTissue(!fitTissue)}>Fit 4 tissue dials</Chip>}
+        </div>
+        {tissue && <p>Fitting the four tissue dials adds up to eight trials per vowel. It matches tone and cannot measure a singer’s anatomy.</p>}
         {vowels.map((v) => (
           <form key={v} className="fit-file" onReset={(e) => {
             choose(v);
@@ -186,6 +197,9 @@ export function VoiceFitPanel() {
             {files[v] && <button className="chip" type="reset" aria-label={`Remove ${vowelLabel(v, kana)}`}>Clear</button>}
           </form>
         ))}
+        {tissue && Object.keys(files).length === 1 && (
+          <p>One vowel works. For a closer match across words, try three vowels from the same singer, such as {kana ? "あ, い and う" : "A, I and U"}.</p>
+        )}
         {error && <p role="alert">{error}</p>}
         <div className="fit-actions">
           <button className="primary" disabled={loading || !vowels.some((v) => files[v])} onClick={run}>{error ? "Retry" : "Find settings"}</button>

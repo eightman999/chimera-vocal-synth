@@ -9,9 +9,10 @@ fn main() {
     let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
     let scenarios: Value = serde_json::from_str(&std::fs::read_to_string(format!("{root}/crates/chimera/tests/golden/voice.json")).unwrap()).unwrap();
     let person: Value = serde_json::from_str(include_str!("voice_controls.json")).unwrap();
+    let mechanical: Value = serde_json::from_str(include_str!("tissue_controls.json")).unwrap();
     let out_dir = format!("{root}/target/native-render");
     std::fs::create_dir_all(&out_dir).unwrap();
-    for s in scenarios.as_array().unwrap().iter().chain([&person]) {
+    for s in scenarios.as_array().unwrap().iter().chain([&person, &mechanical]) {
         let name = s["name"].as_str().unwrap();
         let out = render(s);
         let bytes: Vec<u8> = out.iter().flat_map(|x| x.to_le_bytes()).collect();
@@ -69,7 +70,7 @@ unsafe fn apply(h: *mut Handle, o: &Value) {
             }
             "source" => {
                 vals.fill(f64::NAN);
-                let names = ["f0", "glide", "pressure", "breathiness", "tension", "fry", "roughness", "vibratoDepth", "vibratoRate", "drift", "voiced", "brightness", "lungs", "lungSupport", "vibratoPulse", "natural", "cheeks", "falsetto", "growl", "strain", "raw", "inhale", "onset", "chest"];
+                let names = ["f0", "glide", "pressure", "breathiness", "tension", "fry", "roughness", "vibratoDepth", "vibratoRate", "drift", "voiced", "brightness", "lungs", "lungSupport", "vibratoPulse", "natural", "cheeks", "falsetto", "growl", "strain", "raw", "inhale", "onset", "chest", "tissue", "upperMass", "foldCoupling", "foldDamping", "restGap"];
                 for (k, v) in o["values"].as_object().unwrap() {
                     let i = names.iter().position(|n| n == k).unwrap();
                     vals[i] = v.as_f64().unwrap_or_else(|| if v.as_bool().unwrap() { 1.0 } else { 0.0 });

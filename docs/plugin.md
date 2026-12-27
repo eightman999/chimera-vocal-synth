@@ -85,6 +85,13 @@ needs none of that, and works on Wayland.
   Linux do from their window's thread. Closing the window doesn't wait for that thread (a request half
   sent could keep it, and the host's GUI thread with it): a gate cuts it off from the host instead.
 - **The page knows** (the `in-browser` class): no grip, since the browser's window resizes itself.
+- Bundled files use length-delimited HTTP/1.0 replies. This keeps idle
+  connections from occupying the server's readers while other modules are
+  loading. The frequent state requests and IPC still use the normal reply
+  path. A cold-start check with the native UI harness and Chromium caught
+  two modules still pending after 15 s. After this change, six fresh
+  launches reached the controls and the playback test ran to completion.
+  These were harness runs on macOS. They did not exercise a DAW.
 - **A server that's gone** can leave a request hanging rather than failing, so the page's requests time
   out, and after 3 s without an answer it says so and polls once a second until there is one. That also
   covers a host whose main thread is busy, on the other systems. The first request has no timeout, as

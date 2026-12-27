@@ -1,0 +1,686 @@
+//! Self-oscillating vocal folds. Both sides move symmetrically. The inferior
+//! and superior edges on one side move independently and are joined by an
+//! elastic spring. A positive displacement opens the glottis.
+//!
+//! Based on the separated-jet two-mass model in Lucero & Gajo (2006),
+//! Commun. Math. Sci. 4, 453–469, eqs. 2.6–2.7. CGS throughout. Here the
+//! pressure drop comes from the two ends of the airway port. Bernoulli
+//! supplies a *pressure distribution*, never a second injected airflow.
+//! The port itself still carries momentum, viscous loss and turbulence.
+
+use crate::airway::network::{is_denormal, tiny};
+use crate::math::{clamp, js_max, js_min, smoothstep, sqrt};
+use crate::physics::CM_H2O;
+
+use super::glottis::GlottisParams;
+
+// 1 N/m = 1000 dyn/cm. Material constants are per reference fold.
+const LOWER_MASS: f64 = 0.125;
+const UPPER_MASS: f64 = 0.025;
+const LOWER_K: f64 = 80_000.0;
+const UPPER_K: f64 = 8_000.0;
+const COUPLING: f64 = 25_000.0;
+pub(crate) const LENGTH: f64 = 1.4;
+const DEPTH: f64 = 0.25;
+// CGS nonlinear spring coefficients, Ishizaka–Flanagan configuration
+// (https://www2.ims.uni-stuttgart.de/EGG/pagem8.htm).
+const STRETCH: f64 = 100.0;
+const IMPACT: f64 = 500.0;
+// Free-running rate of the reference pair at 8 cm H₂O (see tests).
+const REF_HZ: f64 = 148.55;
+
+/// Last mechanical sample in reference coordinates. The counter changes
+/// only when the actual motion crosses the rest position again.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct TissueState {
+    pub steps: u32,
+    pub cycles: u32,
+    pub lower: f64,
+    pub upper: f64,
+    pub lower_velocity: f64,
+    pub upper_velocity: f64,
+    pub lower_gap: f64,
+    pub upper_gap: f64,
+    pub drive: f64,
+    pub upper_drive: f64,
+    pub hz: f64,
+    pub voicing: f64,
+}
+
+/// Dimensionless multipliers on the reference pair, independent of pitch.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Material {
+    pub upper_mass: f64,
+    pub coupling: f64,
+    pub damping: f64,
+    pub gap: f64,
+}
+
+impl Material {
+    pub const REFERENCE: Self = Self { upper_mass: 1.0, coupling: 1.0, damping: 1.0, gap: 1.0 };
+}
+
+/// Slowly changing posture and small perturbations of the tissue parameters.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Motor {
+    pub hz: f64,
+    pub compression: f64,
+    pub recruitment: f64,
+    pub spread: f64,
+    pub period_scale: f64,
+    pub loss_scale: f64,
+}
+
+/// Mechanical control values. No phase, pitch signal, impulse train or
+/// external displacement is used to advance the two masses.
+#[derive(Clone, Copy, Debug)]
+struct Load {
+    /// Ratio of the elastic timescale to the reference, and static compliance.
+    speed: f64,
+    compliance: f64,
+    gap: f64,
+    taper: f64,
+    damping: f64,
+    upper_loss_delta: f64,
+    upper_mass: f64,
+    coupling: f64,
+    supra: f64,
+}
+
+/// A linear slit with a mean half-gap x and end points x ± taper.
+/// Return the mean open half-gap and the fraction in contact. The mean
+/// compression is x minus the opening, so a partially touching fold resists
+/// contact only along the closed part. The rectangular limit needs no divide.
+#[inline]
+fn section(x: f64, taper: f64) -> (f64, f64) {
+    if x >= taper {
+        (x, 0.0)
+    } else if x <= -taper {
+        (0.0, 1.0)
+    } else {
+        let open = (x + taper) / (2.0 * taper);
+        (0.5 * (x + taper) * open, 1.0 - open)
+    }
+}
+
+/// Minimum along a convex medial surface. For width a + (b-a)t -
+/// span*t*(1-t), the constriction moves continuously between stations.
+/// The maximum inward bulge is 4% of the mean open width.
+#[inline]
+fn throat(a: f64, b: f64) -> f64 {
+    let span = 0.08 * (a + b);
+    let d = span - (a - b).abs();
+    let narrow = js_min(a, b);
+    if d > 0.0 { narrow - d * d / (4.0 * span) } else { narrow }
+}
+
+/// The elastic force increases faster at large displacements. Integrate
+/// the cubic of the local compression over the contacting length.
+#[inline]
+fn extension(x: f64, slit: f64, open: f64, taper: f64) -> f64 {
+    let stretched = x * (1.0 + STRETCH * x * x);
+    if slit >= taper {
+        return stretched;
+    }
+    let square = if slit <= -taper { slit * slit + taper * taper } else { 0.5 * (taper - slit) * (taper - slit) };
+    stretched + 3.0 * (slit - open) * (1.0 + IMPACT * square)
+}
+
+impl TissueState {
+    /// Symplectic position update with the dashpots treated implicitly.
+    /// Divide by fold length and depth common to mass, stiffness and load.
+    /// For time ratio q and compliance c, m scales as 1/(cq²), k as 1/c
+    /// and r as 1/(cq). At a steady posture only the air supplies energy.
+    #[inline]
+    fn advance(&mut self, dt: f64, pressure: f64, load: Load) {
+        // A very slight convergence gives air access to the lower edge
+        // even from rest. Above the constriction the jet has detached.
+        let a = load.gap + 0.0003 + self.lower;
+        let b = load.gap + self.upper;
+        let (inlet, contact1) = section(a, load.taper);
+        let (outlet, contact2) = section(b, load.taper);
+        let drive = if inlet > outlet && pressure > 0.0 {
+            let ratio = outlet / inlet;
+            // Pressure only acts along the length open to the jet
+            // (Birkholz 2011, eq. 3). Regularize the last 10 µm.
+            let exposed = (1.0 - contact1) * js_min(1.0, inlet * 1000.0);
+            pressure * (LENGTH * DEPTH) * (1.0 - ratio * ratio) * exposed
+        } else {
+            0.0
+        };
+        // The detached jet is at pharyngeal pressure. Expose the upper
+        // edge and the common pressure component of the lower edge.
+        let drive = drive + load.supra * (LENGTH * DEPTH) * (1.0 - contact1);
+        let upper_drive = load.supra * (LENGTH * 0.05) * (1.0 - contact2);
+        let spring = load.coupling * (self.lower - self.upper);
+        // Contact compresses each margin against its opposite. The added
+        // spring has no tension and the dashpot always dissipates energy.
+        let lower = load.compliance * drive - spring - LOWER_K * extension(self.lower, a, inlet, load.taper);
+        let upper = load.compliance * upper_drive + spring - UPPER_K * extension(self.upper, b, outlet, load.taper);
+        let r1 = load.damping + 1500.0 * self.lower * self.lower + 12.0 * contact1;
+        let r2 = load.damping + load.upper_loss_delta + 1500.0 * self.upper * self.upper + 12.0 * contact2;
+        let h1 = dt * load.speed / LOWER_MASS;
+        let h2 = dt * load.speed / load.upper_mass;
+        self.lower_velocity = (self.lower_velocity + h1 * load.speed * lower) / (1.0 + h1 * r1);
+        self.upper_velocity = (self.upper_velocity + h2 * load.speed * upper) / (1.0 + h2 * r2);
+        self.lower += dt * self.lower_velocity;
+        self.upper += dt * self.upper_velocity;
+        self.drive = drive;
+        self.upper_drive = upper_drive;
+        self.lower_gap = load.gap + 0.0003 + self.lower;
+        self.upper_gap = load.gap + self.upper;
+    }
+}
+
+#[derive(Clone, Debug)]
+pub(super) struct Folds {
+    pub active: bool,
+    pub state: TissueState,
+    length: f64,
+    scale: f64,
+    target: Material,
+    outside: f64,
+    upper_mass: f64,
+    coupling: f64,
+    gap: f64,
+    taper: f64,
+    leak: f64,
+    damping: f64,
+    upper_loss_delta: f64,
+    compliance: f64,
+    speed: f64,
+    adjustment: f64,
+    armed: bool,
+    air_work: bool,
+    elapsed: f64,
+    requested: f64,
+    previous: bool,
+    last_period: f64,
+}
+
+impl Default for Folds {
+    fn default() -> Self {
+        Self {
+            active: false,
+            state: TissueState::default(),
+            length: 1.0,
+            scale: 1.0,
+            target: Material::REFERENCE,
+            outside: 0.0,
+            upper_mass: UPPER_MASS,
+            coupling: COUPLING,
+            gap: 0.009,
+            taper: 0.0,
+            leak: 0.0,
+            damping: 20.0,
+            upper_loss_delta: 0.0,
+            compliance: 1.0,
+            speed: 0.0,
+            adjustment: 1.0,
+            armed: false,
+            air_work: false,
+            elapsed: 0.0,
+            requested: 0.0,
+            previous: false,
+            last_period: 0.0,
+        }
+    }
+}
+
+impl Folds {
+    pub fn reset(&mut self) {
+        *self = Self {
+            active: self.active,
+            length: self.length,
+            scale: self.scale,
+            target: self.target,
+            ..Self::default()
+        };
+    }
+
+    pub fn set(&mut self, active: bool, length: f64, scale: f64, material: Material) {
+        if active != self.active {
+            let (steps, cycles) = (self.state.steps, self.state.cycles);
+            *self = Self::default();
+            self.state.steps = steps;
+            self.state.cycles = cycles;
+        }
+        self.active = active;
+        self.length = length;
+        self.scale = scale;
+        self.target = material;
+    }
+
+    /// Time since a measured event for the scope and the ventricular
+    /// constriction. No wrap or new cycle without another real crossing.
+    pub fn phase(&self) -> f64 {
+        if self.last_period > 0.0 {
+            js_min(1.0, self.elapsed / self.last_period)
+        } else if self.state.cycles > 0 {
+            1.0
+        } else {
+            0.0
+        }
+    }
+
+    /// One update per airway sample. Pitch is a request to the laryngeal
+    /// muscles. The passive mechanical pair determines when the next cycle occurs.
+    #[inline]
+    pub fn step(&mut self, p: &GlottisParams, fs: f64, pressure: f64, supra: f64, motor: Motor) -> f64 {
+        let dt = 1.0 / fs;
+        let target = clamp(motor.hz, 36.0, 1500.0);
+        let speed = (target / REF_HZ) * self.adjustment * (1.0 / motor.period_scale);
+        let k = dt * 350.0;
+        self.upper_mass += k * (UPPER_MASS * self.target.upper_mass - self.upper_mass);
+        // Shear stiffness varies inversely with the depth of tissue
+        // engaged between the two moving margins.
+        let depth = 1.0 + p.natural * (0.42 * smoothstep(0.34, 1.0, p.effort) - 0.18) + 0.08 * motor.recruitment;
+        self.coupling += k * (COUPLING * self.target.coupling / depth - self.coupling);
+        if self.speed == 0.0 {
+            self.speed = speed;
+        }
+        self.speed += (dt * 1200.0) * (speed - self.speed);
+        let squeeze = clamp(p.closure, 0.0, 1.0);
+        let lax = clamp(p.open_quotient - 0.58 - motor.compression, -0.2, 0.45);
+        let compliance = (0.85 + 0.15 * p.thickness) / sqrt(clamp(self.speed * self.length, 0.60, 2.8));
+        let width = 2.0 * LENGTH * self.length * self.scale;
+        let rest = (0.009 + 0.020 * lax + 0.030 * js_max(0.0, lax)) * compliance * self.target.gap;
+        let abducted = js_max(0.0, p.abduction);
+        let posterior = js_min(abducted, p.posterior);
+        // A posterior leak carries flow through the port but does not
+        // pull the vibrating part of the fold away from its opposite.
+        let widened = (abducted - posterior) * p.inverse_area_scale;
+        let apart = (abducted - posterior) / width;
+        let gap = rest + apart - 0.045 * squeeze;
+        // Comfortable phonation can close front-to-back, pressed voice
+        // more nearly all at once (Orlikoff et al., PMCID PMC3508318).
+        // Interpolate between rectangular and triangular resting slits.
+        let tilt = clamp(
+            0.25 + 0.55 * motor.spread + 0.25 * (1.0 - p.thick) + 0.15 * p.register
+                - 0.6 * (p.closure_sharpness - 0.35),
+            0.05,
+            1.0,
+        );
+        self.taper += k * ((rest * tilt + apart) * (1.0 - squeeze) - self.taper);
+        let inactive = p.amplitude <= 0.0;
+        let spread = if inactive { 1.0 } else { smoothstep(0.045, 0.17, widened) };
+        let damp = 20.0 * self.target.damping - 3.0 * (p.closure_sharpness - 0.25) + 55.0 * spread + 38.0 * squeeze;
+        self.upper_loss_delta += k * (40.0 * self.target.damping * (motor.loss_scale - 1.0) - self.upper_loss_delta);
+        self.compliance += k * (compliance - self.compliance);
+        self.gap += k * (gap - self.gap);
+        self.damping += k * (damp - self.damping);
+        self.leak += k * ((p.chink + posterior) * (1.0 - 0.92 * squeeze) - self.leak);
+        // Backing tissue follows changes of the mean pharyngeal load.
+        // Project the remaining common pressure on a linearly moving
+        // surface (anchored at one side, free at the other).
+        self.outside += (190.0 * dt) * (supra - self.outside);
+        let load = Load {
+            speed: self.speed,
+            compliance: self.compliance,
+            gap: self.gap,
+            taper: self.taper,
+            damping: self.damping,
+            upper_loss_delta: self.upper_loss_delta,
+            upper_mass: self.upper_mass,
+            coupling: self.coupling,
+            supra: if inactive { 0.0 } else { 0.5 * clamp(supra - self.outside, -35.0 * CM_H2O, 35.0 * CM_H2O) },
+        };
+        let dp = if inactive { 0.0 } else { clamp(pressure, 0.0, 35.0 * CM_H2O) };
+        let old = self.state.lower;
+        self.state.advance(dt, dp, load);
+        self.state.steps = self.state.steps.wrapping_add(1);
+        self.observe(old, fs, target);
+        // The narrowest cross-section of the two moving margins determines
+        // the membranous area. A posterior gap leaks independently of contact.
+        let a = section(self.state.lower_gap, self.taper).0;
+        let b = section(self.state.upper_gap, self.taper).0;
+        let opening = throat(a, b);
+        self.leak + width * opening
+    }
+
+    fn observe(&mut self, old: f64, fs: f64, target: f64) {
+        // The margins can bounce across rest when a silent closure
+        // is released. Such motion still opens the port, but it is not
+        // a sung cycle unless the air did work during the excursion.
+        if !self.air_work {
+            let s = &self.state;
+            self.air_work = s.drive * s.lower_velocity + s.upper_drive * s.upper_velocity > 0.0;
+        }
+        self.elapsed += 1.0;
+        self.requested += target;
+        if self.state.lower < -0.0006 {
+            self.armed = true;
+        }
+        if self.armed && old < 0.0 && self.state.lower >= 0.0 {
+            self.armed = false;
+            let after = self.state.lower / (self.state.lower - old);
+            let period = self.elapsed - after;
+            if !self.air_work {
+                self.state.hz = 0.0;
+                self.last_period = 0.0;
+            } else if self.previous && period > fs / 2400.0 {
+                self.state.cycles = self.state.cycles.wrapping_add(1);
+                self.state.hz = fs / period;
+                self.last_period = period;
+                // Compare the intended and observed *periods* after closure.
+                // A bounded, slow tension trim compensates for changes in
+                // pressure and vocal-tract loading. It cannot initiate motion.
+                let ratio = (self.requested - after * target) / fs;
+                if (0.5..1.45).contains(&ratio) {
+                    let gain = js_min(0.45, 55.0 * period / fs);
+                    self.adjustment = clamp(self.adjustment + gain * (ratio - 1.0), 0.55, 1.28);
+                }
+            }
+            self.previous = self.air_work;
+            self.air_work = false;
+            self.elapsed = after;
+            self.requested = after * target;
+        }
+        if self.elapsed > fs * 0.05 || (self.last_period > 0.0 && self.elapsed > 2.1 * self.last_period) {
+            self.state.hz = 0.0;
+            self.previous = false;
+            self.air_work = false;
+            self.last_period = 0.0;
+            self.elapsed = 0.0;
+            self.requested = 0.0;
+            self.adjustment = 1.0;
+        }
+        let sounding = if self.state.hz > 0.0 { 1.0 } else { 0.0 };
+        self.state.voicing += (180.0 / fs) * (sounding - self.state.voicing);
+    }
+
+    pub fn flush_tiny(&mut self) {
+        tiny(&mut self.state.lower);
+        tiny(&mut self.state.upper);
+        tiny(&mut self.state.lower_velocity);
+        tiny(&mut self.state.upper_velocity);
+        tiny(&mut self.state.voicing);
+        tiny(&mut self.taper);
+        tiny(&mut self.gap);
+        tiny(&mut self.leak);
+        tiny(&mut self.outside);
+        tiny(&mut self.upper_loss_delta);
+    }
+
+    pub fn denormals(&self) -> usize {
+        [
+            self.state.lower,
+            self.state.upper,
+            self.state.lower_velocity,
+            self.state.upper_velocity,
+            self.state.voicing,
+            self.taper,
+            self.gap,
+            self.leak,
+            self.outside,
+            self.upper_loss_delta,
+        ]
+        .iter()
+        .filter(|x| is_denormal(**x))
+        .count()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::sources::glottis::{DEFAULT_GLOTTIS, ParametricGlottis};
+
+    // Isolate the mechanical system: no pitch servo, jitter, airway,
+    // independent excitation or parameter changes anywhere in a run.
+    const FIXED: Load = Load {
+        speed: 1.0,
+        compliance: 1.0,
+        gap: 0.009,
+        taper: 0.0,
+        damping: 20.0,
+        upper_loss_delta: 0.0,
+        upper_mass: UPPER_MASS,
+        coupling: COUPLING,
+        supra: 0.0,
+    };
+
+    #[derive(Default, Debug)]
+    struct Trace {
+        n: usize,
+        hz: f64,
+        peak: f64,
+        first: f64,
+        lag: f64,
+        work: f64,
+        loss: f64,
+        energy_change: f64,
+        contact: usize,
+    }
+
+    // Potential energy includes the collision springs. Speed changes mass,
+    // not the spring force. The two margins share ONE coupling spring.
+    fn energy(s: TissueState, load: Load) -> f64 {
+        let compression1 = js_min(0.0, s.lower_gap);
+        let compression2 = js_min(0.0, s.upper_gap);
+        let kinetic = (LOWER_MASS * s.lower_velocity * s.lower_velocity
+            + load.upper_mass * s.upper_velocity * s.upper_velocity)
+            / (load.speed * load.speed);
+        assert_eq!(load.taper, 0.0);
+        let potential = |x: f64, eta: f64| x * x * (1.0 + 0.5 * eta * x * x);
+        let elastic = LOWER_K * (potential(s.lower, STRETCH) + 3.0 * potential(compression1, IMPACT))
+            + UPPER_K * (potential(s.upper, STRETCH) + 3.0 * potential(compression2, IMPACT))
+            + load.coupling * (s.lower - s.upper) * (s.lower - s.upper);
+        0.5 * (kinetic + elastic) / load.compliance
+    }
+
+    fn trace(s: &mut TissueState, fs: usize, p: f64, load: Load) -> Trace {
+        let dt = 1.0 / fs as f64;
+        let mut t = Trace::default();
+        let mut last = None;
+        let mut from = 0.0;
+        let mut elapsed = 0.0;
+        for i in 0..fs {
+            let old = *s;
+            s.advance(dt, p * CM_H2O, load);
+            if i < fs / 100 {
+                t.first = js_max(t.first, s.lower.abs());
+            }
+            if i < fs / 2 {
+                continue;
+            }
+            if i == fs / 2 {
+                t.energy_change = -energy(old, load);
+            }
+            t.peak = js_max(t.peak, s.lower.abs());
+            if s.upper_gap <= 0.0 || s.lower_gap <= 0.0 {
+                t.contact += 1;
+            }
+            // Work and dissipation in erg for this half second, per side.
+            t.work += s.drive * (s.lower - old.lower) + s.upper_drive * (s.upper - old.upper);
+            let r1 = load.damping + 1500.0 * old.lower * old.lower + if old.lower_gap < 0.0 { 12.0 } else { 0.0 };
+            let r2 = load.damping
+                + load.upper_loss_delta
+                + 1500.0 * old.upper * old.upper
+                + if old.upper_gap < 0.0 { 12.0 } else { 0.0 };
+            t.loss += dt * (r1 * s.lower_velocity * s.lower_velocity + r2 * s.upper_velocity * s.upper_velocity)
+                / (load.speed * load.compliance);
+            // Independent of Folds::observe. Verify the lower edge leads.
+            if old.lower < 0.0 && s.lower >= 0.0 {
+                let now = dt * (i as f64 - s.lower / (s.lower - old.lower));
+                if let Some(start) = last {
+                    elapsed += now - start;
+                    t.n += 1;
+                }
+                last = Some(now);
+                from = now;
+            }
+            if from > 0.0 && old.upper < 0.0 && s.upper >= 0.0 {
+                t.lag += dt * (i as f64 - s.upper / (s.upper - old.upper)) - from;
+                from = 0.0;
+            }
+        }
+        t.energy_change += energy(*s, load);
+        if t.n > 0 {
+            t.hz = t.n as f64 / elapsed;
+            t.lag /= t.n as f64;
+        }
+        t
+    }
+
+    #[test]
+    fn constriction_moves_continuously_and_a_sealed_margin_never_passes_air() {
+        for a in [0.0, 0.001, 0.025, 0.080] {
+            assert_eq!(throat(a, 0.0), 0.0);
+            for b in [0.0, 0.001, 0.025, 0.030, 0.080] {
+                let slit = throat(a, b);
+                assert_eq!(slit, throat(b, a));
+                assert!((0.0..=js_min(a, b)).contains(&slit));
+            }
+        }
+        // A line joining the two stations would change slope abruptly
+        // at zero even in a phonation with no tissue contact.
+        let f = |x| throat(0.02 + x, 0.02 - x);
+        let h = 1e-7;
+        assert!((f(h) + f(-h) - 2.0 * f(0.0)).abs() / h < 0.001);
+    }
+
+    #[test]
+    fn contact_and_spring_force_are_local_to_the_closed_part() {
+        const N: usize = 4096;
+        for taper in [0.0, 0.002, 0.013, 0.07] {
+            for x in [-0.1, -0.003, 0.0, 0.0015, 0.025] {
+                let (open, touching) = section(x, taper);
+                let mut sum = [0.0; 3];
+                for i in 0..N {
+                    let local = x + taper * ((2 * i + 1) as f64 / N as f64 - 1.0);
+                    sum[0] += js_max(local, 0.0);
+                    if local < 0.0 {
+                        sum[1] += 1.0;
+                        sum[2] += 3.0 * local * (1.0 + IMPACT * local * local);
+                    }
+                }
+                let avg = sum.map(|y| y / N as f64);
+                assert!((open - avg[0]).abs() < 1e-8);
+                assert!((touching - avg[1]).abs() <= 1.0 / (N as f64));
+                assert!((extension(0.0, x, open, taper) - avg[2]).abs() < 1e-7);
+            }
+        }
+    }
+
+    #[test]
+    fn strongly_driven_contact_and_extreme_bends_stay_finite() {
+        for fs in [60_000.0, 96_000.0] {
+            for gap in [0.7, 1.3] {
+                let mut folds = Folds::default();
+                let material = Material { upper_mass: 0.8, coupling: 1.2, damping: 0.8, gap };
+                folds.set(true, 0.21, 0.59, material);
+                let mut p = GlottisParams { thickness: 1.3, closure_sharpness: 1.0, ..DEFAULT_GLOTTIS };
+                for i in 0..75000 {
+                    p.closure = if i % 5003 < 911 { 1.0 } else { 0.0 };
+                    let hz = if i % 7079 < 4027 { 1e6 } else { 35.0 };
+                    let dp = if i % 103 < 83 { 35.0 } else { -5.0 };
+                    let motor = Motor {
+                        hz,
+                        compression: 0.0,
+                        recruitment: 0.0,
+                        spread: 0.5,
+                        period_scale: 0.65,
+                        loss_scale: 0.7,
+                    };
+                    let supra = if i % 817 < 487 { 35.0 } else { -35.0 };
+                    let area = folds.step(&p, fs, dp * CM_H2O, supra * CM_H2O, motor);
+                    let s = folds.state;
+                    assert!(
+                        (0.0..1.0).contains(&area) && s.lower.abs() < 0.5 && s.upper.abs() < 0.5,
+                        "{i}, fs={fs} gap={gap}: {s:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn steady_air_alone_starts_and_pays_for_the_motion() {
+        let mut s = TissueState::default();
+        let rest = trace(&mut s, 96000, 0.0, FIXED);
+        assert_eq!((rest.n, rest.peak, rest.work), (0, 0.0, 0.0));
+        let run = trace(&mut s, 96000, 8.0, FIXED);
+        eprintln!("steady pressure: {run:?}");
+        assert!(run.n > 50 && run.peak > 0.01 && run.peak > run.first * 1.1);
+        assert!(run.contact > 0 && run.lag > 0.0 && run.lag * run.hz < 0.5);
+        assert!(run.work > 0.0 && run.loss > 0.0);
+        assert!((run.work - run.loss - run.energy_change).abs() < 0.04 * run.work);
+        let coast = trace(&mut s, 96000, 0.0, FIXED);
+        eprintln!("after pressure removal: {coast:?}");
+        assert!(coast.first > 0.001 && coast.peak < 1e-12 && coast.work == 0.0);
+        let restart = trace(&mut s, 96000, 8.0, FIXED);
+        assert!((restart.hz - run.hz).abs() < 0.1);
+    }
+
+    #[test]
+    fn pressure_and_damping_can_each_prevent_self_oscillation() {
+        for (pressure, load) in
+            [(0.5, FIXED), (1.75, Load { damping: 200.0, ..FIXED }), (8.0, Load { gap: 0.15, ..FIXED })]
+        {
+            let stopped = trace(&mut TissueState::default(), 96000, pressure, load);
+            eprintln!("control p={pressure}, {load:?}: {stopped:?}");
+            assert!(stopped.first > 0.0 && stopped.n == 0 && stopped.work.abs() < 1e-5);
+        }
+        let weak = trace(&mut TissueState::default(), 96000, 1.75, FIXED);
+        assert!(weak.work > 1.0 && weak.n > 20);
+        let base = trace(&mut TissueState::default(), 96000, 8.0, FIXED);
+        // Both dashpots ten times stiffer need not quench ALL motion at
+        // high pressure. Test residual work even if the gap never closes.
+        let overdamped = trace(&mut TissueState::default(), 96000, 8.0, Load { damping: 200.0, ..FIXED });
+        assert!(overdamped.contact == 0 && overdamped.work < 0.05 * base.work);
+        let light = trace(&mut TissueState::default(), 96000, 8.0, Load { speed: 1.5, ..FIXED });
+        assert!((light.hz / base.hz - 1.5).abs() < 0.02);
+    }
+
+    #[test]
+    fn oscillation_survives_finer_airway_steps() {
+        let fine = trace(&mut TissueState::default(), 384000, 8.0, FIXED);
+        for rate in [64000, 88200, 96000, 192000] {
+            let t = trace(&mut TissueState::default(), rate, 8.0, FIXED);
+            eprintln!("fs={rate}, {:.4} Hz, peak {:.6} cm, work {:.3} erg", t.hz, t.peak, t.work);
+            assert!((t.hz / fine.hz - 1.0).abs() < 0.01);
+            assert!((t.peak / fine.peak - 1.0).abs() < 0.04);
+            assert!((t.work / fine.work - 1.0).abs() < 0.05);
+        }
+        eprintln!("reference: {fine:?}");
+    }
+
+    #[test]
+    fn pitch_commands_never_substitute_for_air_or_reset_a_running_pair() {
+        let mut g = ParametricGlottis::new(96000.0);
+        g.set_tissue(true, 1.0, 1.0, Material::REFERENCE);
+        g.params = GlottisParams { jitter: 0.0, shimmer: 0.0, drift: 0.0, ..DEFAULT_GLOTTIS };
+        for (pressure, target) in [(0.0, 120.0), (-5.0, 660.0), (0.0, 55.0)] {
+            g.params.f0 = target;
+            for _ in 0..24000 {
+                g.next(pressure * CM_H2O);
+            }
+            let x = g.tissue_state();
+            assert_eq!((x.cycles, x.hz, x.lower, x.upper), (0, 0.0, 0.0, 0.0));
+        }
+        for target in [85.0, 180.0, 220.0, 440.0, 660.0, 990.0] {
+            g.params.f0 = target;
+            let before = g.tissue_state().cycles;
+            for i in 0..48000 {
+                if i % 128 == 0 {
+                    g.set_tissue(true, 1.0, 1.0, Material::REFERENCE);
+                }
+                let a = g.next(8.0 * CM_H2O);
+                assert!(a.is_finite() && a >= 0.0);
+            }
+            let x = g.tissue_state();
+            eprintln!("requested {target}, measured {:.3} Hz, {} cycles", x.hz, x.cycles - before);
+            assert!((x.hz / target - 1.0).abs() < 0.025 && (x.cycles - before) as f64 > 0.35 * target);
+        }
+        let cycles = g.tissue_state().cycles;
+        g.params.amplitude = 0.0;
+        g.params.abduction = 0.2;
+        for _ in 0..24000 {
+            g.next(8.0 * CM_H2O);
+        }
+        assert_eq!(g.tissue_state().hz, 0.0);
+        assert!(g.tissue_state().cycles - cycles < 20);
+        assert!(g.tissue_state().voicing < 1e-9);
+    }
+}

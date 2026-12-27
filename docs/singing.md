@@ -97,6 +97,39 @@ session. A fresh engine and the same inputs reproduce a take. A running
 instrument keeps its own clock between notes. Speak uses the Natural folds
 once a voice type is chosen. The plugin keeps its existing host controls.
 
+## Sing with self-oscillating folds
+
+Open **Sing → Voice → Person** and turn on **Tissue**. Hold a vowel and
+vary **Breath**. The two margins of the folds move under the air load.
+The pitch command changes the mechanical time scale, and the next pulse
+has to come from the movement itself. At low pressure the folds can stop.
+If a note only breathes, start at 8–9 cm H₂O, reduce **Breathy** and set
+the four **Mechanics** dials back to 100%. Then change one at a time.
+
+| Dial | Range | What changes in the simulation |
+| --- | --- | --- |
+| Mass | 80–120% | The inertia of the upper edge |
+| Coupling | 80–120% | The spring between the two edges |
+| Damping | 80–120% | The viscous loss in both edges |
+| Rest gap | 70–130% | The opening of the vibrating part before air moves it |
+
+You can play the same notes, lyrics, vibrato, onsets and ornaments with
+either source. A mechanical attack may arrive later, and changes in
+pressure and mouth shape can pull a note away from the requested pitch.
+**Tissue** applies to singing in the web app. It stays off for Play,
+Speak and the plugin. Saving a voice keeps the switch and all four
+settings, including when the switch is off. Older files use the original
+source and 100% for all four dials.
+
+For the CLI, add this member to an existing notes file, merging the keys
+into its existing `source` if present.
+
+```json
+{ "source": { "tissue": 1, "upperMass": 1, "foldCoupling": 1, "foldDamping": 1, "restGap": 1 } }
+```
+
+[How the folds move and how to test them](tissue.md)
+
 ## Find a starting voice from vowels
 
 In the web app, choose a voice near the one you want and set its style.
@@ -152,6 +185,15 @@ the mean level in dB, smooths neighbouring upper harmonics and gives each
 vowel equal weight. Two passes try smaller steps along eight controls, with
 at most 33 renders per vowel. Large changes carry a penalty, separate from
 the displayed RMS gap. The current settings win ties.
+
+With **Tissue** on, the usual fit keeps all four Mechanics dials fixed.
+Select **Fit 4 tissue dials** for up to eight more trials per vowel.
+Try at least three different vowels before judging a change of material.
+The worker checks the measured cycles and radiated power every 20 ms.
+A slow or irregular attack gets a further 500 ms to find a steady
+200 ms interval within 6% of the reference pitch. The worker skips
+unsustained candidates and reports an error if the starting voice
+cannot sustain the reference.
 
 Many different builds can produce similar levels. On high notes the
 [widely spaced harmonics can miss a resonance](https://newt.phys.unsw.edu.au/~jw/reprints/Joliveauetal.pdf).
@@ -213,7 +255,7 @@ An unknown name in `"source"` is an error.
 
 ## What moves
 
-The score sets the pitch. Lung pressure makes small changes around it.
+With **Tissue** off, the score sets the pitch. Lung pressure makes small changes around it.
 The lower and upper margins of each fold move out of phase. The model
 also splits the opening along its length. The back opens first and closes
 last. The two halves move more nearly together when the singer presses.
