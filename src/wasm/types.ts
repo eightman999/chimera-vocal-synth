@@ -201,6 +201,8 @@ export interface VoiceSource {
   foldCoupling: number;
   foldDamping: number;
   restGap: number;
+  /** Tissue only. Opposite tension offsets 0..0.12, with reciprocal mass factors. */
+  foldAsymmetry: number;
 }
 
 export interface VoiceTelemetry {

@@ -9,6 +9,7 @@
  */
 import { schedulePiece, writeSteps, fromUtf8, utf8, setArtic, setBody, setSource, type EngineExports } from "../wasm/wire.ts";
 import { TELE_HEADER, TELE_LABELS, decodeTelemetry, telemetryLength } from "./telemetry.ts";
+import { FoldMotion, TELEMETRY_BLOCKS } from "./foldMotion.ts";
 import type { ToWorklet, FromWorklet, TelemetryMessage } from "./protocol.ts";
 import type { BodyMix, CreatureTelemetry, Gesture } from "../wasm/types.ts";
 
@@ -34,6 +35,7 @@ class ChimeraProcessor extends AudioWorkletProcessor {
   private readonly h: number;
   private failed = false;
   private telemetryOn = true;
+  private foldScope?: FoldMotion;
   private blocks = 0;
   private load = 0;
   private creature: CreatureInfo | null = null;
@@ -82,6 +84,7 @@ class ChimeraProcessor extends AudioWorkletProcessor {
   }
 
   private postReady(): void {
+    this.foldScope?.reset();
     const x = this.x, h = this.h;
     this.post({ type: "ready", sampleRate, body: this.body(), nPh: x.engine_n_ph(h), nOr: x.engine_n_or(h), creature: this.creature?.id ?? "human" });
   }
@@ -123,6 +126,10 @@ class ChimeraProcessor extends AudioWorkletProcessor {
         break;
       case "telemetry":
         this.telemetryOn = m.enabled;
+        this.foldScope?.reset();
+        break;
+      case "foldScope":
+        this.foldScope = m.enabled ? new FoldMotion() : undefined;
         break;
       case "schedule": {
         // planning happened on the main thread; the engine shifts the gestures onto its clock. A
@@ -199,6 +206,7 @@ class ChimeraProcessor extends AudioWorkletProcessor {
       else if (this.rest) this.feed();
       const p = this.x.engine_render(this.h, ch0.length);
       ch0.set(new Float32Array(this.mem, p, ch0.length));
+      if (this.foldScope && this.telemetryOn && !this.creature) this.foldScope.sample(this.x, this.h);
     } catch (err) {
       ch0.fill(0);
       this.fail(err);
@@ -207,7 +215,7 @@ class ChimeraProcessor extends AudioWorkletProcessor {
     const dt = Date.now() - t0;
     const budget = (ch0.length / sampleRate) * 1000;
     this.load += 0.05 * (dt / budget - this.load);
-    if (this.telemetryOn && !this.failed && ++this.blocks % 6 === 0) {
+    if (this.telemetryOn && !this.failed && ++this.blocks % TELEMETRY_BLOCKS === 0) {
       try {
         if (this.creature) this.post({ type: "ctelemetry", t: this.creatureTelemetry(this.creature), load: this.load });
         else this.post(this.humanTelemetry());
@@ -232,7 +240,7 @@ class ChimeraProcessor extends AudioWorkletProcessor {
     const p = x.engine_telemetry(h);
     const block = new Float64Array(this.mem, p, telemetryLength(new Float64Array(this.mem, p, TELE_HEADER)));
     const { t, nPh, nOr } = decodeTelemetry(block, new Uint8Array(this.mem, x.engine_tele_labels(h), TELE_LABELS));
-    return {
+    const message: TelemetryMessage = {
       type: "telemetry",
       t,
       load: this.load,
@@ -241,6 +249,8 @@ class ChimeraProcessor extends AudioWorkletProcessor {
       nOr,
       beatStep: x.engine_beat_step(h),
     };
+    if (this.foldScope) message.foldMotion = this.foldScope.packet();
+    return message;
   }
 
   /** A creature's telemetry block → the message the UI reads (names from the switch's info). */

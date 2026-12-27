@@ -119,6 +119,9 @@ pub struct VoiceSource {
     /// Resting membranous half-gap, 0.7..1.3 of the reference. Only with `tissue`.
     #[serde(default = "unit_material")]
     pub rest_gap: f64,
+    /// Left and right tension factors 1±a for 0..0.12. Zero mirrors the folds.
+    #[serde(default)]
+    pub fold_asymmetry: f64,
 }
 
 fn unit_material() -> f64 {
@@ -131,9 +134,9 @@ fn default_brightness() -> f64 {
 
 /// `pressure` 7.2 holds what the folds read in vowels, 7.1-7.2 cmH₂O, once the lungs' port stopped taking
 /// its 0.8 (hill-climb log, experiment 30).
-pub const DEFAULT_SOURCE: VoiceSource = VoiceSource { f0: 110.0, glide: 0.06, pressure: 7.2, breathiness: 0.15, tension: 0.5, fry: 0.0, roughness: 0.1, vibrato_depth: 0.0, vibrato_rate: 6.0, drift: 5.0, voiced: true, brightness: 0.25, lungs: 0.0, lung_support: 0.0, vibrato_pulse: 0.0, softness: 0.0, natural: 0.0, cheeks: 0.0, falsetto: 0.0, growl: 0.0, strain: 0.0, raw: 0.0, inhale: 0.0, onset: 0.0, chest: 0.0, tissue: 0.0, upper_mass: 1.0, fold_coupling: 1.0, fold_damping: 1.0, rest_gap: 1.0 };
+pub const DEFAULT_SOURCE: VoiceSource = VoiceSource { f0: 110.0, glide: 0.06, pressure: 7.2, breathiness: 0.15, tension: 0.5, fry: 0.0, roughness: 0.1, vibrato_depth: 0.0, vibrato_rate: 6.0, drift: 5.0, voiced: true, brightness: 0.25, lungs: 0.0, lung_support: 0.0, vibrato_pulse: 0.0, softness: 0.0, natural: 0.0, cheeks: 0.0, falsetto: 0.0, growl: 0.0, strain: 0.0, raw: 0.0, inhale: 0.0, onset: 0.0, chest: 0.0, tissue: 0.0, upper_mass: 1.0, fold_coupling: 1.0, fold_damping: 1.0, rest_gap: 1.0, fold_asymmetry: 0.0 };
 
-/// Default (and minimum) pitch glide time constant while a score controls pitch (s).
+/// Base time constant for scored glides (s), before a natural singer anticipates a change.
 pub const SCORE_GLIDE: f64 = 0.03;
 
 /// Vocal effort from the lung pressure (cmH₂O). The folds read 0.8 less than the lungs while the
@@ -207,11 +210,13 @@ pub struct SourcePatch {
     pub fold_damping: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub rest_gap: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fold_asymmetry: Option<f64>,
 }
 
 impl SourcePatch {
     /// Changes nothing (the `Default`, as a constant).
-    pub const NONE: SourcePatch = SourcePatch { f0: None, glide: None, pressure: None, breathiness: None, tension: None, fry: None, roughness: None, vibrato_depth: None, vibrato_rate: None, drift: None, voiced: None, brightness: None, lungs: None, lung_support: None, vibrato_pulse: None, softness: None, natural: None, cheeks: None, falsetto: None, growl: None, strain: None, raw: None, inhale: None, onset: None, chest: None, tissue: None, upper_mass: None, fold_coupling: None, fold_damping: None, rest_gap: None };
+    pub const NONE: SourcePatch = SourcePatch { f0: None, glide: None, pressure: None, breathiness: None, tension: None, fry: None, roughness: None, vibrato_depth: None, vibrato_rate: None, drift: None, voiced: None, brightness: None, lungs: None, lung_support: None, vibrato_pulse: None, softness: None, natural: None, cheeks: None, falsetto: None, growl: None, strain: None, raw: None, inhale: None, onset: None, chest: None, tissue: None, upper_mass: None, fold_coupling: None, fold_damping: None, rest_gap: None, fold_asymmetry: None };
 
     pub fn f0(f0: f64) -> Self {
         SourcePatch { f0: Some(f0), ..Default::default() }
@@ -221,13 +226,13 @@ impl SourcePatch {
         macro_rules! set {
             ($($f:ident),*) => { $( if let Some(x) = self.$f { s.$f = x; } )* };
         }
-        set!(f0, glide, pressure, breathiness, tension, fry, roughness, vibrato_depth, vibrato_rate, drift, voiced, brightness, lungs, lung_support, vibrato_pulse, softness, natural, cheeks, falsetto, growl, strain, raw, inhale, onset, chest, tissue, upper_mass, fold_coupling, fold_damping, rest_gap);
+        set!(f0, glide, pressure, breathiness, tension, fry, roughness, vibrato_depth, vibrato_rate, drift, voiced, brightness, lungs, lung_support, vibrato_pulse, softness, natural, cheeks, falsetto, growl, strain, raw, inhale, onset, chest, tissue, upper_mass, fold_coupling, fold_damping, rest_gap, fold_asymmetry);
     }
     pub fn merge(&mut self, o: &SourcePatch) {
         macro_rules! set {
             ($($f:ident),*) => { $( if o.$f.is_some() { self.$f = o.$f; } )* };
         }
-        set!(f0, glide, pressure, breathiness, tension, fry, roughness, vibrato_depth, vibrato_rate, drift, voiced, brightness, lungs, lung_support, vibrato_pulse, softness, natural, cheeks, falsetto, growl, strain, raw, inhale, onset, chest, tissue, upper_mass, fold_coupling, fold_damping, rest_gap);
+        set!(f0, glide, pressure, breathiness, tension, fry, roughness, vibrato_depth, vibrato_rate, drift, voiced, brightness, lungs, lung_support, vibrato_pulse, softness, natural, cheeks, falsetto, growl, strain, raw, inhale, onset, chest, tissue, upper_mass, fold_coupling, fold_damping, rest_gap, fold_asymmetry);
     }
     pub fn from_source(s: &VoiceSource) -> Self {
         SourcePatch {
@@ -261,6 +266,7 @@ impl SourcePatch {
             fold_coupling: Some(s.fold_coupling),
             fold_damping: Some(s.fold_damping),
             rest_gap: Some(s.rest_gap),
+            fold_asymmetry: Some(s.fold_asymmetry),
         }
     }
 }
@@ -733,7 +739,8 @@ impl HumanVoice {
         // any performer controls, including in the other source mode.
         let material_only = next == VoiceSource {
             upper_mass: next.upper_mass, fold_coupling: next.fold_coupling,
-            fold_damping: next.fold_damping, rest_gap: next.rest_gap, ..self.source
+            fold_damping: next.fold_damping, rest_gap: next.rest_gap,
+            fold_asymmetry: next.fold_asymmetry, ..self.source
         };
         self.source = next;
         if material_only {
@@ -771,6 +778,7 @@ impl HumanVoice {
             coupling: clamp(s.fold_coupling, 0.8, 1.2),
             damping: clamp(s.fold_damping, 0.8, 1.2),
             gap: clamp(s.rest_gap, 0.7, 1.3),
+            asymmetry: clamp(s.fold_asymmetry, 0.0, 0.12),
         };
         self.glottis.set_tissue(s.tissue >= 0.5, body.fold_length, body.scale, material);
     }
@@ -1168,7 +1176,7 @@ impl HumanVoice {
             }
             self.glottis.params.register = self.register;
         }
-        // pitch glide: scored note pitch uses score_glide (floored at 30 ms) while unscored pitch
+        // pitch glide: scored notes start with a time constant of at least 30 ms. Unscored pitch
         // follows source.glide; pitch bend uses bend_glide if set, else 30 ms when scored and
         // source.glide otherwise
         let g = if self.score_f0.is_some() { js_max(SCORE_GLIDE, self.score_glide) } else { js_max(0.002, self.source.glide) };
@@ -1179,6 +1187,17 @@ impl HumanVoice {
         let g = if nat > 0.0 && self.score_f0.is_some() && g == SCORE_GLIDE {
             let silent = 1.0 - smoothstep(0.0, 0.2, js_max(self.gate.abs(), self.glottis.voicing));
             g * (1.0 - 0.75 * nat * silent)
+        } else {
+            g
+        };
+        // The elastic folds take time to respond to a change in tension.
+        // A singer can start relaxing them faster on a descent than
+        // tightening them on a rise. Leave small corrections, note entry
+        // and any requested longer portamento alone.
+        let g = if self.source.tissue >= 0.5 && nat > 0.0 && self.score_f0.is_some() && self.score_glide <= SCORE_GLIDE {
+            let change = f0_target / self.f0 - 1.0;
+            let response = if change > 0.0 { 0.125 } else { 0.26 };
+            g * (1.0 - response * nat * self.glottis.voicing * smoothstep(0.008, 0.057, change.abs()))
         } else {
             g
         };

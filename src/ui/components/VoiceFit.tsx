@@ -2,7 +2,7 @@ import { useLayoutEffect, useRef, useState } from "react";
 import { fitVoice } from "../../song/fitClient.ts";
 import { kanaVowels, type VoiceBasis, type VoiceFit, type Vowel } from "../../song/voiceFit.ts";
 import { hasKana, VOICE_TYPES } from "../../wasm/engine.ts";
-import { MECHANICS, readVoiceSettings, voiceSettings, type VoiceSettings } from "../voiceSettings.ts";
+import { FIT_MECHANICS, fittedMechanics, readVoiceSettings, voiceSettings, type VoiceSettings } from "../voiceSettings.ts";
 import { useSing } from "../singing.ts";
 import { useStore } from "../store.ts";
 import { Chip } from "./Screen.tsx";
@@ -16,7 +16,7 @@ const labels = {
   sinuses: "Sinuses", thickness: "Thickness", tube: "Tube", fossa: "Fossa", take: "Take",
   low: "Lowest", high: "Highest", pressure: "Breath", tension: "Pressed", breathiness: "Breathy",
   brightness: "Bright", roughness: "Rough", fry: "Fry", cheeks: "Cheeks", growl: "Growl",
-  upperMass: "Upper mass", foldCoupling: "Coupling", foldDamping: "Damping", restGap: "Rest gap",
+  upperMass: "Upper mass", foldCoupling: "Coupling", foldDamping: "Damping", restGap: "Rest gap", foldAsymmetry: "Asymmetry",
   falsetto: "Falsetto", strain: "Strain", raw: "Raw", inhale: "Inhale", onset: "Onset", chest: "Chest", tissue: "Tissue",
 };
 type Dial = keyof typeof labels;
@@ -59,18 +59,18 @@ function Suggestion({ start, next, fit, retry }: Preview & { retry: () => void }
   const apply = () => {
     const s = useStore.getState();
     const { body, source, strain, raw, inhale, voice } = applied ? original : next;
-    const { chest, onset, tissue, upperMass, foldCoupling, foldDamping, restGap, ...tone } = source;
+    const { chest, onset, tissue, upperMass, foldCoupling, foldDamping, restGap, foldAsymmetry, ...tone } = source;
     // setBody resets Play's pitch. Never import it from the file or the vowels.
     s.setBody(applied ? start.body : body);
     s.setSource({ ...tone, f0: start.source.f0 });
-    if (fit && MECHANICS.some(({ key }) => fit.dials.source[key] !== undefined)) {
-      useSing.setState({ mechanics: { upperMass, foldCoupling, foldDamping, restGap } });
+    if (fit && FIT_MECHANICS.some(({ key }) => fit.dials.source[key] !== undefined)) {
+      useSing.setState(({ mechanics }) => ({ mechanics: fittedMechanics(mechanics, source) }));
     }
     if (!fit) {
       // Recall the base type for Speak without reapplying the preset over
       // the imported dials or changing the current singing style.
       useStore.setState({ voiceType: voice ?? "" });
-      useSing.setState({ chest, onset, tissue, mechanics: { upperMass, foldCoupling, foldDamping, restGap }, strain, raw, inhale });
+      useSing.setState({ chest, onset, tissue, mechanics: { upperMass, foldCoupling, foldDamping, restGap, foldAsymmetry }, strain, raw, inhale });
     }
     setApplied(!applied);
   };
@@ -186,7 +186,7 @@ export function VoiceFitPanel() {
           <Chip on={kana} onClick={() => setKana(!kana)}>Japanese vowels</Chip>
           {tissue && <Chip on={fitTissue} onClick={() => setFitTissue(!fitTissue)}>Fit 4 tissue dials</Chip>}
         </div>
-        {tissue && <p>Fitting the four tissue dials adds up to eight trials per vowel. It matches tone and cannot measure a singer’s anatomy.</p>}
+        {tissue && <p>Fit keeps asymmetry fixed and adds up to eight trials per vowel for the other four tissue dials. It matches tone and cannot measure a singer’s anatomy.</p>}
         {vowels.map((v) => (
           <form key={v} className="fit-file" onReset={(e) => {
             choose(v);

@@ -6,9 +6,10 @@
   "ops": [
     {"at": 0, "op": "source", "values": {"f0": 220, "natural": 1, "pressure": 8.5, "tissue": 1, "upperMass": 1.12, "foldCoupling": 0.89, "foldDamping": 1.08, "restGap": 0.83}},
     {"at": 0, "op": "gate", "level": 1},
-    {"at": 7121, "op": "source", "values": {"f0": 349, "pressure": 11, "restGap": 1.15}},
+    {"at": 7121, "op": "source", "values": {"f0": 349, "pressure": 11, "restGap": 1.15, "foldAsymmetry": 0.08}},
     {"at": 15997, "op": "source", "values": {"tissue": 0}},
-    {"at": 19749, "op": "source", "values": {"tissue": 1, "foldDamping": 0.93}},
+    {"at": 19749, "op": "source", "values": {"tissue": 1, "foldDamping": 0.93, "foldAsymmetry": 0.12}},
+    {"at": 25009, "op": "source", "values": {"foldAsymmetry": 0}},
     {"at": 28182, "op": "gate", "level": 0}
   ]
 }

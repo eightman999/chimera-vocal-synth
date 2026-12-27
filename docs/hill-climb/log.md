@@ -3797,3 +3797,27 @@ on isolated voices but more on the original backing levels. This is a
 diagnostic on the material used for development. No listening panel or
 official batch result is implied. The comparison judges are unchanged.
 With the new source disabled the pre-experiment golden files are identical.
+
+### Unequal tension and connected vowels, unscored
+
+Changing left and right tension together in opposite directions changes
+the two trajectories even at fixed pressure. To test whether a small
+imbalance moved the upper harmonics closer to recorded singing, we
+matched changes of note by register, interval and duration to straight
+scales in [VocalSet](https://zenodo.org/records/1203819) (Wilkins,
+Seetharaman, Wahl and Pardo, 2018). We kept the same reference for each
+boundary across conditions. Across 225 matched boundaries and 14 singers,
+median absolute error in 4–8 kHz energy left after subtracting the
+eight-cycle mean fell from 3.76 to 3.63 dB at ±3% and 2.85 dB at ±12%.
+Error in relative high-band level rose from 5.06 to 5.21 and 6.01 dB.
+We retained symmetry by default. The balance dial is manual.
+
+The default connected-note glide is shorter for large changes with the
+mechanical source and Natural on. On 396 adjacent 180 ms notes, median
+absolute pitch error fell from 12.31 to 11.41 cents and the 95th
+percentile from 47.51 to 34.98. At 340 ms the latter changed from
+30.80 to 30.93 cents. Four local sessions using ±2–4% tension differences
+gave 465 kana edits in the isolated vocals and 796 in the original mix,
+compared with 463 and 806 in the first mechanical take. Those sessions
+include changes in posture and articulation. They cannot isolate the
+effect of tension. No official batch or listener score was obtained.

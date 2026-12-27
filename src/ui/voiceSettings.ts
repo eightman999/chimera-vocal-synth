@@ -3,16 +3,25 @@
 import type { BodyMix, VoiceSource } from "../wasm/types.ts";
 import { buildOf, TYPE_KEYS } from "./body.ts";
 
-export const MECHANICS = [
+export const FIT_MECHANICS = [
   { key: "upperMass", label: "Mass", min: 0.8, max: 1.2, help: "Mass of the upper edge of the vocal folds." },
   { key: "foldCoupling", label: "Coupling", min: 0.8, max: 1.2, help: "Spring stiffness between the upper and lower edges." },
   { key: "foldDamping", label: "Damping", min: 0.8, max: 1.2, help: "Viscous damping of the vibrating tissue." },
   { key: "restGap", label: "Rest gap", min: 0.7, max: 1.3, help: "Opening between the vocal folds at rest." },
 ] as const;
+export const MECHANICS = [
+  ...FIT_MECHANICS,
+  { key: "foldAsymmetry", label: "Asymmetry", min: 0, max: 0.12, help: "Tension shifts in opposite directions by 0–12% per fold. Mass scales inversely. Zero keeps both sides equal." },
+] as const;
 export type FoldMechanics = Pick<VoiceSource, typeof MECHANICS[number]["key"]>;
-export const DEFAULT_MECHANICS: FoldMechanics = { upperMass: 1, foldCoupling: 1, foldDamping: 1, restGap: 1 };
+export const DEFAULT_MECHANICS: FoldMechanics = { upperMass: 1, foldCoupling: 1, foldDamping: 1, restGap: 1, foldAsymmetry: 0 };
 
-/** A missing multiplier in an older file keeps the neutral model. Only local
+/** Applying or undoing a vowel fit leaves the manual left/right offset alone. */
+export function fittedMechanics(current: FoldMechanics, source: FoldMechanics): FoldMechanics {
+  return { ...foldMechanics(source), foldAsymmetry: current.foldAsymmetry };
+}
+
+/** A missing dial in an older file keeps the neutral model. Only local
  * session recovery tolerates a broken value, never an imported voice. */
 export function foldMechanics(source: unknown, recover = false): FoldMechanics {
   const out = { ...DEFAULT_MECHANICS };

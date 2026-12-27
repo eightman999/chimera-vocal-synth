@@ -149,7 +149,7 @@ consumption or sums (noise sources, gestures). It retunes nothing. The checks:
     up to 4 096 frames, a command scratch area, and the telemetry block. JS re-creates its
     typed-array views whenever `memory.buffer` has changed, and copies telemetry before the
     next call.
-  - Gestures cross as fixed 296-byte little-endian records, layout version 10. The definitions
+  - Gestures cross as fixed 296-byte little-endian records, layout version 11. The definitions
     in `crates/chimera-wasm/src/lib.rs` and `src/wasm/wire.ts` agree on the following fields.
     - Eight `f64`s for t0, t1, rampIn, rampOut, strength, speed, releaseHold and tag
     - 24 `f64` targets in `ControlKey` order
@@ -160,17 +160,26 @@ consumption or sums (noise sources, gestures). It retunes nothing. The checks:
     Version 9 appends `thickness`, `tube`, `fossa` and `take` to `engine_set_body`
     and puts `onset` and `chest` at source indices 22 and 23. Version 10 appends
     `tissue`, `upperMass`, `foldCoupling`, `foldDamping` and `restGap` in the
-    source scratch area at 24–28. Both versions keep the gesture size unchanged.
+    source scratch area at 24–28. Version 11 appends `foldAsymmetry` at 29.
+    These versions all keep the gesture size unchanged.
   - The optional [self-oscillating source](tissue.md) exposes two wrapping `u32`
     counters. `engine_tissue_steps` counts mechanical integration steps including
     unvoiced intervals. `engine_tissue_cycles` counts detected periods of the inferior
     edge. Compare the differences within the same voice, treating them as unsigned.
     Rebuilding the voice starts fresh counters. Switching sources preserves the totals.
-    `engine_tissue_motion` returns eight `f64` values, in inferior/superior pairs for
-    displacement (cm), half-gap at mid-length (cm), velocity (cm/s) and air force
-    (dyn). The gap is signed. Compression is negative. The values are in the reference
+    `engine_tissue_motion` returns twelve `f64` values. Each pair gives the inferior
+    edge first. Pairs 1–4 are mean displacement (cm), half-gap at mid-length (cm),
+    mean velocity (cm/s) and air force per fold (dyn). Pairs 5–6 are displacement
+    and velocity offsets, each (left − right) / 2. Add to the mean for the left
+    edge or subtract for the right. The gap is signed, with negative values for
+    compression. The values are in the reference
     fold's coordinates. Copy the returned buffer before another call. Reading the
     snapshot never advances the simulation or requests ordinary telemetry.
+    While the Balance page is open the worklet reads one snapshot after
+    each render quantum. The optional `foldMotion` field on the ordinary
+    message holds six groups of four floats in reference mm, lower left,
+    lower right, upper left, upper right. The two axes of each plot refer
+    to the same instant. Changing the body discards a partial group.
   - The worklet scope has no `TextEncoder`/`TextDecoder`, so a tiny UTF-8 helper handles
     labels and ids.
 - **Main thread.** Rich, non-real-time calls are JSON in and out through `serde_json`:

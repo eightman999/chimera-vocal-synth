@@ -104,7 +104,8 @@ vary **Breath**. The two margins of the folds move under the air load.
 The pitch command changes the mechanical time scale, and the next pulse
 has to come from the movement itself. At low pressure the folds can stop.
 If a note only breathes, start at 8–9 cm H₂O, reduce **Breathy** and set
-the four **Mechanics** dials back to 100%. Then change one at a time.
+the four **Mechanics** dials back to 100%. Set **Balance → Asymmetry**
+to 0%. Then change one setting at a time.
 
 | Dial | Range | What changes in the simulation |
 | --- | --- | --- |
@@ -112,20 +113,36 @@ the four **Mechanics** dials back to 100%. Then change one at a time.
 | Coupling | 80–120% | The spring between the two edges |
 | Damping | 80–120% | The viscous loss in both edges |
 | Rest gap | 70–130% | The opening of the vibrating part before air moves it |
+| Asymmetry | 0–12% | Opposing shifts in left and right tension, with reciprocal mass changes |
+
+For example, 3% gives the two sides spring strengths of 103% and 97%.
+They share a single air column and collide with one another. A difference
+of a few percent can change the sound of the attack. Try this on a soft
+vowel, then on a louder one. Large differences can make quiet notes harder
+to start or sustain.
+
+Hold a key on **Balance**. Each dot pairs simultaneous displacements,
+with the left fold on the horizontal axis and the right on the vertical.
+**Lower** and **Upper** share a scale in the model's reference millimetres.
+The dots lie on the diagonal for equal motion and can fan out or form a
+loop as the two sides move differently. They cover the last 320 ms at
+most. The display samples once per audio block, so it cannot show every
+cycle or measure the vibration rate.
 
 You can play the same notes, lyrics, vibrato, onsets and ornaments with
 either source. A mechanical attack may arrive later, and changes in
 pressure and mouth shape can pull a note away from the requested pitch.
 **Tissue** applies to singing in the web app. It stays off for Play,
-Speak and the plugin. Saving a voice keeps the switch and all four
-settings, including when the switch is off. Older files use the original
-source and 100% for all four dials.
+Speak and the plugin. Saving a voice keeps the switch, four **Mechanics**
+settings and **Asymmetry**, even with the switch off. Missing settings in
+old voices default to the original source, 100% for the multipliers and
+0% for asymmetry.
 
 For the CLI, add this member to an existing notes file, merging the keys
 into its existing `source` if present.
 
 ```json
-{ "source": { "tissue": 1, "upperMass": 1, "foldCoupling": 1, "foldDamping": 1, "restGap": 1 } }
+{ "source": { "tissue": 1, "upperMass": 1, "foldCoupling": 1, "foldDamping": 1, "restGap": 1, "foldAsymmetry": 0.03 } }
 ```
 
 [How the folds move and how to test them](tissue.md)
@@ -187,6 +204,8 @@ at most 33 renders per vowel. Large changes carry a penalty, separate from
 the displayed RMS gap. The current settings win ties.
 
 With **Tissue** on, the usual fit keeps all four Mechanics dials fixed.
+Both fitting modes preserve the manual **Asymmetry** setting. A steady
+vowel recording alone does not identify the relative tension of the folds.
 Select **Fit 4 tissue dials** for up to eight more trials per vowel.
 Try at least three different vowels before judging a change of material.
 The worker checks the measured cycles and radiated power every 20 ms.

@@ -5,8 +5,9 @@
 [Airway tests](../crates/chimera/tests/self_oscillation.rs)
 
 The Tissue switch selects a lumped mechanical source. Each fold has an
-inferior and a superior moving edge. Left and right are mirror images,
-so two degrees of freedom suffice. The airway reads the aperture and
+inferior and a superior moving edge. With equal tension the two sides
+mirror one another and only two degrees of freedom need solving. Unequal
+tension activates all four. The airway reads the aperture and
 returns the pressures on both sides of the glottis at every acoustic
 step. No synthesised pulse, oscillator phase, audio sample or recorded
 spectrum supplies the oscillation.
@@ -46,19 +47,50 @@ The contact stiffness starts at three times the local spring constant.
    A slowly equilibrating backing pressure, half-area projection,
    near-closure regularisation and the 35 cm H₂O bounds are model choices.
 4. Find the constriction of a slightly curved surface between the two
-   edge openings. Add a separately controlled posterior leak. This area
+   edge openings. A thick, pressed edge tends toward a flatter profile
+   in chest voice. The maximum bulge varies from 4% down to 1.3% of the
+   mean width. These are tuning choices inspired by the role of
+   [vertical thickness in closure](https://escholarship.org/content/qt55g9c5p9/qt55g9c5p9.pdf).
+   Add a separately controlled posterior leak. This area
    feeds the existing airway port. Its momentum, wall and viscous losses
    and turbulence determine the flow. The tissue calculation supplies
    no second flow. A small area can let breath through even with the
    middle of the folds in contact.
+
+## Left and right motion
+
+For a balance setting a in [0, 0.12], take Q = 1 + a on the left and
+1 − a on the right. Scale each fold's two restoring springs and the
+coupling between its margins by Q. Divide each moving mass by Q. This
+follows the mass and stiffness parametrisation in
+[Döllinger et al. (2001)](https://www.isca-archive.org/maveba_2001/dollinger01_maveba.pdf).
+In this implementation the collision force is shared equally, using the
+mean displacement to calculate the half-gap. The opposing contact forces
+are identical in the two outward coordinates. Each side experiences
+additional internal damping where it is in contact.
+
+The solver stores the mean and half-difference at each margin. The mean
+sets the opening, the air load and the cycle measurements. The offsets
+describe motion the opening alone cannot reveal. The
+[motion snapshot](rust-engine.md) exposes both. After the balance dial
+returns to zero, the model relaxes the tension difference and drops the
+offsets when the mismatch falls below 10⁻¹⁰. The mean motion continues.
+Comparing recordings alone cannot determine an individual's asymmetry.
+[Mehta et al. (2011)](https://pubmed.ncbi.nlm.nih.gov/22225054/) found
+no correlation between their asymmetry measures and spectral tilt in
+the participants.
 
 ## Sustaining a sung note
 
 The note, vibrato, register and effort drive posture and the mechanical
 time scale. A reference pair at 8 cm H₂O runs at about 148.55 Hz.
 A feedback controller compares a measured period with the requested
-pitch integrated over that period. It trims the speed ratio by a factor
-bounded to 0.55–1.28. Timing jitter and loss variations are updated at
+pitch integrated over that period. Its feedback factor is bounded to
+0.55–1.28. A separate factor of 1 + 4.2 a², estimated from free-running
+rates at fixed pressure, applies both before the first measured period
+and throughout the note. Natural singing can also narrow the resting gap on
+relaxed, lightly driven notes by up to 10 a². Neither action supplies
+a periodic force. Timing jitter and loss variations are updated at
 measured cycle boundaries. With Tissue on, the ordinary phase-driven
 source is bypassed. A change of source slews the aperture for 4 ms.
 
@@ -75,7 +107,10 @@ With Natural engaged, the singer coordinates attack, adductor recruitment,
 breath support and release with those folds. Close and mid Japanese vowels
 keep different tongue and lip targets when the jaw opens up high. The
 short alveolar tap keeps its full strike with less force on both ramps.
-These are performer choices. They keep the score's note and syllable times.
+During a voiced step, the default tension glide shortens by up to
+12.5% on a rise and 26% on a descent. The effect fades on small changes
+and leaves explicit glides longer than 30 ms alone. These performer
+choices keep the score's note and syllable times.
 
 ## What the tests establish
 
@@ -87,6 +122,7 @@ cargo test -p chimera --test self_oscillation --test mechanical_singing
 cargo test -p chimera --test live_source --test singer_alloc
 cargo test -p chimera --test engine the_voice_holds
 cargo run --release -p chimera --example bench -- --tissue
+cargo run --release -p chimera --example bench -- --asymmetric
 ```
 
 The fixed-load test calls the two-mass step directly, with no pitch
@@ -99,9 +135,15 @@ within 0.2% of the input work in that run. Removing the pressure lets the
 motion decay. Reapplying it starts the motion again. The suite compares
 64, 88.2, 96 and 192 kHz with a 384 kHz reference.
 
+At ±8% tension the same test gives about 144.71 Hz. Mirroring the
+tensions swaps the trajectories while leaving the entire opening trace
+unchanged. With the air off, even opposite initial velocities with zero
+mean die away. The energy check includes both sides, including the work
+of their common contact spring.
+
 The full singer adds the subglottal and supraglottal tracts, time-varying
 muscle commands and pitch control. The fixed-load energy balance is **not**
-a conservation test for that entire active system. This is a reduced
-symmetric model. It does not resolve left-right asymmetry, three-dimensional
-tissue strain, individual muscle anatomy or a full unsteady jet. Fitting
+a conservation test for that entire active system. The model shares the
+air load across the glottis. It does not resolve three-dimensional tissue
+strain, individual muscle anatomy or a full unsteady jet. Fitting
 harmonics from vowels cannot uniquely infer a person's anatomy.

@@ -66,6 +66,7 @@ export class AudioEngine {
   private statusListeners = new Set<() => void>();
   private rebuiltListeners = new Set<() => void>();
   private listeners = new Set<Listener>();
+  private foldScopes = 0;
   private pendingArtic: Partial<HumanArtic> | null = null;
   private pendingTipFree: boolean | undefined;
   private pendingSource: Partial<VoiceSource> | null = null;
@@ -284,6 +285,7 @@ export class AudioEngine {
       this.lastPlan = m;
       for (const l of this.plannedListeners) l(m);
     } else if (m.type === "ready") {
+      if (this.foldScopes) this.send({ type: "foldScope", enabled: true });
       for (const l of this.readyListeners) l();
     } else if (m.type === "error") {
       this.error = m.message;
@@ -294,6 +296,16 @@ export class AudioEngine {
   onTelemetry(l: Listener): () => void {
     this.listeners.add(l);
     return () => this.listeners.delete(l);
+  }
+
+  /** The worklet may be started or replaced while the display is visible. */
+  onFoldMotion(l: Listener): () => void {
+    const off = this.onTelemetry(l);
+    if (++this.foldScopes === 1) this.send({ type: "foldScope", enabled: true });
+    return () => {
+      off();
+      if (--this.foldScopes === 0) this.send({ type: "foldScope", enabled: false });
+    };
   }
 
   onPlanned(l: (p: PlannedMessage) => void): () => void {

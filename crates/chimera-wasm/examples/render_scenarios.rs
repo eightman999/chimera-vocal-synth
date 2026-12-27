@@ -70,7 +70,7 @@ unsafe fn apply(h: *mut Handle, o: &Value) {
             }
             "source" => {
                 vals.fill(f64::NAN);
-                let names = ["f0", "glide", "pressure", "breathiness", "tension", "fry", "roughness", "vibratoDepth", "vibratoRate", "drift", "voiced", "brightness", "lungs", "lungSupport", "vibratoPulse", "natural", "cheeks", "falsetto", "growl", "strain", "raw", "inhale", "onset", "chest", "tissue", "upperMass", "foldCoupling", "foldDamping", "restGap"];
+                let names = ["f0", "glide", "pressure", "breathiness", "tension", "fry", "roughness", "vibratoDepth", "vibratoRate", "drift", "voiced", "brightness", "lungs", "lungSupport", "vibratoPulse", "natural", "cheeks", "falsetto", "growl", "strain", "raw", "inhale", "onset", "chest", "tissue", "upperMass", "foldCoupling", "foldDamping", "restGap", "foldAsymmetry"];
                 for (k, v) in o["values"].as_object().unwrap() {
                     let i = names.iter().position(|n| n == k).unwrap();
                     vals[i] = v.as_f64().unwrap_or_else(|| if v.as_bool().unwrap() { 1.0 } else { 0.0 });

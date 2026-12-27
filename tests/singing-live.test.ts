@@ -692,8 +692,8 @@ describe("settings that belong to one tab stay in it", () => {
     const sing = useSing.getState;
     const before = sing();
     try {
-      const neutral = { upperMass: 1, foldCoupling: 1, foldDamping: 1, restGap: 1 };
-      const custom = { upperMass: 0.84, foldCoupling: 1.17, foldDamping: 1.04, restGap: 1.29 };
+      const neutral = { upperMass: 1, foldCoupling: 1, foldDamping: 1, restGap: 1, foldAsymmetry: 0 };
+      const custom = { upperMass: 0.84, foldCoupling: 1.17, foldDamping: 1.04, restGap: 1.29, foldAsymmetry: 0.09 };
       expect(useSing.getInitialState().tissue).toBe(0);
       expect(useSing.getInitialState().mechanics).toEqual(neutral);
       st().setMode("sing");

@@ -599,14 +599,14 @@ fn render_tracked(v: &mut HumanVoice, out: &mut [f32], artic: bool, tele: bool) 
 }
 
 /// Legacy scores leave the source as it is. Complete saved voices reset
-/// missing controls, including all four material multipliers.
+/// missing controls, including the fold multipliers and asymmetry.
 fn check_folds(source: &serde_json::Value) -> Result<(), String> {
     if let Some(v) = source.get("tissue") {
         if !matches!(v.as_f64(), Some(0.0 | 1.0)) {
             return Err("source.tissue must be 0 or 1".to_owned());
         }
     }
-    for (key, min, max) in [("upperMass", 0.8, 1.2), ("foldCoupling", 0.8, 1.2), ("foldDamping", 0.8, 1.2), ("restGap", 0.7, 1.3)] {
+    for (key, min, max) in [("upperMass", 0.8, 1.2), ("foldCoupling", 0.8, 1.2), ("foldDamping", 0.8, 1.2), ("restGap", 0.7, 1.3), ("foldAsymmetry", 0.0, 0.12)] {
         if source.get(key).is_some_and(|v| !v.as_f64().is_some_and(|x| (min..=max).contains(&x))) {
             return Err(format!("source.{key} must be in {min}..={max}"));
         }
@@ -691,6 +691,7 @@ fn saved_voice(text: &str) -> Result<(BodyMix, SourcePatch), String> {
         fold_coupling: Some(s["foldCoupling"].as_f64().unwrap_or(1.0)),
         fold_damping: Some(s["foldDamping"].as_f64().unwrap_or(1.0)),
         rest_gap: Some(s["restGap"].as_f64().unwrap_or(1.0)),
+        fold_asymmetry: Some(s["foldAsymmetry"].as_f64().unwrap_or(0.0)),
         strain: Some(field(&j, "strain", 0.0, 1.0)?),
         raw: Some(field(&j, "raw", 0.0, 1.0)?),
         inhale: Some(field(&j, "inhale", 0.0, 1.0)?),
@@ -1307,16 +1308,19 @@ mod tests {
         let legacy = include_str!("../tests/voice-settings.json");
         let (_, old) = saved_voice(legacy).unwrap();
         assert_eq!(old.tissue, Some(0.0));
+        assert_eq!(old.fold_asymmetry, Some(0.0));
         assert_eq!([old.upper_mass, old.fold_coupling, old.fold_damping, old.rest_gap], [Some(1.0); 4]);
         let mut voice: Value = serde_json::from_str(legacy).unwrap();
-        let src = json!({"tissue":1,"upperMass":1.2,"foldCoupling":0.8,"foldDamping":1.12,"restGap":0.7});
+        let src = json!({"tissue":1,"upperMass":1.2,"foldCoupling":0.8,"foldDamping":1.12,"restGap":0.7,"foldAsymmetry":0.07});
         let part = source_patch(Some(&src)).unwrap();
         voice["source"].as_object_mut().unwrap().extend(src.as_object().unwrap().clone());
         let (_, saved) = saved_voice(&voice.to_string()).unwrap();
+        assert_eq!((part.fold_asymmetry, saved.fold_asymmetry), (Some(0.07), Some(0.07)));
         assert_eq!((part.tissue, part.upper_mass, part.fold_coupling, part.fold_damping, part.rest_gap),
                    (saved.tissue, saved.upper_mass, saved.fold_coupling, saved.fold_damping, saved.rest_gap));
         for (key, bad) in [("tissue", json!(0.5)), ("tissue", json!(false)), ("upperMass", Value::Null),
-            ("foldCoupling", json!("1.0")), ("foldDamping", json!(1.21)), ("restGap", json!(0.69))] {
+            ("foldCoupling", json!("1.0")), ("foldDamping", json!(1.21)), ("restGap", json!(0.69)),
+            ("foldAsymmetry", json!(-0.01)), ("foldAsymmetry", json!(0.121))] {
             let mut invalid = voice.clone();
             invalid["source"][key] = bad;
             assert!(source_patch(Some(&invalid["source"])).unwrap_err().contains(key));

@@ -8,6 +8,7 @@ import { useStore } from "../store.ts";
 import { Menu } from "./Controls.tsx";
 import { Chip, Screen } from "./Screen.tsx";
 import { EncoderPages, type EncoderPage } from "./Encoder.tsx";
+import { FoldScope } from "./FoldScope.tsx";
 
 const NOTE = ["C", "C♯", "D", "D♯", "E", "F", "F♯", "G", "G♯", "A", "A♯", "B"];
 export const noteName = (f: number) => {
@@ -87,13 +88,15 @@ function PersonControls() {
     },
   ];
   if (singing && tissue) {
-    pages.push({
-      name: "Mechanics",
-      encoders: MECHANICS.map(({ key, ...dial }) => ({
-        ...dial, value: mechanics[key], step: 0.01, format: pct,
-        onChange: (v) => setMechanic(key, Math.round(v * 100) / 100),
-      })),
-    });
+    // Four physical slots per page. Keep the manually set left/right offset separate.
+    const dials = MECHANICS.map(({ key, ...dial }) => ({
+      ...dial, value: mechanics[key], step: 0.01, format: pct,
+      onChange: (v: number) => setMechanic(key, Math.round(v * 100) / 100),
+    }));
+    pages.push(
+      { name: "Mechanics", encoders: dials.slice(0, 4) },
+      { name: "Balance", encoders: dials.slice(4), readout: <FoldScope /> },
+    );
   }
   return <EncoderPages label="Person" pages={pages} />;
 }

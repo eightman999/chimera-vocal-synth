@@ -159,6 +159,7 @@ test("opt-in tissue refinement adds at most eight trials, keeps the normal fit a
   expect(extra.pitches).toEqual(normal.pitches);
   expect(extra.dials.body).toEqual(normal.dials.body);
   expect(extra.dials.source).toMatchObject(normal.dials.source);
+  expect(extra.dials.source).not.toHaveProperty("foldAsymmetry");
   expect(Object.keys(normal.dials.source)).toHaveLength(3);
   expect(extra.after).toBeLessThan(normal.after);
   expect(Object.keys(extra.dials.source).length).toBeGreaterThan(3);

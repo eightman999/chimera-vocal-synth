@@ -96,6 +96,7 @@ fn toggling_and_streaming_the_same_controls_are_block_independent() {
                 pressure: Some(9.0),
                 upper_mass: Some(0.92),
                 fold_coupling: Some(1.07),
+                fold_asymmetry: Some(0.06),
                 ..SourcePatch::NONE
             };
             e.set_source(&patch);
@@ -140,6 +141,7 @@ fn each_material_dial_changes_the_folds_only_when_enabled() {
         SourcePatch { fold_coupling: Some(0.9), ..SourcePatch::NONE },
         SourcePatch { fold_damping: Some(1.08), ..SourcePatch::NONE },
         SourcePatch { rest_gap: Some(0.83), ..SourcePatch::NONE },
+        SourcePatch { fold_asymmetry: Some(0.08), ..SourcePatch::NONE },
     ] {
         assert!(render(0.0, edit).0 == reference);
         let (changed, v) = render(1.0, edit);
@@ -151,7 +153,7 @@ fn each_material_dial_changes_the_folds_only_when_enabled() {
 #[test]
 fn saved_sources_before_the_switch_and_new_patches_round_trip() {
     let mut legacy = serde_json::to_value(DEFAULT_SOURCE).unwrap();
-    for key in ["tissue", "upperMass", "foldCoupling", "foldDamping", "restGap"] {
+    for key in ["tissue", "upperMass", "foldCoupling", "foldDamping", "restGap", "foldAsymmetry"] {
         legacy.as_object_mut().unwrap().remove(key).unwrap();
     }
     let restored: VoiceSource = serde_json::from_value(legacy).unwrap();
@@ -162,6 +164,7 @@ fn saved_sources_before_the_switch_and_new_patches_round_trip() {
         fold_coupling: 1.17,
         fold_damping: 0.84,
         rest_gap: 1.25,
+        fold_asymmetry: 0.07,
         ..restored
     };
     let mut patch = SourcePatch::NONE;
@@ -308,13 +311,16 @@ fn a_breathy_singer_can_start_a_rounded_vowel_without_waiting_for_a_swell() {
         ..Default::default()
     };
     let syl = lyrics_to_syllables("う", &EnglishG2P::new()).remove(0);
-    for midi in [57.0, 63.0, 68.0] {
+    // At ±12% tension a high, airy "う" also started, then lost the
+    // oscillation for 170 ms as the folds relaxed after the attack.
+    for (midi, difference) in [(57.0, 0.0), (63.0, 0.0), (68.0, 0.0), (63.0, 0.12), (65.0, 0.12), (68.0, 0.12)] {
         let mut e = Engine::new(48000.0);
         e.set_body(body);
         let hz = midi_to_hz(midi);
         e.set_source(&SourcePatch {
             f0: Some(hz),
             tissue: Some(1.0),
+            fold_asymmetry: Some(difference),
             natural: Some(style.natural),
             lungs: Some(style.lungs),
             lung_support: Some(style.support),
@@ -374,7 +380,7 @@ fn silent_material_controls_do_not_change_the_prescribed_source_under_a_partial_
         for (i, w) in data.chunks_mut(97).enumerate() {
             if edit && i >= 140 {
                 let x = if i % 2 == 0 { 1.1 } else { 1.0 };
-                e.set_source(&SourcePatch { upper_mass: Some(x), ..SourcePatch::NONE });
+                e.set_source(&SourcePatch { upper_mass: Some(x), fold_asymmetry: Some(x - 1.0), ..SourcePatch::NONE });
             }
             e.render(w);
         }
@@ -384,4 +390,38 @@ fn silent_material_controls_do_not_change_the_prescribed_source_under_a_partial_
     let b = play(true);
     assert!(a.iter().any(|x| x.abs() > 0.001));
     assert_eq!(a.iter().zip(b).position(|(&x, y)| x != y), None);
+}
+
+#[test]
+fn changing_left_right_tension_does_not_restart_the_note() {
+    for rate in [16000, 48000] {
+        let mut e = singer(rate, BodyMix::MALE, 165.0);
+        let mut piece = vec![0.0; rate / 100];
+        for _ in 0..30 {
+            e.render(&mut piece);
+        }
+        for target in [0.12, 0.04, 0.0] {
+            let start = *e.voice().glottis.tissue_state();
+            e.set_source(&SourcePatch { fold_asymmetry: Some(target), ..SourcePatch::NONE });
+            let edit = *e.voice().glottis.tissue_state();
+            assert_eq!((edit.lower, edit.asymmetry, edit.cycles), (start.lower, start.asymmetry, start.cycles));
+            let mut split: f64 = 0.0;
+            for _ in 0..25 {
+                e.render(&mut piece);
+                let s = e.voice().glottis.tissue_state();
+                assert!(piece.iter().all(|x| x.is_finite() && x.abs() <= 1.0));
+                assert!(s.voicing > 0.95 && (120.0..210.0).contains(&s.hz), "{rate} Hz: {s:?}");
+                split = split.max(s.lower_offset.abs());
+            }
+            let s = e.voice().glottis.tissue_state();
+            assert!((s.asymmetry - target).abs() < 1e-10);
+            assert!(s.cycles > start.cycles + 35 && (s.hz / 165.0 - 1.0).abs() < 0.04);
+            if target == 0.0 {
+                assert_eq!((s.asymmetry, s.lower_offset, s.upper_offset), (0.0, 0.0, 0.0));
+                assert_eq!((s.lower_velocity_offset, s.upper_velocity_offset), (0.0, 0.0));
+            } else {
+                assert!(split > 0.0001);
+            }
+        }
+    }
 }

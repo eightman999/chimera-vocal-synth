@@ -30,16 +30,16 @@ test("a legacy voice restores the pulse source and a new voice remembers its fol
   for (const invalid of [-1, 0.25, 2, "1", true, null]) expect(() => read(invalid)).toThrow("tissue");
 });
 
-test("fold mechanics survive a disabled model, and missing multipliers alone default to one", () => {
+test("fold mechanics survive a disabled model, and each missing dial alone returns to neutral", () => {
   const base = voice();
-  const scale = { upperMass: 0.8, foldCoupling: 1.2, foldDamping: 0.91, restGap: 1.3 };
+  const scale = { upperMass: 0.8, foldCoupling: 1.2, foldDamping: 0.91, restGap: 1.3, foldAsymmetry: 0.08 };
   for (const tissue of [0, 1]) {
     const v = voiceSettings({ ...base, ...base.source, tissue, source: { ...base.source, ...scale } });
     expect(v.source).toEqual({ ...base.source, ...scale, tissue });
     const read = (patch: Record<string, unknown>) => readVoiceSettings(JSON.stringify({ ...v, source: { ...v.source, ...patch } }));
     expect(read({})).toEqual(v);
     for (const { key, min, max } of MECHANICS) {
-      expect(read({ [key]: undefined }).source).toEqual({ ...v.source, [key]: 1 });
+      expect(read({ [key]: undefined }).source).toEqual({ ...v.source, [key]: DEFAULT_MECHANICS[key] });
       for (const boundary of [min, max]) expect(read({ [key]: boundary }).source[key]).toBe(boundary);
       for (const bad of [min - 0.001, max + 0.001, null, false, "1", [1], NaN, Infinity]) {
         expect(() => read({ [key]: bad })).toThrow(key);

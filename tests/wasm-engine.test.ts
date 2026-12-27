@@ -147,19 +147,20 @@ describe("wasm engine", () => {
     const x = instance();
     const fn = (name: string) => x[name] as F;
     const h = fn("engine_new")(48000);
-    const source = (tissue: number) => {
+    const source = (tissue: number, foldAsymmetry = 0) => {
       const v = new Float64Array(x.memory.buffer, fn("engine_values")(h), 32).fill(NaN);
       v[SOURCE_KEYS.indexOf("tissue")] = tissue;
+      v[SOURCE_KEYS.indexOf("foldAsymmetry")] = foldAsymmetry;
       v[SOURCE_KEYS.indexOf("f0")] = 150;
       fn("engine_set_source")(h);
     };
-    const probe = () => new Float64Array(x.memory.buffer, fn("engine_tissue_motion")(h), 8).slice();
+    const probe = () => new Float64Array(x.memory.buffer, fn("engine_tissue_motion")(h), 12).slice();
     try {
-      expect(probe()).toEqual(new Float64Array(8));
+      expect(probe()).toEqual(new Float64Array(12));
       source(1);
       fn("engine_set_gate")(h, 1);
       const out = new Float32Array(12288);
-      const peaks = new Float64Array(8);
+      const peaks = new Float64Array(12);
       let separation = 0;
       for (let i = 0; i < out.length; i += 6) {
         const ptr = fn("engine_render")(h, 6);
@@ -168,18 +169,32 @@ describe("wasm engine", () => {
         m.forEach((v, k) => { peaks[k] = Math.max(peaks[k], Math.abs(v)); });
         separation = Math.max(separation, Math.abs(m[0] - m[1]));
       }
-      expect(peaks.every((v) => v > 0 && Number.isFinite(v))).toBe(true);
+      expect(peaks.slice(0, 8).every((v) => v > 0 && Number.isFinite(v))).toBe(true);
+      expect(peaks.slice(8)).toEqual(new Float64Array(4));
       expect(separation).toBeGreaterThan(0.001);
       expect(fn("engine_tissue_steps")(h)).toBe(2 * out.length);
       expect(fn("engine_tissue_cycles")(h)).toBeGreaterThan(20);
       source(0);
-      expect(probe()).toEqual(new Float64Array(8));
+      expect(probe()).toEqual(new Float64Array(12));
       fn("engine_render")(h, 128);
       expect(fn("engine_tissue_steps")(h)).toBe(2 * out.length);
       const ref = render(x, { body: "male", samples: out.length, fsOut: 48000, ops: [
         { at: 0, op: "source", values: { f0: 150, tissue: 1 } }, { at: 0, op: "gate", level: 1 },
       ] });
       expect(ref).toEqual(out);
+
+      // Slots 8–11 are half the left/right difference in lower and upper displacement,
+      // followed by the corresponding velocities. Excite the pair after switching back.
+      source(1, 0.08);
+      const differences = new Float64Array(4);
+      for (let i = 0; i < 128; i++) {
+        fn("engine_render")(h, 96);
+        probe().slice(8).forEach((v, k) => { differences[k] = Math.max(differences[k], Math.abs(v)); });
+      }
+      expect(differences.every((v) => Number.isFinite(v) && v > 0)).toBe(true);
+      source(0, 0.08);
+      fn("engine_render")(h, 128);
+      expect(probe()).toEqual(new Float64Array(12));
     } finally {
       fn("engine_free")(h);
     }

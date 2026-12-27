@@ -452,6 +452,19 @@ async function main() {
         await person.click();
         await check(`${m}, Person`);
         await pages(`${m}, Person`);
+        if (m === "sing") {
+          const control = (name: string) => page.locator(".s-voice").getByRole("button", { name, exact: true });
+          const tissue = control("Tissue");
+          const wasOn = await tissue.getAttribute("aria-pressed") === "true";
+          if (!wasOn) await tissue.click();
+          for (const name of ["Mechanics", "Balance"]) {
+            await control(name).click();
+            await check(`sing, Person, ${name}`);
+            await steady(`sing, Person, ${name}`);
+          }
+          await control("Build").click();
+          if (!wasOn) await tissue.click();
+        }
         await person.click();
       }
       if (m === "play") {

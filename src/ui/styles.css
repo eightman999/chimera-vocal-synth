@@ -1656,6 +1656,14 @@ button.primary.large {
   grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 
+.enc-row .fold-scope {
+  grid-column: 2 / -1;
+  align-self: center;
+  width: 100%;
+  min-width: 0;
+  height: 112px;
+}
+
 .encoder {
   display: grid;
   justify-items: center;
@@ -2274,6 +2282,15 @@ input[type="range"]::-moz-range-thumb {
 
 .right-sing .enc-label {
   font-size: 11px;
+}
+
+/* With Tissue on, keep all seven pages on one row in the 1728 x 808
+   desktop layout. Leave the dials, type size and phone targets alone. */
+@media (min-width: 1101px) {
+  .right-sing .s-voice .enc-tabs:has(> .enc-tab:nth-child(7)) .enc-tab {
+    padding-inline: 4px;
+    letter-spacing: 0.03em;
+  }
 }
 
 @media (max-width: 1100px) {

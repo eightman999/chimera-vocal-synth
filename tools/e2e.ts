@@ -421,6 +421,21 @@ async function run(viewport: { width: number; height: number }, tag: string) {
   await press("Undo");
   if (await type.inputValue() !== "bass") errors.push("[fit] undo lost previous voice type");
   await press("Close");
+  // A fifth dial on the four-slot page would be silently dropped.
+  const tissue = voice.getByRole("button", { name: "Tissue", exact: true });
+  if (await tissue.getAttribute("aria-pressed") !== "true") await tissue.click();
+  await press("Mechanics");
+  if (await voice.locator(".enc-row input[type=range]").count() !== 4) errors.push("[folds] missing material control");
+  await press("Balance");
+  const offset = voice.locator(".enc-row input[type=range]");
+  await offset.press("Home");
+  await offset.press("ArrowRight");
+  await press("Fit");
+  const asym = JSON.parse(await saveVoice("asymmetric")).source;
+  if (asym.tissue !== 1 || asym.foldAsymmetry !== 0.01) errors.push("[folds] lost asymmetry");
+  await press("Close");
+  await tissue.click();
+  if (await voice.getByRole("button", { name: "Balance", exact: true }).count()) errors.push("[folds] controls still visible");
   await page.close();
 }
 

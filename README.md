@@ -40,7 +40,8 @@ for tests and the `chimera` CLI.
   **Voice → Person** changes the singer's anatomy, comfortable range and phrasing.
   Turn on [**Tissue**](docs/singing.md#sing-with-self-oscillating-folds) for vocal folds
   that start vibrating under air pressure. **Mechanics** adjusts the upper edge's mass,
-  coupling, damping and resting gap. Existing voices start with this switch off.
+  coupling, damping and resting gap. **Balance** lets the left and right folds
+  move under different tensions. Existing voices start with this switch off.
   [**Fit**](docs/singing.md#find-a-starting-voice-from-vowels) can suggest settings from
   short, steady vowels in your browser. **Save voice** keeps the settings for another
   song in the browser or in `chimera render notes` with `--voice-file`.

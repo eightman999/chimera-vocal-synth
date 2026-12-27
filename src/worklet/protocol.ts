@@ -20,6 +20,8 @@ export type ToWorklet =
   | { type: "source"; values: Partial<VoiceSource> }
   | { type: "gate"; level: number }
   | { type: "telemetry"; enabled: boolean }
+  /** Send samples of the two folds only while viewing Balance. */
+  | { type: "foldScope"; enabled: boolean }
   /** gestures planned on the main thread with times relative to "now" (the worklet adds its clock) */
   | { type: "schedule"; gestures: Gesture[]; segments: PlannedSegment[]; end: number; id: number; replace: boolean; lead?: number }
   | { type: "stopSpeech" }
@@ -47,6 +49,8 @@ export interface TelemetryMessage {
   nOr: number;
   /** beatbox step under the playhead (−1 when the sequencer is stopped) */
   beatStep: number;
+  /** Outward displacement in reference mm per quantum, lower L/R then upper L/R. */
+  foldMotion?: Float32Array;
 }
 
 export interface PlannedMessage {

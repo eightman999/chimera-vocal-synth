@@ -27,7 +27,10 @@ for (let i = 0; i < 100; i++) {
 
 const host = (path: string, body: string | number = "") => fetch(`${base}/test/${path}`, { method: "POST", body: String(body) });
 
-const browser = await chromium.launch({ headless: true, args: ["--use-angle=swiftshader", "--enable-unsafe-swiftshader"] });
+// Match layout-lint: software rendering the face on macOS can take
+// longer than a beat per frame, starving the page's rAF-driven polls.
+const gl = process.platform === "darwin" ? ["--use-angle=metal", "--ignore-gpu-blocklist"] : ["--use-angle=swiftshader", "--enable-unsafe-swiftshader"];
+const browser = await chromium.launch({ headless: true, args: gl });
 // the window's first size: WINDOW_DEFAULT in crates/chimera-plugin/src/bridge.rs
 const page = await browser.newPage({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 1 });
 const errors: string[] = [];
@@ -462,7 +465,8 @@ try {
   // the playhead moves in step with the transport
   const steps = new Set<number>();
   for (let i = 0; i < 40 && steps.size < 4; i++) {
-    steps.add(await page.locator(".seq-row").first().locator(".cell").evaluateAll((cs) => cs.findIndex((c) => c.classList.contains("now"))));
+    const step = await page.locator(".seq-row").first().locator(".cell").evaluateAll((cs) => cs.findIndex((c) => c.classList.contains("now")));
+    if (step >= 0) steps.add(step);
     await page.waitForTimeout(30);
   }
   check("the playhead moves", steps.size >= 4, [...steps]);

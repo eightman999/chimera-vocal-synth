@@ -85,7 +85,7 @@ fn a_live_material_change_and_the_mechanical_source_do_not_allocate() {
             tissue: Some(if (110..123).contains(&i) { 0.0 } else { 1.0 }),
             natural: Some(1.0), upper_mass: Some(1.15 - amount),
             fold_coupling: Some(0.85 + amount), rest_gap: Some(1.15 - amount),
-            fold_damping: Some(0.85 + amount), ..SourcePatch::NONE
+            fold_damping: Some(0.85 + amount), fold_asymmetry: Some(amount * 0.4), ..SourcePatch::NONE
         });
         e.render(&mut buf);
     }

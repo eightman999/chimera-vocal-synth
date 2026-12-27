@@ -143,6 +143,8 @@ function readoutRoom(format: EncoderSpec["format"], at: (pos: number) => number)
 export interface EncoderPage {
   name: string;
   encoders: EncoderSpec[];
+  /** A readout can use the empty slots without moving any of the dials. */
+  readout?: ReactNode;
 }
 
 /**
@@ -166,7 +168,10 @@ export function EncoderPages(props: { pages: EncoderPage[]; footer?: ReactNode; 
         </div>
       )}
       <div className={`enc-row cols-${cols}`} role="group" aria-label={p.name}>
-        {Array.from({ length: cols }, (_, i) => i).map((i) => (p.encoders[i] ? <Encoder key={`${p.name}-${p.encoders[i].label}`} {...p.encoders[i]} slot={i} /> : <div key={`empty-${i}`} className="encoder empty" aria-hidden="true" />))}
+        {Array.from({ length: cols }, (_, i) => i).map((i) => p.encoders[i]
+          ? <Encoder key={`${p.name}-${p.encoders[i].label}`} {...p.encoders[i]} slot={i} />
+          : p.readout ? null : <div key={`empty-${i}`} className="encoder empty" aria-hidden="true" />)}
+        {p.readout}
       </div>
       {props.footer && <div className="enc-footer">{props.footer}</div>}
     </div>

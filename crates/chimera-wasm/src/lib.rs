@@ -7,7 +7,7 @@
 //! object's lifetime; JavaScript must still re-create its typed-array views whenever
 //! `memory.buffer` changes (memory growth detaches them), and copy telemetry before the next call.
 //!
-//! # Gesture records (layout version 9, [`GESTURE_RECORD`] = 296 bytes, little-endian)
+//! # Gesture records (layout version 11, [`GESTURE_RECORD`] = 296 bytes, little-endian)
 //! | offset | type        | field |
 //! |-------:|-------------|-------|
 //! | 0      | f64         | t0 |
@@ -58,7 +58,8 @@ pub const STEP_RECORD: usize = 48;
 /// 8: strain, raw and inhale in the source values, low and high in `engine_set_body`.
 /// 9: thickness, tube, fossa and take in `engine_set_body`, onset and chest in the source values.
 /// 10: tissue switch and four fold controls appended to the source values.
-pub const LAYOUT_VERSION: u32 = 10;
+/// 11: foldAsymmetry at source index 29, four motion offsets after the means.
+pub const LAYOUT_VERSION: u32 = 11;
 /// Largest `engine_render` request (frames).
 pub const MAX_RENDER: usize = 4096;
 
@@ -148,7 +149,7 @@ pub struct Handle {
     /// active gesture labels: up to 4 × (length byte + 24 bytes)
     tele_labels: Vec<u8>,
     /// Optional offline microscope. Never written on the audio path.
-    motion: [f64; 8],
+    motion: [f64; 12],
     /// the creature's telemetry (sized when it is chosen) and its flat block
     ctele: Option<chimera::creatures::voice::CreatureTelemetry>,
     ctele_block: Vec<f64>,
@@ -165,7 +166,7 @@ pub extern "C" fn engine_new(sample_rate: f64) -> *mut Handle {
         tele: VoiceTelemetry::default(),
         tele_block: Vec::with_capacity(TELE_HEADER + 1024),
         tele_labels: vec![0u8; TELE_LABELS],
-        motion: [0.0; 8],
+        motion: [0.0; 12],
         ctele: None,
         ctele_block: Vec::new(),
     });
@@ -294,8 +295,9 @@ pub unsafe extern "C" fn engine_tissue_cycles(h: *mut Handle) -> u32 {
 }
 
 /// Last mechanical state in reference coordinates, or zeros for the pulse
-/// source. Four pairs of doubles, inferior then superior: displacement (cm),
-/// mid-length half-gap (cm), velocity (cm/s), aerodynamic force (dyn).
+/// source. Six pairs of doubles, inferior then superior. Mean displacement
+/// (cm), mid-length half-gap (cm), mean velocity (cm/s), air load per fold
+/// (dyn), and left minus right over two for displacement and velocity.
 /// No effect on rendering or the regular two-cycle telemetry buffer.
 ///
 /// # Safety
@@ -304,14 +306,18 @@ pub unsafe extern "C" fn engine_tissue_cycles(h: *mut Handle) -> u32 {
 pub unsafe extern "C" fn engine_tissue_motion(h: *mut Handle) -> *const f64 {
     let h = handle!(h);
     let s = h.engine.voice().glottis.tissue_state();
-    h.motion = [s.lower, s.upper, s.lower_gap, s.upper_gap, s.lower_velocity, s.upper_velocity, s.drive, s.upper_drive];
+    h.motion = [
+        s.lower, s.upper, s.lower_gap, s.upper_gap,
+        s.lower_velocity, s.upper_velocity, s.drive, s.upper_drive,
+        s.lower_offset, s.upper_offset, s.lower_velocity_offset, s.upper_velocity_offset,
+    ];
     h.motion.as_ptr()
 }
 
 /// Source values in the value area, in this order (NaN: unchanged): f0, glide, pressure,
 /// breathiness, tension, fry, roughness, vibratoDepth, vibratoRate, drift, voiced (0/1), brightness,
 /// lungs, lungSupport, vibratoPulse, natural, cheeks, falsetto, growl, strain, raw, inhale, onset, chest, tissue (0/1),
-/// upperMass, foldCoupling, foldDamping and restGap (all relative to 1).
+/// upperMass, foldCoupling, foldDamping, restGap (all relative to 1), foldAsymmetry (0..0.12).
 ///
 /// # Safety
 /// `h` must be a live handle.
@@ -350,6 +356,7 @@ pub unsafe extern "C" fn engine_set_source(h: *mut Handle) {
         fold_coupling: opt(v[26]),
         fold_damping: opt(v[27]),
         rest_gap: opt(v[28]),
+        fold_asymmetry: opt(v[29]),
     };
     h.engine.set_source(&p);
 }

@@ -23,6 +23,33 @@ fn singer(rest_hz: f64) -> HumanVoice {
 }
 
 #[test]
+fn quick_steps_release_tension_faster_than_they_add_it_but_keep_long_glides() {
+    use chimera::control::score::{Gesture, Targets};
+    let progress = |from: f64, to: f64, glide: f64, tissue: f64| {
+        let mut v = singer(from);
+        v.score_glide = glide;
+        v.set_source(&SourcePatch { tissue: Some(tissue), ..SourcePatch::NONE });
+        v.set_gate(1.0);
+        // Let the glide from the idle 110 Hz settle even at 150 ms.
+        let step = |a, b, hz| Gesture::new(a, b, 0.0, 0.0, 10.0, Targets::default().with(ControlKey::F0, hz));
+        v.schedule(&[step(0.0, 1.5, from), step(1.5, 1.8, to)]);
+        v.render(&mut vec![0.; (1.50 * FS) as usize]);
+        let start = v.glottis.params.f0;
+        assert!((start / from - 1.0).abs() < 0.02);
+        v.render(&mut vec![0.; (0.03 * FS) as usize]);
+        assert!(v.glottis.voicing > 0.95);
+        (v.glottis.params.f0 / start).log2() / (to / start).log2()
+    };
+    let up = progress(165.0, 330.0, 0.03, 1.0);
+    let down = progress(330.0, 165.0, 0.03, 1.0);
+    let slow = progress(330.0, 165.0, 0.15, 1.0);
+    let prior = progress(330.0, 165.0, 0.03, 0.0);
+    eprintln!("progress at 30 ms: up {up}, down {down}, long {slow}, prior {prior}");
+    assert!(down > up && up > prior && down < 0.85);
+    assert!((0.14..0.22).contains(&slow));
+}
+
+#[test]
 fn a_silent_start_prepares_the_pitch_without_erasing_the_scoop() {
     let p = plan_song(&[note("あ", 69., 1.)], &options());
     let error = |rest_hz, glide| {
