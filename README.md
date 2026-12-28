@@ -46,6 +46,9 @@ for tests and the `chimera` CLI.
   coupling, damping and resting gap. **Balance** lets the left and right folds
   move under different tensions. **Ribs** shows how the chest and abdomen
   share a breath as you sing. Existing voices start with Tissue off.
+  [**Stage**](docs/whole-body.md) lets you move a stereo microphone in three dimensions,
+  adjust posture and compare measured throat shapes. For held notes, see
+  [how the voice starts](docs/sung-attack.md).
   [**Fit**](docs/singing.md#find-a-starting-voice-from-vowels) can suggest settings from
   short, steady vowels in your browser. **Save voice** keeps the settings for another
   song in the browser or in `chimera render notes` with `--voice-file`.
