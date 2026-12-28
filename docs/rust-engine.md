@@ -182,6 +182,10 @@ consumption or sums (noise sources, gestures). It retunes nothing. The checks:
     unvoiced intervals. `engine_tissue_cycles` counts detected periods of the inferior
     edge. Compare the differences within the same voice, treating them as unsigned.
     Rebuilding the voice starts fresh counters. Switching sources preserves the totals.
+    `engine_ventricular_area` returns the moving false folds' physical aperture
+    in cm² including the residual gap, or zero while inactive. This scalar
+    observation is independent of the true folds' cycle counter and preserves
+    the existing motion and gesture record layouts.
     `engine_tissue_motion` returns twelve `f64` values. Each pair gives the inferior
     edge first. Pairs 1–4 are mean displacement (cm), half-gap at mid-length (cm),
     mean velocity (cm/s) and air force per fold (dyn). Pairs 5–6 are displacement

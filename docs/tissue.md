@@ -95,6 +95,66 @@ The depth law and its end points are engineering assumptions. Below
 0.1 cm H₂O of lung pressure, both sides of this acoustic coupling fade
 to zero. A closure with no breath can move tissue in silence.
 
+## The false folds
+
+With Tissue and Growl together, [two more moving edges](../crates/chimera/src/sources/ventricular.rs)
+represent a symmetric pair of ventricular folds above the true pair.
+The front-to-back length is 1.3 cm and the loaded depth is 0.24 cm at
+reference size. Each edge has mass 0.05 g, stiffness 9.7 N/m and
+damping 0.0075 N·s/m, starting values from
+[Bailly et al. (2014), Table 5](https://lab3sr.gricad-pages.univ-grenoble-alpes.fr/people/bailly/pdf/Bailly_etal_JSLHR2014.pdf#page=15).
+That example uses 4500 Pa. It does not establish these settings for an
+ordinary sung vowel. The geometry, inter-edge spring, cubic elasticity,
+contact, jet separation and motor response here are modelling choices.
+
+Growl brings the edges together over about 12 ms. A wide glottal
+opening for a consonant relaxes the constriction. At lower effort a
+slightly wider gap leaves more drive for the true folds. Only a forward
+jet with a positive pressure drop drives the upper pair. Its lower
+edge feels the jet while the slit converges. The upper edge follows
+through the inter-edge spring. No input to that motion specifies a
+period, phase or multiple of the note.
+
+The tract already includes a resting ventricular section. For its area
+A₀, moving slit area A, adduction g, depth d and width w, write
+Dₙ = g max(0, A⁻ⁿ − A₀⁻ⁿ). The single flow solve at the glottal port
+includes these series terms, in addition to the true slit.
+
+| Added term | Coefficient |
+| --- | --- |
+| Inertance | ρ d D₁ |
+| Viscous resistance | 12 μ d w² D₃ |
+| Quadratic pressure loss for U abs(U) | (0.37 + 1) ρ D₂ / 2 |
+
+The last term assumes the glottal entrance coefficient and free jet
+expansion. Keeping the two slits separate preserves the true slit area
+used for aspiration and the displayed trace. Viscous losses matter when
+the upper edges approach contact. Omitting them in a development trial
+could stall the lower pair on a quiet 180 Hz vowel.
+
+We neglect storage between the pairs. Estimate the intermediate pressure
+from the previous half-step's velocity head ρ D₂ U² / 2. Cap this drop
+at 96% of the available forward difference and at 35 cm H₂O. Fade its
+fraction r smoothly below a total difference of 0.1 cm H₂O, since the
+jet can still be flowing at a pressure reversal. The true folds now
+open into pₘ = r p₁ + (1 − r) p₂. To exchange work at that pressure,
+transfer r (U₂ − Q) from the upper node to the lower one, where Q is
+the rate at which both ventricular walls draw volume. This preserves
+the sum of the two nodal flows and pays for the moving walls once.
+It is a local power balance. The estimated drop omits independent
+ventricular cavity dynamics and the full pressure recovery studied by
+[Bailly et al. (2008)](https://doi.org/10.1121/1.2977740).
+
+The [two-pair test](../crates/chimera/tests/ventricular.rs) counts
+true-fold openings, observes the ventricular area and checks the
+radiated sound separately. Near 150 Hz on **ɑ** the second pair can
+lock to alternate cycles, a pattern observed in
+[one singer](https://doi.org/10.1121/1.3365220). At 300 Hz on **u** in
+another body it runs near 90 Hz. These are outcomes of two simulated
+loads. They do not validate a particular singer or every type of rasp.
+At zero Growl the extra load decays away. With Tissue off the pulse
+source keeps its original growl.
+
 ## Shaping the lower throat
 
 The larynx height control shifts the blended target just before the
@@ -160,8 +220,8 @@ negative excursion and some positive work by air during the movement.
 This event detector describes the model, not the perceived pitch or a
 sample-by-sample proof of positive **net** work. It can miss weak or
 irregular cycles. The measured rate drops to zero when cycles cease.
-The scope and Growl use time since an observed crossing. Neither can
-start another cycle. At low lung pressure or wide abduction the singer
+The scope uses time since an observed crossing. It cannot start another
+cycle. At low lung pressure or wide abduction the singer
 may remain unvoiced. Increasing damping can also suppress vibration.
 
 With Natural engaged, the singer coordinates attack, adductor recruitment,
@@ -256,6 +316,8 @@ Run these from the repository root.
 ```sh
 cargo test -p chimera --lib sources::tissue -- --nocapture --test-threads=1
 cargo test -p chimera --lib voice::respiration
+cargo test -p chimera --lib sources::ventricular
+cargo test -p chimera --test ventricular
 cargo test -p chimera --test self_oscillation --test mechanical_singing
 cargo test -p chimera --test contact_height --test tract_placement
 cargo test -p chimera --test live_source --test singer_alloc

@@ -183,6 +183,47 @@ describe("wasm engine", () => {
       fn("engine_free")(h);
     }
   });
+  test.skipIf(!existsSync(WASM))("the ventricular slit moves only with mechanical growl and releases on its own", () => {
+    const x = instance();
+    const fn = (name: string) => x[name] as F;
+    const h = fn("engine_new")(48000);
+    const area = () => fn("engine_ventricular_area")(h);
+    const source = (tissue: number, growl: number) => {
+      const v = new Float64Array(x.memory.buffer, fn("engine_values")(h), VALUE_SLOTS).fill(NaN);
+      for (const [key, value] of Object.entries({ tissue, growl, f0: 150, natural: 1, pressure: 9 })) {
+        v[SOURCE_KEYS.indexOf(key)] = value;
+      }
+      fn("engine_set_source")(h);
+    };
+    try {
+      fn("engine_set_gate")(h, 1);
+      source(0, 1);
+      fn("engine_render")(h, 128);
+      expect(area()).toBe(0);
+      source(1, 1);
+      const memory = x.memory.buffer.byteLength;
+      let low = Infinity, high = 0;
+      for (let i = 0; i < 240; i++) {
+        fn("engine_render")(h, 128);
+        if (i < 120) continue;
+        const a = area();
+        low = Math.min(low, a);
+        high = Math.max(high, a);
+      }
+      expect(low).toBeGreaterThan(0);
+      expect(high - low).toBeGreaterThan(0.01);
+      expect(fn("engine_tissue_cycles")(h)).toBeGreaterThan(60);
+      source(1, 0);
+      fn("engine_render")(h, 128);
+      expect(area()).toBeGreaterThan(0);
+      for (let i = 0; i < 100; i++) fn("engine_render")(h, 128);
+      expect(area()).toBe(0);
+      expect(x.memory.buffer.byteLength).toBe(memory);
+    } finally {
+      fn("engine_free")(h);
+    }
+  });
+
   test.skipIf(!existsSync(WASM))("the mechanical probe observes both margins without disturbing the voice", () => {
     const x = instance();
     const fn = (name: string) => x[name] as F;

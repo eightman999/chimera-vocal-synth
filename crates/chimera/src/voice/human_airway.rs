@@ -11,6 +11,7 @@ use crate::physics::{C_SOUND, CM_H2O, RHO, WALL_NOSE, WALL_RELAXED, WALL_SLACK, 
 
 /// The upper edge (Hz) of the noise the folds' jet makes.
 pub const ASPIRATION_HZ: f64 = 3500.0;
+pub(super) const GLOTTAL_ENTRANCE: f64 = 0.37;
 
 /// The teeth source's band tops out at f = St·u/δ, the jet's speed and eddy size where it meets the
 /// teeth. St is of order 1 for a near-circular jet such as /s/ or /ʃ/ (Krane 2005, JASA 118, eq. 13),
@@ -193,7 +194,7 @@ impl HumanAirway {
         let lung_port = net.add_port(lungs, trachea.first_node(), PortSpec::new(tr_a, 1.0).kinetic(0.0, 0.0).resistance(r_ac));
         let lung_port_excess = r_ac - LOWER_AIRWAY_R * (CM_H2O / 1000.0) / (k * k * k);
         let lung_port_coef = 1.0 - exp((-lung_port_excess * k / LOWER_AIRWAY_L) / fs);
-        let glottis_port = net.add_port(trachea.last_node(), pharynx.first_node(), PortSpec::new(0.0, 0.3 * k * body.thickness).kinetic(0.37, 1.0).slit(1.4 * k));
+        let glottis_port = net.add_port(trachea.last_node(), pharynx.first_node(), PortSpec::new(0.0, 0.3 * k * body.thickness).kinetic(GLOTTAL_ENTRANCE, 1.0).slit(1.4 * k));
         net.connect(pharynx.last_node(), oral.first_node());
         let velum_port = net.add_port(pharynx.last_node(), nasal.first_node(), PortSpec::new(0.0, 1.0 * k).kinetic(0.3, 0.8));
         // piriform fossae branch off ≈2.6 cm above the glottis

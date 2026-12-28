@@ -205,3 +205,22 @@ fn notes_sound() {
     let peak = buf.iter().fold(0.0f32, |p, x| p.max(x.abs()));
     assert!(peak < 1e-3, "still sounding: peak {peak}");
 }
+
+#[test]
+fn growing_and_releasing_a_second_pair_of_folds_does_not_allocate() {
+    use chimera::voice::human_voice::SourcePatch;
+    let mut e = Engine::new(48000.0);
+    let mut buf = [0.0; 128];
+    e.set_source(&SourcePatch { natural: Some(1.0), tissue: Some(1.0), ..SourcePatch::NONE });
+    e.set_gate(1.0);
+    e.render(&mut buf);
+    let before = counts();
+    for growl in [0.3, 1.0, 0.0] {
+        e.set_source(&SourcePatch { growl: Some(growl), ..SourcePatch::NONE });
+        for _ in 0..100 {
+            e.render(&mut buf);
+        }
+        assert_eq!(e.voice().glottis.ventricular_area().is_some(), growl > 0.0);
+    }
+    assert_eq!(counts(), before);
+}

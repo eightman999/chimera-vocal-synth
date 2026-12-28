@@ -332,8 +332,8 @@ impl Folds {
         self.target = material;
     }
 
-    /// Time since a measured event for the scope and the ventricular
-    /// constriction. No wrap or new cycle without another real crossing.
+    /// Time since a measured event for the scope. No wrap or new cycle
+    /// without another real crossing.
     pub fn phase(&self) -> f64 {
         if self.last_period > 0.0 {
             js_min(1.0, self.elapsed / self.last_period)

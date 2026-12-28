@@ -300,6 +300,16 @@ pub unsafe extern "C" fn engine_tissue_cycles(h: *mut Handle) -> u32 {
     handle!(h).engine.voice().glottis.tissue_state().cycles
 }
 
+/// Opening of the moving ventricular slit (cm², including the residual
+/// gap). Zero when the pair is inactive, including the pulse source.
+///
+/// # Safety
+/// `h` must be a live handle.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn engine_ventricular_area(h: *mut Handle) -> f64 {
+    handle!(h).engine.voice().glottis.ventricular_area().unwrap_or(0.0)
+}
+
 /// Last mechanical state in reference coordinates, or zeros for the pulse
 /// source. Six pairs of doubles, inferior then superior. Mean displacement
 /// (cm), mid-length half-gap (cm), mean velocity (cm/s), air load per fold

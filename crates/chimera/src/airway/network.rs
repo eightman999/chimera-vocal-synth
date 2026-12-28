@@ -98,6 +98,15 @@ impl Tube {
 const KIND_SERIES: u8 = 0; // inertance from adjacent half-sections
 const KIND_PORT: u8 = 1; // own duct (area, length) in series with adjacent half-sections
 
+/// Series load on a port in addition to its duct's mass and friction.
+/// The entrance coefficient refers to the speed at the port itself.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct PortLoad {
+    pub inertance: f64,
+    pub resistance: f64,
+    pub entrance: f64,
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct PortSpec {
     /// duct area (cm²)
@@ -349,13 +358,12 @@ pub struct AirwayNetwork {
     port_area_target: Vec<f64>,
     port_area_step: Vec<f64>,
     port_len: Vec<f64>,
-    port_kin: Vec<f64>,
+    port_load: Vec<PortLoad>,
     port_kex: Vec<f64>,
     port_slit: Vec<f64>,
     /// Branch whose jet uses the hydraulic diameter of a slit.
     slit_jet: Option<usize>,
     port_half: Vec<bool>,
-    port_extra_r: Vec<f64>,
     /// branch "effective" area used for telemetry and Reynolds numbers
     pub branch_area: Vec<f64>,
 
@@ -489,12 +497,11 @@ impl AirwayNetwork {
             port_area_target: Vec::new(),
             port_area_step: Vec::new(),
             port_len: Vec::new(),
-            port_kin: Vec::new(),
+            port_load: Vec::new(),
             port_kex: Vec::new(),
             port_slit: Vec::new(),
             slit_jet: None,
             port_half: Vec::new(),
-            port_extra_r: Vec::new(),
             branch_area: Vec::new(),
             rad_nodes: Vec::new(),
             rad_ul: Vec::new(),
@@ -761,22 +768,21 @@ impl AirwayNetwork {
         self.port_area_target = zf(b);
         self.port_area_step = zf(b);
         self.port_len = zf(b);
-        self.port_kin = zf(b);
+        self.port_load = vec![PortLoad::default(); b];
         self.port_kex = zf(b);
         self.port_slit = zf(b);
         self.port_half = vec![false; b];
-        self.port_extra_r = zf(b);
         self.branch_area = zf(b);
         for j in 0..b {
             if let BranchData::Port(s) = self.branch_data[j] {
                 self.port_area[j] = s.area;
                 self.port_area_target[j] = s.area;
                 self.port_len[j] = s.length;
-                self.port_kin[j] = s.k_entrance;
+                self.port_load[j].entrance = s.k_entrance;
                 self.port_kex[j] = s.k_exit;
                 self.port_slit[j] = s.slit_width;
                 self.port_half[j] = s.include_half_sections;
-                self.port_extra_r[j] = s.extra_resistance;
+                self.port_load[j].resistance = s.extra_resistance;
             }
         }
         let nr = self.rad_nodes.len();
@@ -833,6 +839,12 @@ impl AirwayNetwork {
 
     pub fn set_port_target(&mut self, branch: usize, area: f64) {
         self.port_area_target[branch] = js_max(0.0, area);
+    }
+
+    /// Unlike tube sections, ports are solved anew each step.
+    #[inline]
+    pub(crate) fn set_port_load(&mut self, branch: usize, load: PortLoad) {
+        self.port_load[branch] = load;
     }
 
     /// Long dimension of a slit in cm (the viscous loss scales with its square).
@@ -1217,7 +1229,7 @@ impl AirwayNetwork {
             let (hf_lp, hf_r_prev) = (&mut self.hf_lp[..nb], &mut self.hf_r_prev[..nb]);
             let vol = &self.vol[..n];
             let port_area = &mut self.port_area[..nb];
-            let (port_area_step, port_len, port_half, port_slit, port_extra_r, port_kin, port_kex) = (&self.port_area_step[..nb], &self.port_len[..nb], &self.port_half[..nb], &self.port_slit[..nb], &self.port_extra_r[..nb], &self.port_kin[..nb], &self.port_kex[..nb]);
+            let (port_area_step, port_len, port_half, port_slit, port_load, port_kex) = (&self.port_area_step[..nb], &self.port_len[..nb], &self.port_half[..nb], &self.port_slit[..nb], &self.port_load[..nb], &self.port_kex[..nb]);
             for j in 0..nb {
                 let a = b_a[j];
                 let b = b_b[j];
@@ -1306,15 +1318,15 @@ impl AirwayNetwork {
                     if port_half[j] {
                         ll += half_rho * (half_l[a] + half_l[b]);
                     }
-                    l = ll;
+                    l = ll + port_load[j].inertance;
                     let w = port_slit[j];
                     let mut rr = if w > 0.0 { (12.0 * MU * len * w * w) * ip * ip * ip } else { visc * 2.0 * sqrt(PI) * len * sqrt(ap) * ip * ip };
-                    rr += port_extra_r[j];
+                    rr += port_load[j].resistance;
                     r = rr;
                     // kinetic: entrance (contraction) + exit (jet expansion into the downstream node)
                     let ex_f = ip - inv_a[b]; // flow a→b exits into b
                     let ex_b = ip - inv_a[a]; // flow b→a exits into a
-                    let kin = port_kin[j] * half_rho * ip * ip;
+                    let kin = port_load[j].entrance * half_rho * ip * ip;
                     kf = kin + port_kex[j] * half_rho * (if ex_f > 0.0 { ex_f * ex_f } else { 0.0 });
                     kb = kin + port_kex[j] * half_rho * (if ex_b > 0.0 { ex_b * ex_b } else { 0.0 });
                 }
@@ -1642,9 +1654,9 @@ impl AirwayNetwork {
                 open[j] = true;
                 let ip = 1.0 / ap;
                 let len = self.port_len[j];
-                l[j] = RHO * len * ip + if self.port_half[j] { 0.5 * RHO * (dx[a] * ia + dx[b] * ib) } else { 0.0 };
+                l[j] = self.port_load[j].inertance + RHO * len * ip + if self.port_half[j] { 0.5 * RHO * (dx[a] * ia + dx[b] * ib) } else { 0.0 };
                 let w = self.port_slit[j];
-                r[j] = (if w > 0.0 { 12.0 * MU * len * w * w * ip * ip * ip } else { visc * 2.0 * sqrt(PI) * len * sqrt(ap) * ip * ip }) + self.port_extra_r[j];
+                r[j] = (if w > 0.0 { 12.0 * MU * len * w * w * ip * ip * ip } else { visc * 2.0 * sqrt(PI) * len * sqrt(ap) * ip * ip }) + self.port_load[j].resistance;
             }
         }
         let mut c = vec![0.0; n];

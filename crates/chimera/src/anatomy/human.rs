@@ -124,6 +124,11 @@ impl ArticKey {
 }
 
 impl HumanArtic {
+    /// Resting ventricular section in a reference-size tract (cm²).
+    pub(crate) fn ventricular_area(&self) -> f64 {
+        0.95 * (1.0 - 0.75 * clamp(self.ventricular, 0.0, 1.0))
+    }
+
     #[inline]
     pub fn get(&self, k: ArticKey) -> f64 {
         match k {
@@ -1526,7 +1531,7 @@ impl HumanVocalTract {
     /// Epilarynx area profile at s ∈ [0, epiLen].
     pub fn epilarynx_area(&self, a: &HumanArtic, s: f64, epi_len: f64) -> f64 {
         let u = s / epi_len;
-        let vent = 0.95 * (1.0 - 0.75 * clamp(a.ventricular, 0.0, 1.0));
+        let vent = a.ventricular_area();
         let top = lerp(1.9, 0.35, clamp(a.epilarynx, 0.0, 1.0));
         // laryngeal ventricle, ventricular folds, then the tube to its top
         // Narrowing holds over the whole tube above the ventricular folds (none of it is wider than

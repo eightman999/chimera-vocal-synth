@@ -12,6 +12,7 @@
 use crate::math::{Drift, PI, Rng, TAU, clamp, cos, exp, js_max, js_min, lerp, pow, sin, smoothstep, sqrt};
 use crate::physics::CM_H2O;
 use super::tissue::{Folds, Material, Motor, TissueState};
+use super::ventricular::VentricularFolds;
 
 #[derive(Clone, Copy, Debug)]
 pub struct GlottisParams {
@@ -76,8 +77,8 @@ pub struct GlottisParams {
     /// 0..1: mix in a pressure-coupled mucosal wave, correlated changes of adduction,
     /// and variation of the breath and vibrato. At zero the original pulse is unchanged.
     pub natural: f64,
-    /// 0..1: the false folds (or the aryepiglottic folds) swing in the airstream above the voice,
-    /// once for every two or three of its cycles, and choke the flow each time (`Growl`)
+    /// 0..1: narrow the false folds. With mechanical phonation their
+    /// motion depends on the air stream. The pulse source prescribes it.
     pub growl: f64,
     /// 0..1: how hoarse the folds are now: they shake from cycle to cycle, every other one weaker when it is bad
     /// ([`HOARSE_JITTER`] and after); the leak that goes with it is in `chink`. 0 changes nothing
@@ -221,6 +222,8 @@ pub struct ParametricGlottis {
     pub params: GlottisParams,
     pub(crate) pressure_stretch: f64,
     folds: Folds,
+    ventricular: VentricularFolds,
+    pub(crate) ventricular_rest: f64,
     previous_area: f64,
     bridge: f64,
     phase: f64,
@@ -326,6 +329,8 @@ impl ParametricGlottis {
             fs,
             params: DEFAULT_GLOTTIS,
             folds: Folds::default(),
+            ventricular: VentricularFolds::default(),
+            ventricular_rest: 0.95,
             previous_area: 0.0,
             bridge: 0.0,
             phase: phase(7001),
@@ -384,6 +389,7 @@ impl ParametricGlottis {
     /// model is running at a time. Reapplying controls never restarts it.
     pub(crate) fn set_tissue(&mut self, enabled: bool, length: f64, scale: f64, material: Material) {
         if self.folds.active != enabled {
+            self.ventricular = VentricularFolds::default();
             self.recruited = 0.0;
             self.reflex = StretchReflex::default();
             self.previous_area = self.area;
@@ -404,6 +410,16 @@ impl ParametricGlottis {
         &self.folds.state
     }
 
+    /// Area of the ventricular slit (cm²) while the mechanical growl is engaged.
+    pub fn ventricular_area(&self) -> Option<f64> {
+        self.ventricular.active().then_some(self.ventricular.area)
+    }
+
+    #[inline]
+    pub(crate) fn port_load(&self, entrance: f64) -> crate::airway::network::PortLoad {
+        self.ventricular.port_load(self.area, entrance)
+    }
+
     /// Air displaced into the trachea and pharynx by the last tissue step.
     #[inline]
     pub(crate) fn wall_flow(&self) -> Option<[f64; 2]> {
@@ -413,6 +429,7 @@ impl ParametricGlottis {
     /// Reset phase etc.
     pub fn reset(&mut self) {
         self.folds.reset();
+        self.ventricular = VentricularFolds::default();
         self.bridge = 0.0;
         if self.folds.active {
             self.f0_now = 0.0;
@@ -436,12 +453,12 @@ impl ParametricGlottis {
     /// Returns the glottal area (cm²).
     #[inline]
     pub fn next(&mut self, dp: f64) -> f64 {
-        self.next_loaded(dp, 0.0, CM_H2O)
+        self.next_loaded(dp, 0.0, CM_H2O, 0.0)
     }
 
     #[inline]
-    pub(crate) fn next_loaded(&mut self, dp: f64, supra: f64, lung: f64) -> f64 {
-        let mut a = self.area_step(dp, supra, lung);
+    pub(crate) fn next_loaded(&mut self, dp: f64, supra: f64, lung: f64, flow: f64) -> f64 {
+        let mut a = self.area_step(dp, supra, lung, flow);
         if self.bridge > 0.0 {
             a += self.bridge * (self.previous_area - a);
             self.bridge = js_max(0.0, self.bridge - 250.0 / self.fs);
@@ -451,7 +468,7 @@ impl ParametricGlottis {
     }
 
     #[inline]
-    fn area_step(&mut self, dp: f64, supra: f64, lung: f64) -> f64 {
+    fn area_step(&mut self, dp: f64, supra: f64, lung: f64, flow: f64) -> f64 {
         let mut p = self.params;
         // a head register reshapes the pulse on top of the rest (skipped in chest voice, so that
         // voice is exactly what it was)
@@ -571,7 +588,15 @@ impl ParametricGlottis {
                 loss_scale: clamp(1.0 - active * (self.cycle_amp - 1.0), 0.70, 1.50),
             };
             p.open_quotient += VIB_OQ * p.vibrato_pulse * self.vib_swing;
-            let a = self.folds.step(&p, self.fs, dp, supra, motor);
+            let a = if let Some(load) = self.ventricular.advance(&p, 1.0 / self.fs, dp, flow, motor.engagement, self.ventricular_rest) {
+                // The true folds now open into the intermediate pressure.
+                // Keep tracking their cycles independently of the upper pair.
+                let opening = self.folds.step(&p, self.fs, dp - load.drop, supra + load.drop, motor);
+                load.couple(&mut self.folds.wall_flow);
+                opening
+            } else {
+                self.folds.step(&p, self.fs, dp, supra, motor)
+            };
             self.f0_now = self.folds.state.hz;
             self.voicing = self.folds.state.voicing;
             self.phase = self.folds.phase();
@@ -584,11 +609,8 @@ impl ParametricGlottis {
                 let r = nat * exp(-1.0 / (0.020 * self.f0_now));
                 let change = r * (self.cycle_amp - 1.0) + sqrt(1.0 - r * r) * p.shimmer * self.rng.gauss();
                 self.cycle_amp = 1.0 + clamp(change, -0.5, 0.5);
-                if p.growl > 0.0 {
-                    self.growl.cycle(self.f0_now);
-                }
             }
-            return if p.growl > 0.0 { self.growl.choke(a, self.phase, p.growl * self.voicing) } else { a };
+            return a;
         }
         self.f0_now = f0;
 
@@ -792,7 +814,7 @@ impl ParametricGlottis {
 
     /// How many of the smoothed values are denormal (for tests: none should be).
     pub fn denormal_states(&self) -> usize {
-        self.folds.denormals() + [self.reflex.tone, self.dp_sm, self.voicing_sm, self.amp_sm, self.closure_sm, self.static_sm, self.pulse_sm, self.cover.x, self.cover.v, self.contact, self.recruited, self.spread]
+        self.folds.denormals() + self.ventricular.denormals() + [self.reflex.tone, self.dp_sm, self.voicing_sm, self.amp_sm, self.closure_sm, self.static_sm, self.pulse_sm, self.cover.x, self.cover.v, self.contact, self.recruited, self.spread]
             .iter().filter(|x| crate::airway::network::is_denormal(**x)).count()
     }
 
@@ -802,6 +824,7 @@ impl ParametricGlottis {
     pub fn flush_tiny(&mut self) {
         use crate::airway::network::tiny;
         self.folds.flush_tiny();
+        self.ventricular.flush_tiny();
         tiny(&mut self.dp_sm);
         tiny(&mut self.voicing_sm);
         tiny(&mut self.amp_sm);

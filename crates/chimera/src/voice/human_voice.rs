@@ -2,7 +2,7 @@
 //! oversampled internal rate and decimated. The same code renders in real time (the browser's
 //! AudioWorklet, a DAW's audio thread) and offline, sample for sample.
 
-use super::human_airway::{ASPIRATION_HZ, HumanAirway};
+use super::human_airway::{ASPIRATION_HZ, GLOTTAL_ENTRANCE, HumanAirway};
 use super::respiration::{ABDOMEN, ChestWall};
 use super::singing_posture::{PreparedBreath, SingingPosture, shape_swell};
 use crate::airway::decimator::Decimator;
@@ -83,8 +83,8 @@ pub struct VoiceSource {
     /// can only add to it). At 1 a falsetto: thin folds that never quite close.
     #[serde(default)]
     pub falsetto: f64,
-    /// 0..1: the false folds swing with the voice at a half or a third of its rate
-    /// (`GlottisParams::growl`): a growl, enka's unari, a blues rasp.
+    /// 0..1: false-fold constriction for a growl, enka's unari or a blues rasp.
+    /// With Tissue the upper pair responds to flow through the glottis.
     #[serde(default)]
     pub growl: f64,
     /// 0..1: how much the voice shows a note outside its comfortable range (`BodyMix::range`): above it presses, the
@@ -966,8 +966,9 @@ impl HumanVoice {
                 self.lung_flow += lung_coef * (net.u[lung_port] - self.lung_flow);
                 self.lung_acc += net.u[lung_port];
                 net.set_fixed_pressure(lungs, self.p_lung_now + lung_excess * self.lung_flow);
-                let a = self.glottis.next_loaded(net.p[sub_node] - net.p[supra], net.p[supra], self.p_lung_now);
+                let a = self.glottis.next_loaded(net.p[sub_node] - net.p[supra], net.p[supra], self.p_lung_now, net.u[gp]);
                 net.set_port_area(gp, a);
+                net.set_port_load(gp, self.glottis.port_load(GLOTTAL_ENTRANCE));
                 if let Some([below, above]) = self.glottis.wall_flow() {
                     net.ext_flow[sub_node] += below;
                     net.ext_flow[supra] += above;
@@ -1116,6 +1117,7 @@ impl HumanVoice {
         self.clock += dt;
         // contact constraint on the frame computed anyway; re-apply only if a correction was made
         let mut x = self.artic.x;
+        self.glottis.ventricular_rest = x.ventricular_area();
         if nat > 0.0 {
             let vw = nat * self.glottis.voicing;
             let d0 = self.tract_drift[0].step();

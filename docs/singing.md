@@ -74,7 +74,7 @@ shape the person. Sing adds **Range** and **Life** for the performance.
 | Take | 0–99 | Choose a repeatable pattern of small changes in breath, pitch and vocal fold motion. A larger number does not make the changes stronger |
 | Sinuses | 0–100 % | Three more cavities on the nose, beyond the maxillary pair everyone has. Heard when the soft palate is open: ん, or **Style → Nasal** |
 | Falsetto | 0–100 % | The least head register, whatever the note |
-| Growl | 0–100 % | The false folds swing at half the voice's rate (a third above 240 Hz) |
+| Growl | 0–100 % | Bring the false folds together. With Tissue on, the air can set them vibrating. The pulse source uses half the voice's rate, or a third above 240 Hz |
 | Cheeks | 0–100 % | Slack cheeks move with the voice and sound through the skin. Heard most on い and う |
 | Pressed | 0–100 % | How firmly the folds are held together |
 | Lowest, Highest | notes | The range this person sings with ease. Until you set it, it follows the body and the folds: A2–E4 for the average man, G3–C♯5 for the woman. Move both and the change to head voice moves too; widen it, as training does, and it stays |
@@ -147,6 +147,14 @@ They share a single air column and collide with one another. A difference
 of a few percent can change the sound of the attack. Try this on a soft
 vowel, then on a louder one. Large differences can make quiet notes harder
 to start or sustain.
+
+To hear the second pair, try a sustained **ɑ** with the male body,
+**Tissue** on, **Natural** at 100%, 150 Hz and 9 cm of water. Turn
+**Growl** slowly from zero to full. Listen for a lower buzz that comes
+and goes as the pressure and vowel change. The extra resistance can
+quieten the voice. The pitch reading still follows the true folds.
+With a different body or a higher note the two pairs can run at
+different rates. [How the false folds get their drive](tissue.md#the-false-folds)
 
 Hold a key on **Balance**. Each dot pairs simultaneous displacements,
 with the left fold on the horizontal axis and the right on the vertical.
