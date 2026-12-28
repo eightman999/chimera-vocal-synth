@@ -626,16 +626,16 @@ fn place_mic(v: &mut HumanVoice, path: &mut &[MicPoint], frame: usize) {
 
 /// The sidecar opens before rendering. Check both existing files and aliases
 /// of as-yet unwritten outputs before truncating anything.
-fn check_motion_path(path: &str, reserved: &[Option<&str>]) -> Result<(), String> {
+fn check_output_path(label: &str, path: &str, reserved: &[Option<&str>]) -> Result<(), String> {
     let p = Path::new(path);
-    if p.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("wav")) {
+    if label == "--motion" && p.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("wav")) {
         return Err("--motion expects a CSV path, not a WAV file".into());
     }
     if p.is_symlink() && !p.exists() {
-        return Err(format!("--motion {path}: dangling symbolic link"));
+        return Err(format!("{label} {path}: dangling symbolic link"));
     }
     if let Some(parent) = p.parent().filter(|dir| !dir.as_os_str().is_empty()) {
-        std::fs::create_dir_all(parent).map_err(|e| format!("--motion {path}: {e}"))?;
+        std::fs::create_dir_all(parent).map_err(|e| format!("{label} {path}: {e}"))?;
     }
     let resolve = |file: &Path| {
         file.canonicalize().ok().or_else(|| {
@@ -643,9 +643,9 @@ fn check_motion_path(path: &str, reserved: &[Option<&str>]) -> Result<(), String
             Some(absolute.parent()?.canonicalize().ok()?.join(absolute.file_name()?))
         })
     };
-    let target = resolve(p).ok_or_else(|| format!("--motion {path}: invalid path"))?;
+    let target = resolve(p).ok_or_else(|| format!("{label} {path}: invalid path"))?;
     for &other in reserved.iter().flatten() {
-        let conflict = format!("--motion {path} conflicts with {other}");
+        let conflict = format!("{label} {path} conflicts with {other}");
         if resolve(Path::new(other)).as_ref() == Some(&target) {
             return Err(conflict);
         }
@@ -890,7 +890,42 @@ fn saved_voice(text: &str) -> Result<(BodyMix, SourcePatch), String> {
     Ok((body, source))
 }
 
-/// A melody from a JSON file: `{"bpm", "lyrics", "notes": [[midi, beats], ...], "preset"?, "natural"?, "vibrato"?, "support"?, "gain"?, "openness"?, "style"?, "posture"?, "nasal"?, "meter"?, "upbeat"?, "accent"?, "kobushi"?, "shakuri"?, "fall"?, "vibratoLate"?, "register"?, "pitchAdapt"?, "lungs"?, "catchBreath"?, "vibratoPulse"?, "vibratoShape"?, "softness"?, "voice"?, "body"?, "source"?, "stage"?}`.
+/// Keep the atlas out of ordinary renders. Iterate in atlas order so JSON key
+/// order cannot change the rounding of accumulated masses and moments.
+fn body_masses(value: &serde_json::Value) -> Result<Vec<[f64; 11]>, String> {
+    const PARTS: &str = include_str!("../../../tools/anatomy/parts.tsv");
+    let mut pending = std::collections::BTreeMap::new();
+    for (id, value) in value.as_object().ok_or("bodyMass must be an object")? {
+        let scale = value.as_f64().filter(|n| (0.5..=1.5).contains(n))
+            .ok_or_else(|| format!("bodyMass.{id} must be a number in 0.5..=1.5"))?;
+        pending.insert(id.as_str(), scale);
+    }
+    let mut changes = Vec::new();
+    for line in PARTS.lines().skip(1) {
+        if pending.is_empty() { break; }
+        let mut fields = line.split('\t');
+        let id = fields.next().unwrap();
+        let Some(scale) = pending.remove(id) else { continue };
+        if scale == 1.0 { continue; }
+        // Skip name, link and group. A group index of -1 is a rigid part.
+        let mut numbers = fields.skip(3);
+        let mut change = [0.0; 11];
+        change[2] = scale;
+        for (i, x) in change.iter_mut().enumerate() {
+            if i != 2 {
+                *x = numbers.next().and_then(|s| s.parse().ok()).ok_or_else(|| format!("invalid parts.tsv row for {id}"))?;
+            }
+        }
+        changes.push(change);
+    }
+    if let Some((id, _)) = pending.first_key_value() {
+        return Err(format!("bodyMass: unknown part ID {id:?}"));
+    }
+    Ok(changes)
+}
+
+/// A melody from a JSON file: `{"bpm", "lyrics", "notes": [[midi, beats], ...], "preset"?, "natural"?, "vibrato"?, "support"?, "gain"?, "openness"?, "style"?, "posture"?, "nasal"?, "meter"?, "upbeat"?, "accent"?, "kobushi"?, "shakuri"?, "fall"?, "vibratoLate"?, "register"?, "pitchAdapt"?, "lungs"?, "catchBreath"?, "vibratoPulse"?, "vibratoShape"?, "softness"?, "voice"?, "body"?, "source"?, "stage"?, "bodyMass"?}`.
+/// `"bodyMass"` maps part IDs to mass multipliers in 0.5..=1.5. Supply it in the score or a separate file.
 /// The score's optional `"stage"` holds posture and recording geometry, independent of `--voice-file`.
 /// `{"mic":true,"micX":0,"micY":0.5,"micZ":0,"micWidth":0.17}` writes stereo, including with `--float`.
 /// Distances in metres from the lips, +X singer's right, +Y forward, +Z up. Width is capsule spacing.
@@ -934,7 +969,7 @@ fn saved_voice(text: &str) -> Result<(BodyMix, SourcePatch), String> {
 /// flattens what the pressure does to its level, so a render that compares dynamics wants headroom (0.5).
 /// One lyric syllable per sounding note; a note with midi <= 0 is a rest, which splits the
 /// melody into phrases planned separately on one voice.
-/// `render notes <in.json> <out> [body] [--voice-file person.json] [--artic tracks.json] [--tele voice.tele] [--motion body.csv]`.
+/// `render notes <in.json> <out> [body] [--voice-file person.json] [--body-mass parts.json] [--artic tracks.json] [--tele voice.tele] [--motion body.csv]`.
 /// `--motion` streams body motion and support reactions at 50 Hz, including frame zero.
 /// `--artic` also
 /// writes the articulators over time (`{"rate", "body", "keys", "frames"}`), to animate a face in
@@ -947,6 +982,7 @@ pub fn notes(ctx: &Ctx, a: &[String]) -> Result<(), String> {
     let mut tele_out: Option<String> = None;
     let mut motion_out = None;
     let mut voice_file = None;
+    let mut mass_file = None;
     let mut person = None;
     let mut rest = Vec::new();
     let mut it = a.iter();
@@ -957,6 +993,10 @@ pub fn notes(ctx: &Ctx, a: &[String]) -> Result<(), String> {
             voice_file = Some(path.as_str());
             let text = std::fs::read_to_string(path).map_err(|e| format!("--voice-file {path}: {e}"))?;
             person = Some(saved_voice(&text).map_err(|e| format!("--voice-file {path}: {e}"))?);
+        } else if x == "--body-mass" {
+            if mass_file.is_some() { return Err("choose one --body-mass file".into()); }
+            let path = it.next().filter(|x| !x.is_empty() && !x.starts_with("--")).ok_or("--body-mass needs a file")?;
+            mass_file = Some(path.as_str());
         } else if x == "--artic" {
             artic_out = Some(it.next().ok_or("--artic needs a file")?.clone());
         } else if x == "--tele" {
@@ -970,10 +1010,24 @@ pub fn notes(ctx: &Ctx, a: &[String]) -> Result<(), String> {
         }
     }
     let a = &rest[..];
-    let input = a.first().ok_or("render notes <in.json> <out> [male|female|child] [--voice-file person.json] [--artic tracks.json] [--tele voice.tele] [--motion body.csv]")?;
+    let input = a.first().ok_or("render notes <in.json> <out> [male|female|child] [--voice-file person.json] [--body-mass parts.json] [--artic tracks.json] [--tele voice.tele] [--motion body.csv]")?;
     let out_name = wav_name(arg(a, 1, "out/notes"));
     let text = std::fs::read_to_string(input).map_err(|e| format!("{input}: {e}"))?;
     let j: serde_json::Value = serde_json::from_str(&text).map_err(|e| format!("{input}: {e}"))?;
+    let changes = match (j.get("bodyMass"), mass_file) {
+        (Some(_), Some(_)) => return Err("choose one of bodyMass and --body-mass".into()),
+        (Some(value), None) => body_masses(value)?,
+        (None, Some(path)) => {
+            let text = std::fs::read_to_string(path).map_err(|e| format!("--body-mass {path}: {e}"))?;
+            let data: serde_json::Value = serde_json::from_str(&text).map_err(|e| format!("--body-mass {path}: {e}"))?;
+            let value = data.get("bodyMass").ok_or_else(|| format!("--body-mass {path}: missing bodyMass"))?;
+            if data.as_object().is_none_or(|obj| obj.len() != 1) {
+                return Err(format!("--body-mass {path}: expected only bodyMass"));
+            }
+            body_masses(value).map_err(|e| format!("--body-mass {path}: {e}"))?
+        }
+        (None, None) => Vec::new(),
+    };
     let kind = match j.get("voice") {
         None => None,
         Some(v) => {
@@ -1064,6 +1118,9 @@ pub fn notes(ctx: &Ctx, a: &[String]) -> Result<(), String> {
     let mut v = HumanVoice::new(FS, mix.body(), 2);
     let first = raw.iter().find(|n| n[0] > 0.0).ok_or("no notes")?;
     v.set_stage(stage);
+    if !changes.is_empty() {
+        v.set_body_masses(changes.into_iter())?;
+    }
     v.set_source(&SourcePatch {
         f0: Some(midi_to_hz(first[0])),
         voiced: Some(true),
@@ -1115,8 +1172,18 @@ pub fn notes(ctx: &Ctx, a: &[String]) -> Result<(), String> {
         beats += n[1];
     }
     flush(&mut phrase, start, start_beats, &mut v, &mut end);
+    if mass_file.is_some() || j.get("bodyMass").is_some() {
+        let wav = Some(out_name.as_str());
+        check_output_path("WAV", &out_name, &[Some(input), voice_file, mass_file])?;
+        if let Some(path) = artic_out.as_deref() {
+            check_output_path("--artic", path, &[Some(input), voice_file, mass_file, wav])?;
+        }
+        if let Some(path) = tele_out.as_deref() {
+            check_output_path("--tele", path, &[Some(input), voice_file, mass_file, wav, artic_out.as_deref()])?;
+        }
+    }
     if let Some(path) = motion_out {
-        check_motion_path(path, &[Some(input), Some(&out_name), voice_file, artic_out.as_deref(), tele_out.as_deref()])?;
+        check_output_path("--motion", path, &[Some(input), Some(&out_name), voice_file, mass_file, artic_out.as_deref(), tele_out.as_deref()])?;
     }
     let n = js_round(FS * (end + 0.4)) as usize;
     let mut out = vec![0f32; n];

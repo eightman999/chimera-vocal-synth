@@ -24,8 +24,10 @@ usage: chimera <command> [args] [--float]
   render finnish <out> [\"Suomenkielinen teksti.\"] [male|female|child]
   render japanese <out> [\"かなの ぶん。\"] [male|female|child]   (an apostrophe after a mora marks its accent: は'し)
   render song    [outdir] [male|female|child]
-  render notes   <in.json> <out> [male|female|child] [--voice-file person.json] [--artic tracks.json] [--tele voice.tele] [--motion body.csv]
+  render notes   <in.json> <out> [male|female|child] [--voice-file person.json] [--body-mass parts.json] [--artic tracks.json] [--tele voice.tele] [--motion body.csv]
                  (--voice-file uses the person from Sing's Save voice with the score's words, notes and style)
+                 (set \"bodyMass\": {\"FJ3131\": 1.1, \"left_lung\": 0.9} in the score or --body-mass file,
+                 using part IDs from tools/anatomy/parts.tsv and mass multipliers from 0.5 to 1.5)
                  (melody file; midi <= 0 is a rest; \"lang\": \"tr\", \"es\" or \"fi\" reads Latin script accordingly;
                  \"dialect\": \"neutro\", \"rioplatense\", or \"castellano\" selects Spanish;
                  --artic also writes the articulators at 100 Hz;
