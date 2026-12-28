@@ -284,6 +284,8 @@ const VIBRATO_RATE_STRENGTH: f64 = 2.0;
 /// The note's own pitch gesture's strength (the planner's, `planner::plan_timed`): an ornament's
 /// F0 is a weighted mean with it.
 const NOTE_PITCH_STRENGTH: f64 = 6.0;
+/// The first vowel has a longer correction than a connected step.
+pub(crate) const ENTRY_INTONATION: (f64, f64) = (0.045, 0.115);
 /// The kobushi and shakuri gestures' strength: equal to the note's, so the blended pitch is close to
 /// linear in the gesture's raised-cosine activation (a smooth bump, a smooth slide), and the target
 /// is set past the wanted pitch to make up for the mean ([`blend_target`]).
@@ -1447,7 +1449,7 @@ fn pitch_transitions(notes: &[SungNote], vowels: &[(usize, f64, f64)], sounds: &
                 let vowel = held_vowel(&notes[k].syl.nucleus.ipa);
                 let bias = super::planner::vowel_pitch_bias(vowel, o.body);
                 let approach = clamp(1.10 * reach + 0.80 * head - 0.08 + bias, -0.70, 0.70);
-                bump(k, a, approach, 0.045, 0.115);
+                bump(k, a, approach, ENTRY_INTONATION.0, ENTRY_INTONATION.1);
             }
             continue;
         }

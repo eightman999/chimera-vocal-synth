@@ -3,7 +3,9 @@
 use super::human_voice::VoiceSource;
 use crate::anatomy::human::{ArticKey, JAW_MAX, tongue_body_in_head, tongue_body_in_jaw};
 use crate::control::score::{Blended, ControlKey, Gesture, GestureScore, N_CONTROL, activation};
-use crate::math::{clamp, js_max, js_min, smoothstep, sqrt};
+use crate::math::{clamp, exp, js_max, js_min, pow, smoothstep, sqrt};
+use crate::phonetics::sing::ENTRY_INTONATION;
+use crate::sources::tissue::TissueState;
 use crate::phonetics::planner::{EXHALE_LABEL, LIGHT_TAP_SPEED, VOICED_FRICATION_LABEL};
 
 /// The breath the singer prepared for this vowel. Sample its planned
@@ -16,6 +18,12 @@ pub(super) struct PreparedBreath {
 }
 
 impl PreparedBreath {
+    /// A later chunk of the score can complete the planned swell.
+    /// An unrelated addition must not discard an already pruned knot.
+    pub fn affected(&self, g: &Gesture) -> bool {
+        g.targets.has(ControlKey::BREATH) && g.tag.is_none() && g.label_str() == "breath" && activation(g, self.middle) > 0.0
+    }
+
     fn read(score: &GestureScore, middle: f64) -> Self {
         let (mut weight, mut sum) = (0.0, 0.0);
         for g in score.active_at(middle) {
@@ -33,6 +41,68 @@ impl PreparedBreath {
     }
 }
 
+/// Residual rotation at the cricothyroid joint, not a second pitch clock.
+/// The command comes from the existing signed intonation of the first
+/// vowel. The correction waits for *measured* phonation, not score time.
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct FoldPreparation {
+    tilt: f64, // radians, positive lengthens
+    drive: f64,
+    start: Option<u32>,
+    middle: f64,
+    sensed: f64,
+}
+
+impl FoldPreparation {
+    pub fn step(&mut self, posture: &SingingPosture, s: &VoiceSource, tissue: &TissueState, age: f64, dt: f64) -> f64 {
+        if age == 0.0 || age >= 0.420 || posture.entry == 0.0 || s.lungs <= 0.0 || s.lung_support <= 0.0 || !s.voiced || s.pressure <= 0.0 {
+            *self = Self::default();
+            return 1.0;
+        }
+        if self.middle != posture.middle {
+            *self = Self { middle: posture.middle, ..Self::default() };
+        }
+        let cue = posture.approach > 0.0 && posture.nominal > 0.0 && (posture.cue_at - posture.onset).abs() < 0.060;
+        if self.start.is_none() && !cue {
+            return 1.0;
+        }
+        // Require air-driven cycles, even for a late start after a
+        // consonant. A silent opening does not advance the correction.
+        let start = *self.start.get_or_insert(tissue.cycles);
+        if tissue.cycles.wrapping_sub(start) >= 8 {
+            self.sensed += dt * tissue.voicing;
+        }
+        // A pressed attack settles sooner. These are model choices.
+        let delay = 0.070 - 0.040 * clamp(s.onset, -1.0, 1.0);
+        if self.sensed >= delay {
+            self.drive *= 0.040 / (0.040 + dt);
+        } else if cue {
+            // The planner doubles the excursion to blend it with the
+            // equally weighted note. Recover the intended deviation.
+            let mismatch = 0.5 * (posture.approach / posture.nominal - 1.0);
+            self.drive = clamp(0.85 * mismatch, -0.010, 0.010);
+        }
+        self.tilt += dt / (0.030 + dt) * (self.drive - self.tilt);
+        if self.tilt == 0.0 {
+            return 1.0;
+        }
+        // Project the anterior insertion's motion onto the ligament:
+        // BodyParts3D lever arm / chord ≈ 11.48 / 13.45 mm. Use the
+        // first octave's 13–14% elongation as a local motor gain only.
+        let strain = 0.85 * self.tilt;
+        let mix = posture.entry * clamp(s.lung_support, 0.0, 1.0) * clamp(s.lungs, 0.0, 1.0)
+            * smoothstep(0.420, 0.295, age);
+        // Transfer control gradually as the score's preparation ends.
+        // At its peak the scored cue already owns the full departure.
+        let residual = if cue { 1.0 - posture.cue_weight } else { 1.0 };
+        pow(2.0, mix * residual * strain / 0.135)
+    }
+
+    pub fn active(&self) -> bool {
+        self.start.is_some()
+    }
+}
+
 #[derive(Default)]
 pub(super) struct SingingPosture {
     pub(super) scored_pitch: bool,
@@ -46,6 +116,12 @@ pub(super) struct SingingPosture {
     other_opening: f64,
     support: f64,
     pub(super) hold: f64,
+    pub(super) entry: f64,
+    nominal: f64,
+    approach: f64,
+    cue_at: f64,
+    cue_weight: f64,
+    onset: f64,
     middle: f64,
 }
 
@@ -58,24 +134,57 @@ impl SingingPosture {
         if self.hold == 0.0 {
             return 0.0;
         }
+        self.hold * js_min(limit * 0.5, pressure * self.planned(score, saved))
+    }
+
+    fn planned(&self, score: &GestureScore, saved: &mut Option<PreparedBreath>) -> f64 {
         let breath = match *saved {
             Some(b) if b.middle == self.middle => b,
             _ => PreparedBreath::read(score, self.middle),
         };
         *saved = Some(breath);
-        self.hold * js_min(limit * 0.5, pressure * breath.above_rest)
+        breath.above_rest
+    }
+
+    /// The phrase and vowel can both start below their sustained level.
+    /// Recruit the abdominal wall for a *planned* rise, and let it relax
+    /// as the score catches up. Do not lift a deliberately quiet vowel.
+    pub fn abdominal_drive(&self, score: &GestureScore, saved: &mut Option<PreparedBreath>, breath: f64, age: f64) -> f64 {
+        if self.entry == 0.0 || age <= 0.0 || age >= 0.420 || breath <= 0.0 || self.other_opening > 0.0 || self.release > 0.0 {
+            return 0.0;
+        }
+        let rise = self.planned(score, saved);
+        let deficit = js_max(0.0, 1.0 + rise - breath);
+        self.entry * smoothstep(0.0, 0.08, rise) * smoothstep(0.420, 0.305, age)
+            * smoothstep(0.50, 0.78, breath) * js_min(0.25, deficit) * (0.35 + 0.65 * smoothstep(0.280, 0.130, age))
     }
 
     pub fn add(&mut self, g: &Gesture, activation: f64, natural: f64, t: f64) -> f64 {
         let note = g.strength >= 6.0 && g.tag.is_none() && g.targets.has(ControlKey::F0) && g.label_str() == "pitch";
         self.scored_pitch |= note;
+        // A legato overshoot also has label "intonation" and may be
+        // only 6 ms from a pitch change. Recognise the opening ramp.
+        if g.t0 == g.t1 && g.tag.is_none() && g.strength == 6.0
+            && (g.ramp_in - ENTRY_INTONATION.0).abs() < 1e-6
+            && (g.ramp_out - ENTRY_INTONATION.1).abs() < 1e-6
+            && g.label_str() == "intonation"
+        {
+            self.cue_weight = activation;
+            self.approach = g.targets.get(ControlKey::F0).unwrap_or(0.0);
+            self.cue_at = g.t0;
+        }
         let duration = g.t1 - g.t0;
         if duration > 0.38 && note {
             let arrive = smoothstep(0.100, 0.250, t - g.t0);
             let release = smoothstep(0.150, 0.375, g.t1 - t);
-            let w = activation * smoothstep(0.38, 0.70, duration) * arrive * release;
-            if w > self.hold {
+            let sustained = activation * smoothstep(0.38, 0.70, duration);
+            let w = sustained * arrive * release;
+            let entry = sustained * release;
+            if w > self.hold || (self.hold == 0.0 && entry > self.entry) {
                 self.hold = w;
+                self.entry = entry;
+                self.nominal = g.targets.get(ControlKey::F0).unwrap_or(0.0);
+                self.onset = g.t0;
                 self.middle = (g.t0 + g.t1) * 0.5;
             }
         }
@@ -107,6 +216,24 @@ impl SingingPosture {
             return activation * (1.0 - natural * (1.0 - activation));
         }
         activation
+    }
+
+    /// The vocal processes are still converging as expiration starts.
+    /// Approximate the wedge from the change in inter-ligament separation
+    /// along the BodyParts3D model: 13.30 × (5.66 − 1.62) / 2 mm².
+    /// Use only a fraction at breath onset. The posterior air passage
+    /// narrows more slowly than the vibrating edge.
+    pub fn adduction(&self, s: &VoiceSource, age: f64, length: f64, scale: f64) -> (f64, f64) {
+        if !self.scored_pitch || age <= 0.0 || age >= 0.180 || s.lungs <= 0.0 || !s.voiced || s.pressure <= 0.0 {
+            return (0.0, 0.0);
+        }
+        let mix = clamp(s.natural, 0.0, 1.0) * clamp(s.lungs, 0.0, 1.0) * clamp(s.lung_support, 0.0, 1.0);
+        let fraction = 0.12 * (1.0 - clamp(s.onset.abs(), 0.0, 1.0));
+        let area = 0.268 * length * scale * fraction * mix * smoothstep(0.180, 0.125, age);
+        let elapsed = age / clamp(length, 0.55, 1.20);
+        let edge = 0.40 * area * exp(-elapsed / 0.026);
+        let back = 0.60 * area * exp(-elapsed / 0.042);
+        (edge + back, back)
     }
 
     /// Part of the scored opening carries air behind the vibrating edge.
@@ -276,6 +403,89 @@ mod tests {
     fn pitch(duration: f64) -> Gesture {
         let f0 = Targets::default().with(ControlKey::F0, 220.0);
         Gesture::new(0.0, duration, 0.03, 0.03, 6.0, f0).label("pitch")
+    }
+
+    fn supported() -> VoiceSource {
+        VoiceSource { natural: 1.0, tissue: 1.0, lungs: 1.0, lung_support: 0.85, ..DEFAULT_SOURCE }
+    }
+
+    fn opening(hz: f64, rise: f64, fall: f64, at: f64) -> Gesture {
+        let target = Targets::default().with(ControlKey::F0, hz);
+        Gesture::new(at, at, rise, fall, 6.0, target).label("intonation")
+    }
+
+    #[test]
+    fn an_opening_waits_for_working_cycles_and_preserves_the_sign_of_the_approach() {
+        for (hz, sign) in [(212.0, -1.0), (220.0, 0.0), (228.0, 1.0)] {
+            let mut score = GestureScore::new();
+            score.add(pitch(1.5));
+            score.add(opening(hz, ENTRY_INTONATION.0, ENTRY_INTONATION.1, 0.0));
+            let mut m = FoldPreparation::default();
+            let mut tissue = TissueState { cycles: u32::MAX - 3, ..Default::default() };
+            let mut tick = |k: usize, state: &TissueState| {
+                let t = k as f64 / 1000.0;
+                m.step(&posture(&score, t).0, &supported(), state, t + 0.04, 0.001)
+            };
+            assert_eq!(tick(0, &tissue), 1.0, "the plan already supplies the peak");
+            // Silence and seven cycles, including a wrapping counter.
+            for k in 1..145 { tick(k, &tissue); }
+            tissue.cycles = tissue.cycles.wrapping_add(7);
+            tissue.voicing = 1.0;
+            for k in 145..220 { tick(k, &tissue); }
+            let before = tick(220, &tissue);
+            assert!((before - 1.0).abs() <= 0.046);
+            if sign == 0.0 {
+                assert_eq!(before, 1.0);
+            } else {
+                assert!(sign * (before - 1.0) > 0.03);
+            }
+            tissue.cycles += 1;
+            for k in 221..348 { tick(k, &tissue); }
+            assert!((tick(348, &tissue) - 1.0).abs() < 0.01);
+            assert_eq!(tick(381, &tissue), 1.0);
+            assert!(!m.active());
+        }
+    }
+
+    #[test]
+    fn a_connected_pitch_bump_does_not_restart_the_attack() {
+        let mut score = GestureScore::new();
+        score.add(pitch(0.24));
+        let mut next = pitch(0.9);
+        next.t0 += 0.256;
+        next.t1 += 0.256;
+        score.add(next);
+        // Joined step, then the longer bump used across a consonant.
+        score.add(opening(235.0, 0.039, 0.070, 0.246));
+        score.add(opening(230.0, 0.060, 0.075, 0.302));
+        let mut m = FoldPreparation::default();
+        for k in 0..380 {
+            let t = k as f64 / 1000.0;
+            let step = m.step(&posture(&score, t).0, &supported(), &TissueState::default(), t + 0.04, 0.001);
+            assert_eq!(step, 1.0);
+            assert!(!m.active());
+        }
+    }
+
+    #[test]
+    fn a_mechanical_entry_needs_a_known_duration_and_a_supported_breath() {
+        for g in [pitch(0.24), pitch(1.0).tag(2.0), pitch(1.0)] {
+            let mut score = GestureScore::new();
+            score.add(g);
+            score.add(opening(210.0, ENTRY_INTONATION.0, ENTRY_INTONATION.1, 0.0));
+            let p = posture(&score, 0.04).0;
+            for s in [
+                VoiceSource { lungs: 0.0, ..supported() },
+                VoiceSource { lung_support: 0.0, ..supported() },
+                VoiceSource { voiced: false, ..supported() },
+                VoiceSource { pressure: 0.0, ..supported() },
+                supported(),
+            ] {
+                let mut m = FoldPreparation::default();
+                let _ = m.step(&p, &s, &TissueState::default(), 0.08, 0.001);
+                assert_eq!(m.active(), g.tag.is_none() && g.t1 == 1.0 && s == supported());
+            }
+        }
     }
 
     #[test]

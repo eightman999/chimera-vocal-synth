@@ -4,7 +4,7 @@
 
 use super::human_airway::{ASPIRATION_HZ, GLOTTAL_ENTRANCE, HumanAirway};
 use super::respiration::{ABDOMEN, ChestWall};
-use super::singing_posture::{PreparedBreath, SingingPosture, shape_swell};
+use super::singing_posture::{FoldPreparation, PreparedBreath, SingingPosture, shape_swell};
 use crate::airway::decimator::Decimator;
 use crate::airway::network::HF_CORNER_HZ;
 use crate::anatomy::geom::Vec2;
@@ -434,6 +434,7 @@ pub struct HumanVoice {
     register: f64,
     score_f0: Option<f64>,
     prepared_breath: Option<PreparedBreath>,
+    fold_preparation: FoldPreparation,
     /// Last control tick's rate multiplier, including when the base rate itself is zero.
     vibrato_rate_scale: f64,
     lim_env: f64,
@@ -706,6 +707,7 @@ impl HumanVoice {
             register: 0.0,
             score_f0: None,
             prepared_breath: None,
+            fold_preparation: FoldPreparation::default(),
             vibrato_rate_scale: 1.0,
             lim_env: 0.0,
             lim_hold: 0,
@@ -795,7 +797,16 @@ impl HumanVoice {
 
     /// Add gestures (times on the voice clock).
     pub fn schedule(&mut self, gestures: &[Gesture]) {
-        self.score.add_all(gestures);
+        for &g in gestures {
+            self.schedule_one(g);
+        }
+    }
+
+    pub(crate) fn schedule_one(&mut self, g: Gesture) {
+        if self.score.room() != 0 && self.prepared_breath.is_some_and(|b| b.affected(&g)) {
+            self.prepared_breath = None;
+        }
+        self.score.add(g);
     }
 
     /// End the open-ended gestures with this tag now (a sung note's key was released).
@@ -807,6 +818,7 @@ impl HumanVoice {
     pub fn cancel_score(&mut self) {
         self.score.clear();
         self.prepared_breath = None;
+        self.fold_preparation = FoldPreparation::default();
     }
 
     /// breath/voice on (1) or off (0); intermediate values scale the pressure
@@ -1180,6 +1192,18 @@ impl HumanVoice {
         // begin_phrase resets the posterior gap. Transfer this much of
         // the scored opening, preserving the total air passage.
         self.glottis.params.posterior += fricative_gap;
+        if posture.scored_pitch && gate_goal > LUNG_OFF && self.phrase_age < 0.180 {
+            let body = self.airway.body;
+            let (gap, back) = posture.adduction(&self.source, self.phrase_age, body.fold_length, body.scale);
+            // An existing /s/, release or aspirated attack already parts
+            // the processes. Never add another opening on top of it.
+            let g = &mut self.glottis.params;
+            let extra = self.base_abduction + gap - g.abduction;
+            if extra > 0.0 && gap > 0.0 && g.closure <= self.base_closure {
+                g.abduction += extra;
+                g.posterior += extra * (back / gap);
+            }
+        }
         let tau = if gate_goal > self.gate {
             0.025 * (1.0 - 0.55 * attack)
         } else if self.score_breath_hold > 0.0 {
@@ -1196,10 +1220,17 @@ impl HumanVoice {
         crate::airway::network::tiny(&mut self.dc_y);
         crate::airway::network::tiny(&mut self.lim_env);
         crate::airway::network::tiny(&mut self.lung_flow);
+        let tilt = self.fold_preparation.step(&posture, &self.source, self.glottis.tissue_state(), self.phrase_age, dt);
         // the lungs: what the breath delivers of the pressure asked for, by the air left (off: all of it)
         let lungs = if self.source.lungs > 0.0 {
             let pitch = if posture.scored_pitch { self.score_f0 } else { None };
-            self.breathe(gate_goal, pitch, dt)
+            let available = breath_val * (1.0 + NAT_BREATH_DRIFT * nat * self.breath_wander);
+            let drive = if self.fold_preparation.active() {
+                posture.abdominal_drive(&self.score, &mut self.prepared_breath, available, self.phrase_age)
+            } else {
+                0.0
+            };
+            self.breathe(gate_goal, pitch, drive, dt)
         } else {
             self.lungs_off()
         };
@@ -1292,7 +1323,7 @@ impl HumanVoice {
         }
         self.glottis.params.f0 = self.f0 * self.bend_sm;
         self.glottis.pressure_stretch = 0.0;
-        if posture.hold == 0.0 {
+        if posture.hold == 0.0 && !self.fold_preparation.active() {
             self.prepared_breath = None;
         }
         // Pressure stretches the vibrating folds. Use the low end of
@@ -1311,7 +1342,14 @@ impl HumanVoice {
             let bound = 0.018 * self.glottis.params.f0;
             let lift = clamp(2.0 * change, -bound, bound);
             let prepared = posture.prepare(&self.score, &mut self.prepared_breath, self.source.pressure, bound);
-            let shift = nat * clamp(lift - prepared, -bound, bound);
+            let recruited = if self.fold_preparation.active() {
+                js_min(bound * 0.5, self.wall.prepared(self.source.pressure) * clamp(self.source.lungs, 0.0, 1.0))
+            } else {
+                0.0
+            };
+            // Compensation for the same planned pressure passes from
+            // the attack to the sustained note without adding it twice.
+            let shift = nat * clamp(lift - js_max(prepared, recruited), -bound, bound);
             // The reflex senses the residual stretch, in cents to first
             // order (1200 / ln 2). It never sees the requested melody.
             self.glottis.pressure_stretch = posture.hold * shift * 1731.2 / js_max(self.glottis.params.f0, 36.0);
@@ -1320,6 +1358,7 @@ impl HumanVoice {
                 let g = &mut self.glottis.params;
                 let settle = smoothstep(0.200, 0.065, self.phrase_age);
                 g.f0 *= 1.0 - nat * (0.009 + 0.006 * g.thick) * settle;
+                g.f0 *= 1.0 + nat * (tilt - 1.0);
             }
         }
         // smoothed mean flow per tract node (for particle speeds)
@@ -1400,7 +1439,7 @@ impl HumanVoice {
     /// been off for longer than a reaction time (the faster the emptier, [`LUNG_INHALE_DEEP`]), and return the share of the asked-for pressure the
     /// breath delivers: all of it above [`LUNG_KNEE`], falling smoothly to none as the lungs empty,
     /// times the recoil the muscles fail to cancel (`lung_support` < 1).
-    fn breathe(&mut self, gate_goal: f64, pitch: Option<f64>, dt: f64) -> Option<f64> {
+    fn breathe(&mut self, gate_goal: f64, pitch: Option<f64>, drive: f64, dt: f64) -> Option<f64> {
         let k = self.airway.body.scale;
         let k3 = k * k * k;
         let vc = LUNG_VC * k3 / js_min(1.0, self.source.lungs);
@@ -1422,7 +1461,7 @@ impl HumanVoice {
         self.lung_volume = v;
         let x = 1.0 - js_min(1.0, v / LUNG_KNEE);
         let can = 1.0 - x * x;
-        Some(can * self.wall.supply(&self.source, v, self.gate, pitch, dt))
+        Some(can * self.wall.supply(&self.source, v, self.gate, pitch, drive, dt))
     }
 
     /// One control step of a voice with `strain` or `raw`: where the note lies against the range, and how hoarse the folds
@@ -1692,5 +1731,40 @@ impl HumanVoice {
             }
         }
         let _ = n_t;
+    }
+}
+
+#[cfg(test)]
+mod attack_tests {
+    use super::*;
+    use crate::control::score::Targets;
+    use crate::phonetics::sing::ENTRY_INTONATION;
+
+    #[test]
+    fn a_late_breath_knot_can_complete_the_plan_and_cancellation_clears_the_motor() {
+        let mut v = HumanVoice::new(48000.0, BODY_FEMALE, 2);
+        v.set_source(&SourcePatch {
+            natural: Some(1.0), lungs: Some(1.0), lung_support: Some(0.85), tissue: Some(1.0),
+            ..SourcePatch::NONE
+        });
+        let pitch = |hz| Targets::default().with(ControlKey::F0, hz);
+        let air = |level| Targets::default().with(ControlKey::BREATH, level);
+        v.schedule(&[
+            Gesture::new(0.0, 1.4, 0.06, 0.06, 6.0, pitch(260.0)).label("pitch"),
+            Gesture::new(0.0, 0.0, ENTRY_INTONATION.0, ENTRY_INTONATION.1, 6.0, pitch(255.0)).label("intonation"),
+            Gesture::new(0.0, 1.4, 0.03, 0.03, 1.0, air(0.9)).label("breath"),
+        ]);
+        v.render(&mut [0.0; 1600]);
+        assert!(v.fold_preparation.active());
+        assert!(v.prepared_breath.is_some());
+        v.schedule(&[Gesture::new(1.0, 1.1, 0.01, 0.01, 1.0, air(1.2)).label("breath")]);
+        assert!(v.prepared_breath.is_some());
+        v.schedule(&[Gesture::new(0.6, 0.8, 0.01, 0.01, 2.0, air(1.2)).label("breath")]);
+        assert!(v.prepared_breath.is_none());
+        v.render(&mut [0.0; 1600]);
+        assert!(v.prepared_breath.is_some());
+        v.cancel_score();
+        assert!(v.prepared_breath.is_none());
+        assert!(!v.fold_preparation.active());
     }
 }

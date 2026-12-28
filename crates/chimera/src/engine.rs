@@ -252,7 +252,7 @@ impl Engine {
         for mut g in gestures.take(n) {
             g.t0 += off;
             g.t1 += off;
-            self.voice.score.add(g);
+            self.voice.schedule_one(g);
         }
         self.voice.score.refuse(len - n);
         off

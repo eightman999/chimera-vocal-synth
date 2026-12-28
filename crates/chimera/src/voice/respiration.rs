@@ -36,6 +36,7 @@ pub(super) struct ChestWall {
     slow_flow: f64,
     brake: f64, // signed cancellation of the passive recoil
     brace: f64, // expiratory abdominal pressure relative to the ribs
+    recruitment: f64, // additional expiratory activity at the start of a swell
     last_pitch: f64,
     diaphragm: f64, // extra inspiratory effort on a downward leap
     load: f64,      // cycle-averaged dynamic pressure
@@ -52,6 +53,10 @@ impl ChestWall {
         let v = self.volume - REST;
         let rib = self.ribs * v + self.shift;
         [rib, v - rib, self.diaphragm, self.correction]
+    }
+
+    pub fn prepared(&self, pressure: f64) -> f64 {
+        pressure * self.recruitment
     }
 
     pub fn clear(&mut self) {
@@ -107,6 +112,7 @@ impl ChestWall {
         volume: f64,
         gate: f64,
         pitch: Option<f64>,
+        drive: f64,
         dt: f64,
     ) -> f64 {
         let support = clamp(s.lung_support, 0.0, 1.0);
@@ -141,7 +147,14 @@ impl ChestWall {
         // Opposing muscle efforts: −a*brace on ribs, r*brace minus the
         // inspiratory check on the abdomen. Filter only after solving
         // the constraint using the actual volume change.
-        let wall = self.advance(flow, dt, self.brace - self.diaphragm);
+        // Extra abdominal activity raises the shared pressure via the
+        // wall mechanics. Excitation rises faster than it subsides.
+        // No prescribed flow, change to lung volume or audio envelope.
+        let target = support * drive * smoothstep(135.0, 275.0, self.last_pitch);
+        let tau = if target > self.recruitment { 0.010 } else { 0.040 };
+        follow(&mut self.recruitment, target, tau, dt);
+        let abdomen = s.pressure * self.recruitment / ABDOMEN;
+        let wall = self.advance(flow, dt, self.brace - self.diaphragm + abdomen);
         let load = wall - (1.0 - self.ribs) * self.brace;
         follow(&mut self.load, load, 0.021, dt);
 
@@ -161,6 +174,7 @@ impl ChestWall {
             self.slow_flow,
             self.brake,
             self.brace,
+            self.recruitment,
             self.diaphragm,
             self.load,
         ]
@@ -282,7 +296,7 @@ mod tests {
         };
         let mut reference = ChestWall::default();
         for _ in 0..50 {
-            reference.supply(&s, LUNG_FULL, 1.0, None, 0.001);
+            reference.supply(&s, LUNG_FULL, 1.0, None, 0.0, 0.001);
         }
         let correction = reference.motion()[3];
         assert!(correction.abs() > 1e-5);
@@ -292,7 +306,7 @@ mod tests {
             let mut w = ChestWall::default();
             let mut supply = 0.0;
             for _ in 0..50 {
-                supply = w.supply(&s, LUNG_FULL, 1.0, None, 0.001);
+                supply = w.supply(&s, LUNG_FULL, 1.0, None, 0.0, 0.001);
             }
             assert_eq!(w.motion()[3], correction);
             assert!(((supply - 1.0) * s.pressure - natural * lungs * correction).abs() < 1e-12);
@@ -310,7 +324,7 @@ mod tests {
             ..DEFAULT_SOURCE
         };
         let mut w = ChestWall::default();
-        let step = |w: &mut ChestWall, s: &VoiceSource| w.supply(s, LUNG_FULL, 1.0, None, 0.001);
+        let step = |w: &mut ChestWall, s: &VoiceSource| w.supply(s, LUNG_FULL, 1.0, None, 0.0, 0.001);
         for _ in 0..3000 {
             step(&mut w, &s);
         }
