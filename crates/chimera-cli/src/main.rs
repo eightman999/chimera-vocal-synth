@@ -24,7 +24,7 @@ usage: chimera <command> [args] [--float]
   render finnish <out> [\"Suomenkielinen teksti.\"] [male|female|child]
   render japanese <out> [\"かなの ぶん。\"] [male|female|child]   (an apostrophe after a mora marks its accent: は'し)
   render song    [outdir] [male|female|child]
-  render notes   <in.json> <out> [male|female|child] [--voice-file person.json] [--artic tracks.json] [--tele voice.tele]
+  render notes   <in.json> <out> [male|female|child] [--voice-file person.json] [--artic tracks.json] [--tele voice.tele] [--motion body.csv]
                  (--voice-file uses the person from Sing's Save voice with the score's words, notes and style)
                  (melody file; midi <= 0 is a rest; \"lang\": \"tr\", \"es\" or \"fi\" reads Latin script accordingly;
                  \"dialect\": \"neutro\", \"rioplatense\", or \"castellano\" selects Spanish;

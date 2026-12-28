@@ -86,3 +86,94 @@ fn notes_stage_preserves_dry_pcm_and_places_the_mic_in_both_wav_formats() {
     }
     fs::remove_dir(dir).unwrap();
 }
+
+#[test]
+fn motion_observes_the_render_without_changing_audio_or_other_tracks() {
+    let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("notes-motion-{}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    let command = |flags: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_chimera"))
+            .current_dir(&dir)
+            .args(["render", "notes", "input.json", "take"])
+            .args(flags)
+            .output()
+            .unwrap()
+    };
+    let read = |name| fs::read(dir.join(name)).unwrap();
+    let render = |flags: &[&str]| {
+        let result = command(flags);
+        assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+        read("take.wav")
+    };
+    let tracks = ["--artic", "face.json", "--tele", "head.tele"];
+    let motion = ["--motion", "motion.csv"];
+    for mic in [false, true] {
+        let score = json!({
+            "bpm": 152, "lyrics": "あ", "notes": [[60, 1]], "natural": 1, "lungs": 1, "source": { "tissue": 1 },
+            "stage":{"mic":mic, "micX":0.25, "lean":8, "recline":15, "toes":0.75},
+        });
+        fs::write(dir.join("input.json"), score.to_string()).unwrap();
+        let format = if mic { &["--float"][..] } else { &[][..] };
+        let baseline = render(format);
+        let n = check_wav(&baseline, if mic { 2 } else { 1 }, if mic { 32 } else { 16 });
+        assert!(baseline == render(&[format, &motion].concat()));
+        let csv = fs::read_to_string(dir.join("motion.csv")).unwrap();
+        fs::remove_file(dir.join("motion.csv")).unwrap();
+        assert!(baseline == render(&[format, &tracks].concat()));
+        let (face, tele) = (read("face.json"), read("head.tele"));
+        assert!(baseline == render(&[format, &tracks, &motion].concat()));
+        assert!(face == read("face.json") && tele == read("head.tele"));
+        assert!(csv.as_bytes() == read("motion.csv"));
+
+        let mut lines = csv.lines();
+        let keys = lines.next().unwrap().split(',').collect::<Vec<_>>();
+        assert_eq!(keys.len(), 18 + 42 * 3);
+        assert_eq!(keys.iter().collect::<std::collections::HashSet<_>>().len(), keys.len());
+        assert_eq!(&keys[..2], ["frame", "time_s"]);
+        assert_eq!(keys[8], "pressure_delta_cmH2O");
+        assert_eq!(keys[12], "feet_total_n");
+        for names in keys[18..].chunks_exact(3) {
+            let prefix = names[0].strip_suffix("_displacement_m").unwrap();
+            assert_eq!(names[1], format!("{prefix}_velocity_m_s"));
+            assert_eq!(names[2], format!("{prefix}_mass_kg"));
+        }
+        let heart = keys.iter().position(|x| *x == "heart_displacement_m").unwrap();
+        let mut rows = 0;
+        let mut moved = false;
+        for (i, line) in lines.enumerate() {
+            let row = line.split(',').map(|x| x.parse::<f64>().unwrap()).collect::<Vec<_>>();
+            assert!(row.len() == keys.len() && row.iter().all(|x| x.is_finite()));
+            assert_eq!(row[0], (i * 960) as f64);
+            assert_eq!(row[1], i as f64 / 50.);
+            assert!(row[10] > 0. && row[11] > 0. && row[12] > 0.);
+            assert!((row[12] - row[13..=15].iter().sum::<f64>()).abs() < 1e-8);
+            assert!((row[10].powi(2) - row[11].powi(2) - row[12].powi(2)).abs() < 1e-6);
+            assert!((0.0..=1.0).contains(&row[17]));
+            assert!(row[18..].chunks_exact(3).all(|load| load[2] >= 0.));
+            assert!(row[heart + 2] > 0.);
+            moved |= row[heart].abs() > 0. && row[heart + 1].abs() > 0. && row[3] != 0.;
+            rows += 1;
+        }
+        assert_eq!(rows, 1 + n / 960);
+        assert!(moved, "the CSV must contain the moving body");
+    }
+
+    let previous = read("take.wav");
+    for flags in [
+        &["--motion"][..],
+        &["--motion", "--tele", "head.tele"],
+        &["--motion", "a.csv", "--motion", "b.csv"],
+        &["--motion", "./take.wav"],
+        &["--motion", "input.json"],
+        &["--motion", "./face.json", "--artic", "face.json"],
+        &["--motion", "head.tele", "--tele", "./head.tele"],
+    ] {
+        let result = command(flags);
+        assert!(!result.status.success() && String::from_utf8_lossy(&result.stderr).contains("--motion"));
+        assert!(previous == read("take.wav"));
+    }
+    for name in ["input.json", "take.wav", "face.json", "head.tele", "motion.csv"] {
+        fs::remove_file(dir.join(name)).unwrap();
+    }
+    fs::remove_dir(dir).unwrap();
+}

@@ -33,7 +33,8 @@ use chimera::phonetics::{Intonation, Phrase, Plan, Syllable};
 use chimera::voice::human_voice::{DEFAULT_SOURCE, HumanVoice, SCOPE_POINTS, SourcePatch, VoiceTelemetry};
 use chimera::voice::stage::Stage;
 use chimera::voice::types::{voice_type, voice_types};
-use std::io::Read;
+use std::io::{BufWriter, Read, Write};
+use std::path::Path;
 use std::time::Instant;
 
 /// Render `out.len()` samples in 128-sample blocks, as the tools did.
@@ -563,18 +564,109 @@ impl TeleRecorder {
     }
 }
 
+const MOTION_HOP: usize = FS as usize / 50;
+
+/// The sidecar opens before rendering. Check both existing files and aliases
+/// of as-yet unwritten outputs before truncating anything.
+fn check_motion_path(path: &str, reserved: &[Option<&str>]) -> Result<(), String> {
+    let p = Path::new(path);
+    if p.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("wav")) {
+        return Err("--motion expects a CSV path, not a WAV file".into());
+    }
+    if p.is_symlink() && !p.exists() {
+        return Err(format!("--motion {path}: dangling symbolic link"));
+    }
+    if let Some(parent) = p.parent().filter(|dir| !dir.as_os_str().is_empty()) {
+        std::fs::create_dir_all(parent).map_err(|e| format!("--motion {path}: {e}"))?;
+    }
+    let resolve = |file: &Path| {
+        file.canonicalize().ok().or_else(|| {
+            let absolute = std::path::absolute(file).ok()?;
+            Some(absolute.parent()?.canonicalize().ok()?.join(absolute.file_name()?))
+        })
+    };
+    let target = resolve(p).ok_or_else(|| format!("--motion {path}: invalid path"))?;
+    for &other in reserved.iter().flatten() {
+        let conflict = format!("--motion {path} conflicts with {other}");
+        if resolve(Path::new(other)).as_ref() == Some(&target) {
+            return Err(conflict);
+        }
+        #[cfg(unix)]
+        if let (Ok(a), Ok(b)) = (p.metadata(), std::fs::metadata(other)) {
+            use std::os::unix::fs::MetadataExt;
+            if (a.dev(), a.ino()) == (b.dev(), b.ino()) {
+                return Err(conflict);
+            }
+        }
+    }
+    Ok(())
+}
+
+/// A separate stream so the existing replay formats and their clocks stay unchanged.
+/// Frame 0 precedes the first sample. Later rows count completed audio frames per
+/// channel. Only the last respiratory state is observed, without resetting it.
+struct MotionCsv<'a> {
+    path: &'a str,
+    out: BufWriter<std::fs::File>,
+}
+
+impl<'a> MotionCsv<'a> {
+    fn open(path: &'a str, v: &HumanVoice) -> Result<Self, String> {
+        let mut csv = Self {
+            path,
+            out: BufWriter::new(std::fs::File::create(path).map_err(|e| format!("--motion {path}: {e}"))?),
+        };
+        csv.header(v).map_err(|e| format!("--motion {path}: {e}"))?;
+        csv.snap(v, 0)?;
+        Ok(csv)
+    }
+
+    fn header(&mut self, v: &HumanVoice) -> std::io::Result<()> {
+        write!(self.out, "frame,time_s,cop_forward_m,rib_expansion_m,diaphragm_anterior_m,diaphragm_posterior_m,\
+            abdomen_m,transmitted_height_cm,pressure_delta_cmH2O,hallux_n,weight_n,back_rest_n,feet_total_n,\
+            feet_heel_n,feet_ball_n,feet_hallux_n,support_moment_nm,effort_fraction")?;
+        for load in v.body_loads() {
+            let name = load.name;
+            write!(self.out, ",{name}_displacement_m,{name}_velocity_m_s,{name}_mass_kg")?;
+        }
+        writeln!(self.out)
+    }
+
+    fn row(&mut self, v: &HumanVoice, frame: usize) -> std::io::Result<()> {
+        write!(self.out, "{frame},{}", frame as f64 / FS)?;
+        for value in v.stage_motion() {
+            write!(self.out, ",{value}")?;
+        }
+        let b = v.body_balance();
+        let [heel, ball, toe] = b.feet_n;
+        for value in [b.weight_n, b.back_rest_n, heel + ball + toe, heel, ball, toe, b.support_moment_nm, b.effort] {
+            write!(self.out, ",{value}")?;
+        }
+        for load in v.body_loads() {
+            write!(self.out, ",{},{},{}", load.displacement_m, load.velocity_m_s, load.mass_kg)?;
+        }
+        writeln!(self.out)
+    }
+
+    fn snap(&mut self, v: &HumanVoice, frame: usize) -> Result<(), String> {
+        self.row(v, frame).map_err(|e| format!("--motion {}: {e}", self.path))
+    }
+}
+
 /// Render like `render_blocks`, recording the articulators every `ARTIC_RATE`th of a second
 /// (`artic`: frame i is the state at i / ARTIC_RATE s, plus one at the end) and/or the telemetry
-/// every `TELE_HOP` samples (`tele`). The two cadences are independent; taking telemetry is the
+/// every `TELE_HOP` samples (`tele`) and body motion at 50 Hz. The cadences are independent. Taking telemetry is the
 /// only thing that resets its RMS levels. The voice runs sample by sample, so the sound is the
 /// same either way.
 fn render_tracked(
-    v: &mut HumanVoice, out: &mut [f32], mut right: Option<&mut [f32]>, artic: bool, tele: bool,
+    v: &mut HumanVoice, out: &mut [f32], mut right: Option<&mut [f32]>, artic: bool, tele: bool, motion: Option<&str>,
 ) -> Result<(Vec<Vec<f64>>, Option<TeleRecorder>), String> {
     let a_hop = FS as usize / ARTIC_RATE;
     let frame = |v: &HumanVoice| ArticKey::ALL.iter().map(|k| js_round(v.artic.x.get(*k) * 1e4) / 1e4).collect();
     let mut frames = if artic { vec![frame(v)] } else { Vec::new() };
     let mut rec = if tele { Some(TeleRecorder::new(v)) } else { None };
+    let mut motion = motion.map(|path| MotionCsv::open(path, v)).transpose()?;
+    let mut next_m = MOTION_HOP;
     let n = out.len();
     let (mut pos, mut next_a, mut next_t) = (0usize, a_hop, TELE_HOP);
     while pos < n {
@@ -584,6 +676,9 @@ fn render_tracked(
         }
         if tele {
             end = end.min(next_t);
+        }
+        if motion.is_some() {
+            end = end.min(next_m);
         }
         if let Some(r) = right.as_deref_mut() {
             for (left, right) in out[pos..end].chunks_mut(128).zip(r[pos..end].chunks_mut(128)) {
@@ -603,6 +698,15 @@ fn render_tracked(
             r.snap(v)?;
             next_t += TELE_HOP;
         }
+        if let Some(csv) = &mut motion
+            && pos == next_m
+        {
+            csv.snap(v, pos)?;
+            next_m += MOTION_HOP;
+        }
+    }
+    if let Some(mut csv) = motion {
+        csv.out.flush().map_err(|e| format!("--motion {}: {e}", csv.path))?;
     }
     Ok((frames, rec))
 }
@@ -756,7 +860,9 @@ fn saved_voice(text: &str) -> Result<(BodyMix, SourcePatch), String> {
 /// flattens what the pressure does to its level, so a render that compares dynamics wants headroom (0.5).
 /// One lyric syllable per sounding note; a note with midi <= 0 is a rest, which splits the
 /// melody into phrases planned separately on one voice.
-/// `render notes <in.json> <out> [body] [--voice-file person.json] [--artic tracks.json] [--tele voice.tele]`: `--artic` also
+/// `render notes <in.json> <out> [body] [--voice-file person.json] [--artic tracks.json] [--tele voice.tele] [--motion body.csv]`.
+/// `--motion` streams body motion and support reactions at 50 Hz, including frame zero.
+/// `--artic` also
 /// writes the articulators over time (`{"rate", "body", "keys", "frames"}`), to animate a face in
 /// sync; `--tele` writes the voice's whole telemetry over time (see `TeleRecorder`), which the
 /// app's duet page replays on a 3D head. The melody file may give `"syllables"` (IPA
@@ -765,6 +871,8 @@ fn saved_voice(text: &str) -> Result<(BodyMix, SourcePatch), String> {
 pub fn notes(ctx: &Ctx, a: &[String]) -> Result<(), String> {
     let mut artic_out: Option<String> = None;
     let mut tele_out: Option<String> = None;
+    let mut motion_out = None;
+    let mut voice_file = None;
     let mut person = None;
     let mut rest = Vec::new();
     let mut it = a.iter();
@@ -772,18 +880,23 @@ pub fn notes(ctx: &Ctx, a: &[String]) -> Result<(), String> {
         if x == "--voice-file" {
             if person.is_some() { return Err("choose one --voice-file".into()); }
             let path = it.next().ok_or("--voice-file needs a file")?;
+            voice_file = Some(path.as_str());
             let text = std::fs::read_to_string(path).map_err(|e| format!("--voice-file {path}: {e}"))?;
             person = Some(saved_voice(&text).map_err(|e| format!("--voice-file {path}: {e}"))?);
         } else if x == "--artic" {
             artic_out = Some(it.next().ok_or("--artic needs a file")?.clone());
         } else if x == "--tele" {
             tele_out = Some(it.next().ok_or("--tele needs a file")?.clone());
+        } else if x == "--motion" {
+            if motion_out.is_some() { return Err("choose one --motion file".into()); }
+            let path = it.next().filter(|x| !x.is_empty() && !x.starts_with("--")).ok_or("--motion needs a CSV file")?;
+            motion_out = Some(path.as_str());
         } else {
             rest.push(x.clone());
         }
     }
     let a = &rest[..];
-    let input = a.first().ok_or("render notes <in.json> <out> [male|female|child] [--voice-file person.json] [--artic tracks.json] [--tele voice.tele]")?;
+    let input = a.first().ok_or("render notes <in.json> <out> [male|female|child] [--voice-file person.json] [--artic tracks.json] [--tele voice.tele] [--motion body.csv]")?;
     let out_name = wav_name(arg(a, 1, "out/notes"));
     let text = std::fs::read_to_string(input).map_err(|e| format!("{input}: {e}"))?;
     let j: serde_json::Value = serde_json::from_str(&text).map_err(|e| format!("{input}: {e}"))?;
@@ -927,10 +1040,13 @@ pub fn notes(ctx: &Ctx, a: &[String]) -> Result<(), String> {
         beats += n[1];
     }
     flush(&mut phrase, start, start_beats, &mut v, &mut end);
+    if let Some(path) = motion_out {
+        check_motion_path(path, &[Some(input), Some(&out_name), voice_file, artic_out.as_deref(), tele_out.as_deref()])?;
+    }
     let n = js_round(FS * (end + 0.4)) as usize;
     let mut out = vec![0f32; n];
     let mut right = stage.mic.then(|| vec![0f32; n]);
-    let (frames, rec) = render_tracked(&mut v, &mut out, right.as_deref_mut(), artic_out.is_some(), tele_out.is_some())?;
+    let (frames, rec) = render_tracked(&mut v, &mut out, right.as_deref_mut(), artic_out.is_some(), tele_out.is_some(), motion_out)?;
     let level = if let Some(r) = right {
         crate::wav::write_channels(&out_name, [&out, &r], FS as u32, ctx.float).map_err(|e| format!("{out_name}: {e}"))?;
         js_max(peak(&out), peak(&r))
@@ -939,6 +1055,9 @@ pub fn notes(ctx: &Ctx, a: &[String]) -> Result<(), String> {
         peak(&out)
     };
     println!("{out_name}: {} s, peak {}, {} notes", fixed(n as f64 / FS, 2), fixed(level, 3), sounding);
+    if let Some(path) = motion_out {
+        println!("{path}: {} motion frames every {MOTION_HOP} samples", 1 + n / MOTION_HOP);
+    }
     if let Some(path) = &artic_out {
         let j = serde_json::json!({"rate": ARTIC_RATE, "body": mix.nearest().as_str(), "keys": ArticKey::NAMES, "frames": frames});
         std::fs::write(path, j.to_string()).map_err(|e| format!("{path}: {e}"))?;
