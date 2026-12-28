@@ -248,7 +248,7 @@ fn growing_and_releasing_a_second_pair_of_folds_does_not_allocate() {
 
 #[test]
 fn a_moving_stereo_pair_and_body_controls_do_not_allocate_or_free() {
-    use chimera::voice::{human_voice::SourcePatch, stage::Stage};
+    use chimera::voice::{human_voice::{SourcePatch, VowelProfile}, stage::Stage};
     let mut e = Engine::new(48000.);
     e.set_source(&SourcePatch { tissue: Some(1.), natural: Some(1.), lungs: Some(1.), ..SourcePatch::NONE });
     e.set_gate(1.);
@@ -263,6 +263,7 @@ fn a_moving_stereo_pair_and_body_controls_do_not_allocate_or_free() {
         let t = i as f64 / 128.;
         // Reweight the diaphragm, with no heap traffic even during live edits.
         row[2] = 0.5 + t;
+        e.voice_mut().set_vowel_dynamics(t, VowelProfile::ALL[i % VowelProfile::ALL.len()]);
         e.voice_mut().set_body_masses([row].into_iter()).unwrap();
         e.set_stage(Stage { mic: !(64..80).contains(&i), mic_x: t - 0.5,
             knees: 20. * t, lean: 10. * t, arms: 80. * t, brace: t, ..Stage::default() });

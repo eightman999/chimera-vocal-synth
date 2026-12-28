@@ -103,10 +103,56 @@ impl FoldPreparation {
     }
 }
 
+/// A reference contrast for /a/, chosen independently of the singer.
+/// The order also defines the numerical profile in the browser.
+#[derive(Default, Clone, Copy, Debug, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum VowelProfile {
+    #[default]
+    Mean,
+    Soprano,
+    Mezzo,
+    Tenor,
+    Baritone,
+}
+
+impl VowelProfile {
+    pub const ALL: [Self; 5] = [Self::Mean, Self::Soprano, Self::Mezzo, Self::Tenor, Self::Baritone];
+
+    /// Echternach et al. (2016), Fig. 5, CC BY 4.0, see docs/whole-body.md.
+    /// Within each pitch subtract mf from pp and ff, average the paired
+    /// differences, then convert to reference cm. Lip opening, jaw opening
+    /// and downward travel of the larynx. Some soft contrasts change sign.
+    fn offsets(self, pressure: f64) -> [f64; 3] {
+        let (soft, loud) = match self {
+            Self::Mean     => ([-0.155, -0.044, -0.069], [0.685, 0.364, 0.530]),
+            Self::Soprano  => ([-0.162, -0.044, -0.097], [0.616, 0.417, 0.309]),
+            Self::Mezzo    => ([-0.495, -0.541, -0.541], [0.881, 0.539, 0.520]),
+            Self::Tenor    => ([ 0.096,  0.177,  0.313], [0.453, 0.210, 0.878]),
+            Self::Baritone => ([-0.055,  0.232,  0.058], [0.814, 0.272, 0.488]),
+        };
+        // Assumed pressure landmarks, independent of scanner audio level.
+        if pressure < 9.0 {
+            let gain = clamp((9.0 - pressure) / 2.5, 0.0, 1.0);
+            soft.map(|x| gain * x)
+        } else {
+            let gain = clamp((pressure - 9.0) / 3.0, 0.0, 1.0);
+            loud.map(|x| gain * x)
+        }
+    }
+}
+
+#[derive(Default, Clone, Copy, Debug)]
+pub(crate) struct VowelDynamics {
+    pub amount: f64,
+    pub profile: VowelProfile,
+}
+
 #[derive(Default)]
 pub(super) struct SingingPosture {
     pub(super) scored_pitch: bool,
     voiced_air: f64,
+    open_a: f64,
     close_front: f64,
     mid_front: f64,
     close_back: f64,
@@ -203,6 +249,7 @@ impl SingingPosture {
         if g.targets.get(ArticKey::Jaw).is_some() {
             let weight = activation * g.strength;
             match g.label_str() {
+                "a" | "a̠" | "ɑ" => self.open_a += weight,
                 "i\u{31d}" => self.close_front += weight,
                 "e̞" => self.mid_front += weight,
                 "ɯ̠" => self.close_back += weight,
@@ -248,13 +295,13 @@ impl SingingPosture {
         0.5 * natural * (share * opening)
     }
 
-    /// Approximate the singer's posture at a loud setting in template cm.
+    /// Approximate the singer's posture at a given effort in template cm.
     /// Use the intended driving pressure, independent of the instantaneous
     /// pressure oscillations and the planned swell. The jaw carries the
     /// tongue, while the root and larynx move with the available aperture.
-    pub fn forte(&self, b: &mut [Blended; N_CONTROL], pressure: f64, natural: f64) {
+    pub fn forte(&self, b: &mut [Blended; N_CONTROL], pressure: f64, natural: f64, response: VowelDynamics) {
         use ArticKey::*;
-        if !self.scored_pitch || pressure <= 9.0 {
+        if !self.scored_pitch || (pressure <= 9.0 && (response.amount == 0.0 || self.open_a == 0.0)) {
             return;
         }
         let breath = b[ControlKey::BREATH.index()];
@@ -269,10 +316,22 @@ impl SingingPosture {
         let drive = natural * vowel * clamp((pressure - 9.0) / 3.0, 0.0, 1.0);
         let lips = smoothstep(0.0, 1.2, b[LipAp.index()].value);
         let jaw = smoothstep(0.02, 1.0, b[Jaw.index()].value);
-        b[LipAp.index()].value += 0.26 * drive * lips;
-        b[Jaw.index()].value = clamp(b[Jaw.index()].value + 0.16 * drive * jaw, 0.0, JAW_MAX);
+        let mut lip_opening = 0.26 * drive * lips;
+        let mut jaw_opening = 0.16 * drive * jaw;
+        let mut lowering = 0.10 * drive * jaw;
+        if response.amount > 0.0 && self.open_a > 0.0 {
+            // Blend once. Give an overlapping vowel its own share.
+            let share = response.amount * js_min(1.0, self.open_a / common);
+            let [lip, mandible, down] = response.profile.offsets(pressure);
+            let effort = natural * vowel;
+            lip_opening += share * (effort * lips * lip - lip_opening);
+            jaw_opening += share * (effort * jaw * mandible - jaw_opening);
+            lowering += share * (effort * jaw * down - lowering);
+        }
+        b[LipAp.index()].value += lip_opening;
+        b[Jaw.index()].value = clamp(b[Jaw.index()].value + jaw_opening, 0.0, JAW_MAX);
         b[Root.index()].value += 0.11 * drive * jaw;
-        b[Larynx.index()].value -= 0.10 * drive * jaw;
+        b[Larynx.index()].value -= lowering;
     }
 
     /// At high F0 the jaw opens to raise the first resonance, but い/え
@@ -526,6 +585,45 @@ mod tests {
     }
 
     #[test]
+    fn soft_contrasts_are_signed_and_only_the_open_vowels_share_moves() {
+        use ArticKey::*;
+        let mut rest = [Blended::default(); N_CONTROL];
+        for key in [Jaw, TbX, TbY, LipAp, Root, Larynx] {
+            rest[key.index()].weight = 1.0;
+        }
+        rest[Jaw.index()].value = 1.4;
+        rest[LipAp.index()].value = 1.6;
+        rest[ControlKey::BREATH.index()] = Blended { value: 1.0, weight: 1.0, speed: 1.0 };
+        let at = |profile, pressure, amount, open_a, mut b: [Blended; N_CONTROL]| {
+            let posture = SingingPosture { scored_pitch: true, open_a, ..Default::default() };
+            posture.forte(&mut b, pressure, 1., VowelDynamics { amount, profile });
+            [LipAp, Jaw, Larynx].map(|k| b[k.index()].value - rest[k.index()].value)
+        };
+        for p in VowelProfile::ALL {
+            assert_eq!(at(p, 9., 1., 1., rest), [0.; 3]);
+            for pressure in [6.5, 12.] {
+                let plain = at(p, pressure, 0., 1., rest);
+                let full = at(p, pressure, 1., 1., rest);
+                assert_eq!(at(p, pressure, 1., 0., rest), plain);
+                let mixed = at(p, pressure, 1., 0.5, rest);
+                assert_eq!(mixed, at(p, pressure, 0.5, 1., rest));
+                for i in 0..3 {
+                    assert!((mixed[i] - (plain[i] + full[i]) * 0.5).abs() < 1e-12);
+                }
+                let mut consonant = rest;
+                consonant[Root.index()].weight = 2.;
+                assert_eq!(at(p, pressure, 1., 1., consonant), [0.; 3]);
+            }
+            assert_eq!(at(p, 12., 1., 1., rest), at(p, 22., 1., 1., rest));
+            assert_eq!(at(p, 6.5, 1., 1., rest), at(p, 2., 1., 1., rest));
+        }
+        let soft = at(VowelProfile::Tenor, 6.5, 1., 1., rest);
+        assert!(soft[0] > 0. && soft[1] > 0. && soft[2] < 0.);
+        let soft = at(VowelProfile::Mezzo, 6.5, 1., 1., rest);
+        assert!(soft[0] < 0. && soft[1] < 0. && soft[2] > 0.);
+    }
+
+    #[test]
     fn only_a_loud_scored_open_vowel_moves_for_forte() {
         use ArticKey::*;
         let mut b = [Blended::default(); N_CONTROL];
@@ -538,25 +636,25 @@ mod tests {
         let posture = SingingPosture { scored_pitch: true, ..Default::default() };
         let values = |b: &[Blended; N_CONTROL]| [Jaw, LipAp, Root, Larynx].map(|k| b[k.index()].value);
         let idle = values(&b);
-        SingingPosture::default().forte(&mut b, 12.0, 1.0);
-        posture.forte(&mut b, 6.5, 1.0);
-        posture.forte(&mut b, 9.0, 1.0);
-        posture.forte(&mut b, 12.0, 0.0);
+        SingingPosture::default().forte(&mut b, 12.0, 1.0, VowelDynamics::default());
+        posture.forte(&mut b, 6.5, 1.0, VowelDynamics::default());
+        posture.forte(&mut b, 9.0, 1.0, VowelDynamics::default());
+        posture.forte(&mut b, 12.0, 0.0, VowelDynamics::default());
         assert_eq!(values(&b), idle);
         let mut consonant = b;
         consonant[Root.index()].weight = 2.0;
-        posture.forte(&mut consonant, 12.0, 1.0);
+        posture.forte(&mut consonant, 12.0, 1.0, VowelDynamics::default());
         assert_eq!(values(&consonant), idle);
         let mut stop = b;
         stop[LipAp.index()].value = 0.0;
         let closure = values(&stop);
-        posture.forte(&mut stop, 12.0, 1.0);
+        posture.forte(&mut stop, 12.0, 1.0, VowelDynamics::default());
         assert_eq!(values(&stop), closure);
         let mut middle = b;
         let mut peak = b;
-        posture.forte(&mut middle, 10.5, 1.0);
-        posture.forte(&mut peak, 22.0, 1.0);
-        posture.forte(&mut b, 12.0, 1.0);
+        posture.forte(&mut middle, 10.5, 1.0, VowelDynamics::default());
+        posture.forte(&mut peak, 22.0, 1.0, VowelDynamics::default());
+        posture.forte(&mut b, 12.0, 1.0, VowelDynamics::default());
         assert_eq!(values(&b), values(&peak));
         for (i, loud) in values(&b).into_iter().enumerate() {
             let direction = if i == 3 { -1.0 } else { 1.0 };

@@ -6,7 +6,8 @@ use super::human_airway::{ASPIRATION_HZ, GLOTTAL_ENTRANCE, HumanAirway};
 use super::microphone::Microphone;
 use super::stage::Stage;
 use super::respiration::{ABDOMEN, ChestWall};
-use super::singing_posture::{FoldPreparation, PreparedBreath, SingingPosture, shape_swell};
+pub use super::singing_posture::VowelProfile;
+use super::singing_posture::{FoldPreparation, PreparedBreath, SingingPosture, VowelDynamics, shape_swell};
 use crate::airway::decimator::Decimator;
 use crate::airway::network::HF_CORNER_HZ;
 use crate::anatomy::geom::Vec2;
@@ -385,6 +386,7 @@ pub struct HumanVoice {
     pub source: VoiceSource,
     dec: Decimator,
     stage: Stage,
+    pub(crate) vowel_dynamics: VowelDynamics,
     receiver: Microphone,
     // Differentiate at the network tick, before the shared decimation delay.
     radiation: [Decimator; 2],
@@ -676,6 +678,7 @@ impl HumanVoice {
             source: DEFAULT_SOURCE,
             dec: Decimator::new(m),
             stage: Stage::default(),
+            vowel_dynamics: VowelDynamics::default(),
             receiver: Microphone::new(fs_out),
             radiation: [Decimator::new(m), Decimator::new(m)],
             last_flow: [0.; 2],
@@ -770,6 +773,13 @@ impl HumanVoice {
             self.artic.tip_free = t;
         }
         self.artic.set_target(values);
+    }
+
+    /// Blend the standard open vowel response toward the measured pp/mf/ff
+    /// contrasts. This performance setting leaves the voice and score alone.
+    pub fn set_vowel_dynamics(&mut self, amount: f64, profile: VowelProfile) {
+        let amount = if amount.is_finite() { amount.clamp(0., 1.) } else { 0. };
+        self.vowel_dynamics = VowelDynamics { amount, profile };
     }
 
     pub fn stage(&self) -> Stage {
@@ -1188,7 +1198,7 @@ impl HumanVoice {
             if self.source.tissue >= 0.5 && nat > 0.0 {
                 self.score.blend_with(t, &mut self.blend, ring, |g, a| posture.add(g, a, nat, t));
                 posture.shape(&mut self.blend, self.airway.body.scale, nat);
-                posture.forte(&mut self.blend, self.source.pressure, nat);
+                posture.forte(&mut self.blend, self.source.pressure, nat, self.vowel_dynamics);
             } else {
                 self.score.blend_with(t, &mut self.blend, ring, |_, a| a);
             }
