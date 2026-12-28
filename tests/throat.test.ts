@@ -51,7 +51,7 @@ test("the change at the survey slice is an area ratio, including pose and taper"
 });
 
 test("the rising example averages all five vowels and a large request reports only the attainable change", () => {
-  expect(REFERENCES[1].deltaMm).toBe((8 + 8 - 1 + 8 + 16) / 5);
+  expect(REFERENCES[1].deltaMm).toBeCloseTo((8 + 8 - 1 + 8 + 16) / 5, 8);
   const m = new VoiceModel({ female: 0, child: 0 }, 16000);
   try {
     const pose = throatPose(m, { deltaMm: 16, ratio: 3 }, "u")!;
