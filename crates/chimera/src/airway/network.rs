@@ -139,6 +139,31 @@ impl PortSpec {
     }
 }
 
+// A series branch never has a PortSpec. Reuse that space for its transient
+// coefficients, keeping the construction data for ports intact across finalize.
+#[derive(Clone, Copy, Debug)]
+enum BranchData {
+    Port(PortSpec),
+    Moving,
+    Fixed([f64; 5]), // L, R, Rh, K forward, K backward
+}
+
+const _: () = assert!(size_of::<BranchData>() <= size_of::<Option<PortSpec>>());
+
+#[derive(Clone, Copy, PartialEq)]
+enum Pass {
+    Direct,
+    Fill,
+    Reuse,
+}
+
+// Runs belong to one render call, not to the network. Even direct edits
+// to public geometry between renders are visible on the first sample.
+pub(crate) struct GeometryRun {
+    pass: Pass,
+    nodes: std::ops::Range<usize>,
+}
+
 /// Linearised element values for frequency-domain analysis.
 #[derive(Clone, Debug)]
 pub struct LinearElements {
@@ -313,7 +338,7 @@ pub struct AirwayNetwork {
     b_a: Vec<usize>,
     b_b: Vec<usize>,
     b_kind: Vec<u8>,
-    port_specs: Vec<Option<PortSpec>>,
+    branch_data: Vec<BranchData>,
     pub u: Vec<f64>,
     mom: Vec<f64>,
     l_prev: Vec<f64>,
@@ -455,7 +480,7 @@ impl AirwayNetwork {
             b_a: Vec::new(),
             b_b: Vec::new(),
             b_kind: Vec::new(),
-            port_specs: Vec::new(),
+            branch_data: Vec::new(),
             u: Vec::new(),
             mom: Vec::new(),
             l_prev: Vec::new(),
@@ -624,7 +649,7 @@ impl AirwayNetwork {
         self.b_a.push(a);
         self.b_b.push(b);
         self.b_kind.push(kind);
-        self.port_specs.push(spec);
+        self.branch_data.push(spec.map_or(BranchData::Moving, BranchData::Port));
         self.b_a.len() - 1
     }
 
@@ -743,7 +768,7 @@ impl AirwayNetwork {
         self.port_extra_r = zf(b);
         self.branch_area = zf(b);
         for j in 0..b {
-            if let Some(s) = self.port_specs[j] {
+            if let BranchData::Port(s) = self.branch_data[j] {
                 self.port_area[j] = s.area;
                 self.port_area_target[j] = s.area;
                 self.port_len[j] = s.length;
@@ -1011,6 +1036,30 @@ impl AirwayNetwork {
 
     /// Advance one internal sample. Returns radiated pressure (arbitrary units ∝ dU_rad/dt).
     pub fn step(&mut self) -> f64 {
+        self.advance::<false>(&mut GeometryRun { pass: Pass::Direct, nodes: 0..self.n_nodes })
+    }
+
+    /// No external geometry, wall or loss edits until the run ends. Ordinary
+    /// pressure, flow and port changes (including the glottis) are unrestricted.
+    pub(crate) fn geometry_run(&self, frames: usize, steps: i64) -> GeometryRun {
+        // For short spans setup costs more than the saved arithmetic.
+        let pass = if frames >= 4 && steps >= 4 { Pass::Fill } else { Pass::Direct };
+        GeometryRun { pass, nodes: 0..self.n_nodes }
+    }
+
+    pub(crate) fn step_in_run(&mut self, run: &mut GeometryRun) -> f64 {
+        if run.pass == Pass::Direct {
+            self.step()
+        } else {
+            self.advance::<true>(run)
+        }
+    }
+
+    // Keep the direct path free of cache tests in its per-branch loop.
+    // It also serves callers that send just one or two output frames.
+    fn advance<const CACHE: bool>(&mut self, run: &mut GeometryRun) -> f64 {
+        let pass = if CACHE { run.pass } else { Pass::Direct };
+        let nodes = if CACHE { run.nodes.clone() } else { 0..self.n_nodes };
         let n = self.n_nodes;
         let nb = self.n_branches;
         let t = self.t;
@@ -1035,7 +1084,11 @@ impl AirwayNetwork {
             let (area_step, amin_step, dx_step) = (&self.area_step[..n], &self.amin_step[..n], &self.dx_step[..n]);
             let vol = &mut self.vol[..n];
             let inj = &mut self.spill[..n]; // the per-node raw injection accumulator
-            for k in 0..n {
+            // After the first sweep, a zero-increment cell is clamped,
+            // has constant volume and produces no raw injection. Moving
+            // neighbours may still spill into it, so filter all n below.
+            assert!(nodes.end <= n);
+            for k in nodes.clone() {
                 let mut a = area[k] + area_step[k];
                 if a < 0.0 {
                     a = 0.0;
@@ -1086,7 +1139,7 @@ impl AirwayNetwork {
             let (wall_perim, visc_f) = (&self.wall_perim[..n], &self.visc_f[..n]);
             let (inv_a, inv_amin) = (&mut self.inv_a[..n], &mut self.inv_amin[..n]);
             let (sqrt_a, half_l, half_r) = (&mut self.sqrt_a[..n], &mut self.half_l[..n], &mut self.half_r[..n]);
-            for k in 0..n {
+            for k in nodes {
                 let a = area[k];
                 let d = dx[k];
                 let ia = 1.0 / (if a > 1e-6 { a } else { 1e-6 });
@@ -1144,6 +1197,22 @@ impl AirwayNetwork {
             let inv_lsum = &mut self.inv_lsum[..n];
             let (b_a, b_b, b_kind) = (&self.b_a[..nb], &self.b_b[..nb], &self.b_kind[..nb]);
             let (u_arr, mom, l_prev, psrc) = (&mut self.u[..nb], &mut self.mom[..nb], &mut self.l_prev[..nb], &self.psrc[..nb]);
+            let data = &mut self.branch_data[..nb];
+            let stationary = |k: usize| self.area_step[k] == 0.0 && self.amin_step[k] == 0.0 && self.dx_step[k] == 0.0;
+            if pass == Pass::Fill {
+                // The trachea and nasal tubes usually lie outside the moving
+                // region. Trim its ends once, leaving a contiguous sweep.
+                let mut start = 0;
+                let mut end = n;
+                while start < end && stationary(start) {
+                    start += 1;
+                }
+                while start < end && stationary(end - 1) {
+                    end -= 1;
+                }
+                run.nodes = start..end;
+                run.pass = Pass::Reuse;
+            }
             let branch_area = &mut self.branch_area[..nb];
             let (hf_lp, hf_r_prev) = (&mut self.hf_lp[..nb], &mut self.hf_r_prev[..nb]);
             let vol = &self.vol[..n];
@@ -1167,6 +1236,10 @@ impl AirwayNetwork {
                     // The geometry sweep clamps each minimum to its current
                     // area, so a closed cell also closes its minimum.
                     if a_eff < closed {
+                        // A moving branch can reopen later in this same run.
+                        if pass == Pass::Fill {
+                            data[j] = BranchData::Moving;
+                        }
                         u_arr[j] = 0.0;
                         mom[j] = 0.0;
                         // a closed branch holds no current in its loss either, and reopens from rest
@@ -1175,33 +1248,44 @@ impl AirwayNetwork {
                         branch_area[j] = a_eff;
                         continue;
                     }
-                    let ia = inv_a[a];
-                    let ib = inv_a[b];
-                    let l0 = half_rho * (half_l[a] + half_l[b]);
-                    // viscous: R = S·l/A² · sqrt(ρμω/2) with S = perimeter of each half-section
-                    r = 0.5 * visc * (half_r[a] + half_r[b]);
-                    if hf_on {
-                        // the loss's inductor rh·τ comes out of the branch's own inertance, within
-                        // the stability cap (`hf_share_max`: reduce rh, never the low-frequency inertance)
-                        rh = hf_m * r;
-                        let f_max = Self::hf_share_max(hf_cap, t2_rho_c2_half, l0, vol[a], vol[b]);
-                        if rh * hf_tau > f_max * l0 {
-                            rh = f_max * l0 / hf_tau;
-                        }
-                        l = l0 - rh * hf_tau;
+                    if pass == Pass::Reuse && let BranchData::Fixed(values) = data[j] {
+                        [l, r, rh, kf, kb] = values;
                     } else {
-                        l = l0;
+                        let ia = inv_a[a];
+                        let ib = inv_a[b];
+                        let l0 = half_rho * (half_l[a] + half_l[b]);
+                        // viscous: R = S·l/A² · sqrt(ρμω/2) with S = perimeter of each half-section
+                        r = 0.5 * visc * (half_r[a] + half_r[b]);
+                        if hf_on {
+                            // the loss's inductor rh·τ comes out of the branch's own inertance, within
+                            // the stability cap (`hf_share_max`: reduce rh, never the low-frequency inertance)
+                            rh = hf_m * r;
+                            let f_max = Self::hf_share_max(hf_cap, t2_rho_c2_half, l0, vol[a], vol[b]);
+                            if rh * hf_tau > f_max * l0 {
+                                rh = f_max * l0 / hf_tau;
+                            }
+                            l = l0 - rh * hf_tau;
+                        } else {
+                            l = l0;
+                        }
+                        // Borda–Carnot: the jet leaving the narrowest point of the upstream node expands into
+                        // the downstream node (sub-section minima make short constrictions lossy as they should be)
+                        let ima = inv_amin[a];
+                        let imb = inv_amin[b];
+                        // A positive expansion in one direction is a contraction in the other.
+                        // Keep 0.1 of the reverse expansion as the vena contracta loss.
+                        let ef = (ima - ib).max(0.0);
+                        let eb = (imb - ia).max(0.0);
+                        kf = half_rho * ef * ef + 0.1 * half_rho * eb * eb;
+                        kb = half_rho * eb * eb + 0.1 * half_rho * ef * ef;
+                        if pass == Pass::Fill {
+                            data[j] = if stationary(a) && stationary(b) {
+                                BranchData::Fixed([l, r, rh, kf, kb])
+                            } else {
+                                BranchData::Moving
+                            };
+                        }
                     }
-                    // Borda–Carnot: the jet leaving the narrowest point of the upstream node expands into
-                    // the downstream node (sub-section minima make short constrictions lossy as they should be)
-                    let ima = inv_amin[a];
-                    let imb = inv_amin[b];
-                    // A positive expansion in one direction is a contraction in the other.
-                    // Keep 0.1 of the reverse expansion as the vena contracta loss.
-                    let ef = (ima - ib).max(0.0);
-                    let eb = (imb - ia).max(0.0);
-                    kf = half_rho * ef * ef + 0.1 * half_rho * eb * eb;
-                    kb = half_rho * eb * eb + 0.1 * half_rho * ef * ef;
                 } else {
                     port_area[j] += port_area_step[j];
                     let mut ap = port_area[j];
@@ -1612,5 +1696,64 @@ impl AirwayNetwork {
         self.rad_ul.fill(0.0);
         self.rad_l_prev.fill(0.0);
         self.rad_prev_total = 0.0;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn moving_section_still_displaces_air_into_both_stationary_neighbours() {
+        let mut net = AirwayNetwork::new(96000.0);
+        let tube = net.add_tube(TubeSpec::new("tube", 7, 7.0, Area::Uniform(1.0)));
+        let k = tube.node(3);
+        net.add_radiation(tube.last_node());
+        net.finalize();
+        net.set_hf_loss(1.0, HF_CORNER_HZ);
+        let mut minima = [1.0; 7];
+        minima[3] = 0.04;
+        net.set_tube_targets(tube, &[1.0; 7], None, Some(&minima));
+        net.snap_to_targets();
+        let mut areas = [1.0; 7];
+        for phase in 0..4 {
+            net.snap_to_targets();
+            match phase {
+                0 => areas[3] = 0.85,
+                1 => minima[3] = 0.0,
+                2 => minima[3] = 0.04,
+                _ => {} // fully stationary, with nonzero waves and filter histories
+            }
+            net.set_tube_targets(tube, &areas, None, Some(&minima));
+            net.begin_block(64);
+            let mut reference = net.clone();
+            let mut run = net.geometry_run(64, 64);
+            for i in 0..64 {
+                if i == 7 {
+                    net.ext_flow[k] = 2.0;
+                    reference.ext_flow[k] = 2.0;
+                }
+                let p = net.step_in_run(&mut run);
+                assert!(p.is_finite());
+                assert_eq!(p.to_bits(), reference.step().to_bits());
+                assert!(run.pass == Pass::Reuse);
+                if phase < 3 {
+                    assert_eq!(run.nodes, k..k + 1);
+                } else {
+                    assert!(run.nodes.is_empty());
+                }
+                if phase == 0 && i > 0 {
+                    assert!(net.vol_src1[k - 1] > 0.0 && net.vol_src1[k + 1] > 0.0);
+                }
+                for (a, b) in [
+                    (&net.p, &reference.p),
+                    (&net.u, &reference.u),
+                    (&net.vol_src1, &reference.vol_src1),
+                    (&net.vol_src2, &reference.vol_src2),
+                ] {
+                    assert!(a.iter().zip(b).all(|(x, y)| x.is_finite() && x.to_bits() == y.to_bits()));
+                }
+            }
+        }
     }
 }

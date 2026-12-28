@@ -948,10 +948,15 @@ impl HumanVoice {
         let n_or = self.airway.n_or;
         let ph_first = self.airway.pharynx.first_node();
         let or_first = self.airway.oral.first_node();
-        for o in out.iter_mut() {
+        // A run never spans a public render boundary or control update.
+        // Between them only ports, pressure and flow change outside step().
+        let frames = out.len();
+        let mut run = self.airway.net.geometry_run(frames, self.ctrl_counter);
+        for (i, o) in out.iter_mut().enumerate() {
             for _ in 0..m {
                 if self.ctrl_counter <= 0 {
                     self.control();
+                    run = self.airway.net.geometry_run(frames - i, self.ctrl_counter);
                 }
                 self.ctrl_counter -= 1;
                 let net = &mut self.airway.net;
@@ -967,7 +972,7 @@ impl HumanVoice {
                     net.ext_flow[sub_node] += below;
                     net.ext_flow[supra] += above;
                 }
-                let y = net.step();
+                let y = net.step_in_run(&mut run);
                 if self.dec.push(y) {
                     // output sample
                     // At 9 cm water even 6 dB of headroom leaves a resonant

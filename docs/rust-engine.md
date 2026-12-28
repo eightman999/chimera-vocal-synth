@@ -82,6 +82,12 @@ port can be reviewed file against file. `chimera::engine::Engine` is the old pro
   give the same samples whatever the host's block size. The TS worklet ticked once per host
   block, so a 48 000-sample offline block would have lost beats. Commands apply at the start of
   the next `render` call; a host that needs sample accuracy splits its block at the event.
+  Within one human render, each control change starts a fresh geometry sweep.
+  The first acoustic step also refreshes fixed sections and their series
+  coefficients. Following steps can skip the stationary ends of the sweep.
+  Every node still receives displaced air from its moving neighbours, and
+  all wave, wall and filter states advance at the full internal rate.
+  The public single-step API always refreshes the whole network.
 - **Events out.** Responses go into a queue that the host drains after `handle`/`render`:
   `Ready { body, creature, n_ph, n_or }` after a voice switch, and `Planned { id, t0, end }` for a
   schedule that carries an id (the UI's timelines use `t0`).
