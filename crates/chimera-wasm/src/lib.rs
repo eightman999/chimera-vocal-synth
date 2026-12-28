@@ -41,7 +41,7 @@ use chimera::anatomy::human::{ArticPatch, BodyMix, BodyTraits, N_ARTIC};
 use chimera::control::score::{Gesture, Label, N_CONTROL, Targets};
 use chimera::engine::{Engine, MAX_SCHEDULE};
 use chimera::phonetics::beatbox::{BeatStep, MAX_BEAT_STEPS};
-use chimera::voice::human_voice::{SourcePatch, TELE_LABELS, VoiceTelemetry};
+use chimera::voice::human_voice::{SourcePatch, TELE_LABELS, VoiceTelemetry, VowelProfile};
 
 use chimera::voice::stage::Stage;
 
@@ -407,6 +407,16 @@ pub unsafe extern "C" fn engine_set_body_masses(h: *mut Handle, count: usize) ->
         core::array::from_fn(|i| f64::from_le_bytes(row[8 * i..8 * (i + 1)].try_into().unwrap()))
     });
     u32::from(h.engine.voice_mut().set_body_masses(rows).is_ok())
+}
+
+/// Change the pressure response of sung /a/ without replacing a voice or score.
+///
+/// # Safety
+/// `h` must be a live handle.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn engine_set_vowel_dynamics(h: *mut Handle, amount: f64, profile: usize) {
+    let profile = VowelProfile::ALL.get(profile).copied().unwrap_or_default();
+    handle!(h).engine.voice_mut().set_vowel_dynamics(amount, profile);
 }
 
 /// Complete independent performance controls in STAGE_KEYS order (stage.ts).

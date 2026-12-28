@@ -5,7 +5,7 @@ import { DEFAULT_SOURCE, VOICE_TYPES, type VoiceSource } from "../wasm/engine.ts
 import { DEFAULT_STAGE, patchStage, type Stage } from "../wasm/stage.ts";
 import { NEUTRAL, restTip, type HumanArtic } from "../wasm/engine.ts";
 import { defaultF0, PRESETS, sameBody, TYPE_KEYS, type BodyMix, type Build } from "./body.ts";
-import type { BodyName } from "../worklet/protocol.ts";
+import type { BodyName, VowelProfile } from "../worklet/protocol.ts";
 import { creatureById } from "../wasm/engine.ts";
 import type { ParamDef } from "../wasm/types.ts";
 import { BEAT_PRESETS, BASS_NOTE, beatReady, parseBeat, type BeatStep } from "../wasm/engine.ts";
@@ -64,6 +64,9 @@ interface State {
   bodyMassRows: Float64Array;
   setBodyMass: (factors: Readonly<Record<string, number>>, rows: Float64Array) => void;
   setStage: (patch: Partial<Stage>) => void;
+  vowelDynamics: number;
+  vowelProfile: VowelProfile;
+  setVowelDynamics: (amount: number, profile?: VowelProfile) => void;
   mode: Mode;
   setMode: (m: Mode) => void;
   /** active non-human creature in the bestiary */
@@ -193,6 +196,7 @@ function sendState(s: State) {
   applySingVoice();
   if (!inPlugin && s.mode === "sing") {
     engine.setStage(s.stage);
+    if (s.vowelDynamics) engine.setVowelDynamics(s.vowelDynamics, s.vowelProfile);
     if (s.bodyMassRows.length) engine.setBodyMass(s.bodyMassRows);
   }
   engine.setArtic(s.artic, s.tipFree);
@@ -243,6 +247,14 @@ export const useStore = create<State>((set, get) => ({
   heldNotes: [],
   view: { pressure: true, particles: true, grid: false, calipers: true, threeD: false },
   stage: DEFAULT_STAGE,
+  vowelDynamics: 0,
+  vowelProfile: "Mean",
+  setVowelDynamics: (amount, vowelProfile = get().vowelProfile) => {
+    if (!Number.isFinite(amount)) return;
+    const vowelDynamics = Math.max(0, Math.min(1, amount));
+    set({ vowelDynamics, vowelProfile });
+    if (!inPlugin && get().mode === "sing") engine.setVowelDynamics(vowelDynamics, vowelProfile);
+  },
   bodyMass: {},
   bodyMassRows: new Float64Array(0),
   setBodyMass: (bodyMass, bodyMassRows) => {
@@ -274,6 +286,8 @@ export const useStore = create<State>((set, get) => ({
     applySingVoice();
     if (m === "sing" || prev === "sing") {
       engine.setStage(m === "sing" ? get().stage : DEFAULT_STAGE);
+      const dynamics = get().vowelDynamics;
+      if (dynamics) engine.setVowelDynamics(m === "sing" ? dynamics : 0, get().vowelProfile);
       const rows = get().bodyMassRows;
       if (rows.length) engine.setBodyMass(m === "sing" ? rows : new Float64Array(0));
     }

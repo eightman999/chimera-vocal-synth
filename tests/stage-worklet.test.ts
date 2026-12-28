@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { DEFAULT_STAGE, type Stage } from "../src/wasm/stage.ts";
-import type { FromWorklet, ToWorklet } from "../src/worklet/protocol.ts";
+import { VOWEL_PROFILES, type VowelProfile, type FromWorklet, type ToWorklet } from "../src/worklet/protocol.ts";
 import { wasmModule } from "./harness.ts";
 import { parseBodyParts, prepareBodyMass } from "../src/ui/bodyMass.ts";
 
@@ -75,6 +75,35 @@ test("the actual worklet carries two delayed channels and the physical stage acr
     for (let i = 0; i < 2; i++) {
       expect(summed[i].every((x, j) => Math.abs(x - global[i][j]) <= 1.2e-7 * Math.abs(x) + 1e-10)).toBe(true);
     }
+    function vowel(amount: number, profile: VowelProfile, after: boolean, pressure = 12, label = "a̠") {
+      reports.length = 0;
+      const p = new Ctor({ processorOptions: { module: wasmModule } });
+      const send = (data: ToWorklet) => p.port.onmessage({ data });
+      if (!after) send({ type: "vowelDynamics", amount, profile });
+      send({ type: "body", body: { female: 1, child: 0 } });
+      if (after) send({ type: "vowelDynamics", amount, profile });
+      send({ type: "source", values: { f0: 240, pressure, tissue: 1, lungs: 1, natural: 1 } });
+      const note = { t0: 0, t1: 1, rampIn: 0.03, rampOut: 0.04, strength: 1 };
+      send({ type: "schedule", segments: [], end: 1, id: 4, replace: true, lead: 0, gestures: [
+        { ...note, strength: 6, targets: { f0: 240 }, label: "pitch" },
+        { ...note, targets: { breath: 1 }, label: "breath" },
+        { ...note, targets: { jaw: 1.7, lipAp: 2, tbX: 2.9, tbY: 6.85, root: 0, larynx: 0 }, label },
+      ] });
+      const out = new Float32Array(128 * 95);
+      for (let i = 0; i < out.length; i += 128) p.process([], [[out.subarray(i, i + 128)]]);
+      expect(reports.some(m => m.type === "error")).toBe(false);
+      expect(out.every(Number.isFinite) && out.some(x => Math.abs(x) > 1e-4)).toBe(true);
+      return out;
+    }
+    const standard = vowel(0, "Mean", false);
+    const open = VOWEL_PROFILES.map(name => vowel(1, name, false));
+    for (let i = 0; i < open.length; i++) {
+      expect(open[i]).not.toEqual(standard);
+      for (let j = 0; j < i; j++) expect(open[i]).not.toEqual(open[j]);
+    }
+    expect(open[2]).toEqual(vowel(1, "Mezzo", true));
+    expect(vowel(1, "Mean", true, 9)).toEqual(vowel(0, "Mean", false, 9));
+    expect(vowel(1, "Mean", true, 12, "i")).toEqual(vowel(0, "Mean", true, 12, "i"));
   } finally {
     for (const [key, descriptor] of previous) {
       if (descriptor) Object.defineProperty(g, key, descriptor);

@@ -15,10 +15,15 @@ export interface PhraseMsg {
 
 export type BodyName = "male" | "female" | "child";
 
+/** The reference order matches VowelProfile::ALL. It never chooses a voice. */
+export const VOWEL_PROFILES = ["Mean", "Soprano", "Mezzo", "Tenor", "Baritone"] as const;
+export type VowelProfile = (typeof VOWEL_PROFILES)[number];
+
 export type ToWorklet =
   | { type: "body"; body: BodyMix }
   | { type: "artic"; values: Partial<HumanArtic>; tipFree?: boolean }
   | { type: "stage"; values: Stage }
+  | { type: "vowelDynamics"; amount: number; profile: VowelProfile }
   | { type: "bodyMass"; rows: Float64Array }
   | { type: "source"; values: Partial<VoiceSource> }
   | { type: "gate"; level: number }

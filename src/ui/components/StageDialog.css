@@ -100,6 +100,27 @@ dialog.stage-dialog {
   font-size: 16px;
 }
 
+.stage-dynamics {
+  margin-top: 14px;
+  border-top: 1px solid var(--frame);
+}
+
+@media (max-width: 480px) {
+  .stage-profiles {
+    display: grid;
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+  }
+
+  .stage-profiles button {
+    grid-column: span 2;
+    justify-content: center;
+  }
+
+  .stage-profiles button:nth-last-child(-n+2) {
+    grid-column: span 3;
+  }
+}
+
 .stage-meter {
   border: 1px solid var(--frame);
   padding: 12px;

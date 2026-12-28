@@ -8,7 +8,7 @@ import type { Stage } from "../wasm/stage.ts";
 import { inPlugin, ipc, sendToPlugin, setParam, volumeToDb } from "./pluginBridge.ts";
 import { SampleAnalyser, type Analyser } from "./sampleAnalyser.ts";
 import { preferPlaybackSession } from "./session.ts";
-import type { ToWorklet, FromWorklet, TelemetryMessage, PlannedMessage, CreatureTelemetryMessage } from "../worklet/protocol.ts";
+import type { VowelProfile, ToWorklet, FromWorklet, TelemetryMessage, PlannedMessage, CreatureTelemetryMessage } from "../worklet/protocol.ts";
 import type { BodyMix } from "../wasm/types.ts";
 import type { HumanArtic } from "../wasm/types.ts";
 import type { VoiceSource } from "../wasm/types.ts";
@@ -494,6 +494,10 @@ export class AudioEngine {
     this.pendingArtic = { ...(this.pendingArtic ?? {}), ...values };
     if (tipFree !== undefined) this.pendingTipFree = tipFree;
     this.scheduleFlush();
+  }
+
+  setVowelDynamics(amount: number, profile: VowelProfile): void {
+    if (!inPlugin) this.send({ type: "vowelDynamics", amount, profile });
   }
 
   setBodyMass(rows: Float64Array): void {

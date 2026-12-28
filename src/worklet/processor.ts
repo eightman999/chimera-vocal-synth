@@ -10,7 +10,7 @@
 import { MAX_SCHEDULE, schedulePiece, writeSteps, fromUtf8, utf8, setArtic, setBody, setSource, setStage, type EngineExports } from "../wasm/wire.ts";
 import { TELE_HEADER, TELE_LABELS, decodeTelemetry, telemetryLength, type TelemetryScratch } from "./telemetry.ts";
 import { FoldMotion, TELEMETRY_BLOCKS } from "./foldMotion.ts";
-import type { ToWorklet, FromWorklet, TelemetryMessage } from "./protocol.ts";
+import { VOWEL_PROFILES, type ToWorklet, type FromWorklet, type TelemetryMessage } from "./protocol.ts";
 import type { BodyMix, CreatureTelemetry, Gesture } from "../wasm/types.ts";
 
 // Minimal AudioWorkletGlobalScope typings
@@ -130,6 +130,9 @@ class ChimeraProcessor extends AudioWorkletProcessor {
         break;
       case "stage":
         setStage(x, h, m.values);
+        break;
+      case "vowelDynamics":
+        x.engine_set_vowel_dynamics(h, m.amount, VOWEL_PROFILES.indexOf(m.profile));
         break;
       case "bodyMass": {
         // A separate command borrows the record scratch between schedule calls.

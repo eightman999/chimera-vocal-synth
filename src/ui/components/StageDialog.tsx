@@ -2,6 +2,7 @@ import { lazy, Suspense, useEffect, useMemo, useRef, useState, type PointerEvent
 import { createPortal } from "react-dom";
 import { engine } from "../../audio/AudioEngine.ts";
 import { STAGE_LIMITS, type Stage } from "../../wasm/stage.ts";
+import { VOWEL_PROFILES } from "../../worklet/protocol.ts";
 import { useSing } from "../singing.ts";
 import { BODY_DIALS, MAP_SIZE, MIC_DIALS, PER_METRE, micAt, stageReset } from "../stage.ts";
 import { useStore } from "../store.ts";
@@ -18,21 +19,31 @@ function StageDial({ dial }: { dial: (typeof MIC_DIALS)[number] }) {
   const [key, label, unit] = dial;
   const scale = unit === "%" ? 100 : 1;
   const digits = unit === "m" ? 2 : 0;
-  const step = 10 ** -digits;
   const [min, max] = STAGE_LIMITS[key].map(n => n * scale);
   const value = (useStore(s => s.stage[key]) * scale).toFixed(digits);
   const setStage = useStore(s => s.setStage);
+  return <StageInput id={"stage-" + key} label={label} unit={unit} digits={digits}
+    min={min} max={max} value={value} apply={n => setStage({ [key]: n / scale })} />;
+}
+
+function StageInput({ id, label, unit, digits, min, max, value, apply }: {
+  id: string; label: string; unit: string; digits: number; min: number; max: number;
+  value: string; apply: (n: number) => void;
+}) {
+  const step = 10 ** -digits;
   // Keep a partial sign or decimal point in the editor. Valid edits are audible immediately.
   const [draft, edit] = useState<string | null>(null);
   const change = (n: number) => {
-    if (Number.isFinite(n) && n !== Number(value)) setStage({ [key]: Number(n.toFixed(digits)) / scale });
+    if (!Number.isFinite(n)) return;
+    const next = Math.max(min, Math.min(max, Number(n.toFixed(digits))));
+    if (next !== Number(value)) apply(next);
   };
   return (
     <div className="stage-dial">
-      <label htmlFor={"stage-" + key}>{label}</label>
-      <input type="range" id={"stage-" + key} min={min} max={max} step={step} value={value}
+      <label htmlFor={id}>{label}</label>
+      <input type="range" id={id} min={min} max={max} step={step} value={value}
         aria-valuetext={value + unit} onChange={e => change(e.target.valueAsNumber)} />
-      <input type="number" aria-label={label + " (" + unit + ")"} min={min} max={max} step={step}
+      <input type="number" aria-label={unit ? label + " (" + unit + ")" : label} min={min} max={max} step={step}
         value={draft ?? value}
         onChange={e => {
           edit(e.target.value);
@@ -187,6 +198,37 @@ function changeThroat({ larynxHeight, pharynxWidth }: Throat) {
   useSing.setState(s => ({ mechanics: { ...s.mechanics, larynxHeight, pharynxWidth } }));
 }
 
+function VowelDynamics() {
+  const response = useStore(s => s.vowelDynamics);
+  const profile = useStore(s => s.vowelProfile);
+  const setResponse = useStore(s => s.setVowelDynamics);
+  const pressure = useStore(s => s.source.pressure);
+  const tissue = useSing(s => s.tissue === 1);
+  const natural = useSing(s => s.natural > 0);
+  return (
+    <section className="stage-dynamics" aria-labelledby="stage-vowels">
+      <div className="stage-row">
+        <h3 className="screen-title" id="stage-vowels">Vowel dynamics</h3>
+        <Chip toggle={false} onClick={() => setResponse(0)}>Reset to 0%</Chip>
+      </div>
+      <div className="stage-row stage-profiles" role="group" aria-label="Vowel reference">
+        {VOWEL_PROFILES.map(name =>
+          <Chip key={name} on={profile === name} onClick={() => setResponse(response, name)}>{name}</Chip>
+        )}
+      </div>
+      <StageInput id="stage-vowelDynamics" label="Opening response" unit="%" digits={0}
+        min={0} max={100} value={(response * 100).toFixed(0)} apply={n => setResponse(n / 100)} />
+      <StageInput id="stage-pressure" label="Breath (cmH₂O)" unit="" digits={1}
+        min={2} max={22} value={pressure.toFixed(1)} apply={n => useStore.getState().setSource({ pressure: n })} />
+      <p>Breath edits the voice. Opening response lasts for this session. Keep 0% for the usual movement.</p>
+      {!tissue && <p>Turn on Tissue in Stage → Posture.</p>}
+      {!natural && <p>In Sing → Voice → Style, raise Natural above zero.</p>}
+      <p>These references move the lips, jaw and larynx on /a/ (Echternach et al., 2016, three singers per group).
+        We assume pp at 6.5, mf at 9 (neutral) and ff at 12 cmH₂O.</p>
+    </section>
+  );
+}
+
 function ThroatComparison() {
   const model = useModel().current;
   const poses = useMemo(() => REFERENCES.map(ref => model && throatPose(model, ref)), [model]);
@@ -197,8 +239,7 @@ function ThroatComparison() {
   return (
     <>
       <h3 className="screen-title">Voice shape</h3>
-      <p>Play a song and switch positions. This edits the two dials in Person → Shape.
-        Use Undo before closing Stage to get your previous shape back.</p>
+      <p>Lower and Higher edit Person → Shape. Undo restores shape, response and pressure.</p>
       <div className="stage-columns">
         {REFERENCES.map(({ name, group }, i) => {
           const pose = poses[i];
@@ -222,10 +263,9 @@ function ThroatComparison() {
           onClick={() => changeThroat({ larynxHeight: 0, pharynxWidth: 1 })}>Neutral</Chip>
         <span>Shape dials {signed(larynxHeight * 10)} mm · {(100 * pharynxWidth).toFixed(1)}%</span>
       </div>
-      <p>Estimates for this build over five steady vowels, relative to neutral.
-        The area is about 1 cm above the larynx in a reference adult. The width dial adjusts only one dimension.</p>
-      <p>Based on MRI of 13 men in classical singing training (Mainka et al., 2015).
-        Each note and posture can move the larynx further.</p>
+      <p>Changes from neutral over five vowels. Area is measured about 1 cm above the larynx in a reference adult.
+        Based on MRI of 13 male singers (Mainka et al., 2015).</p>
+      <VowelDynamics />
     </>
   );
 }
@@ -235,6 +275,9 @@ export default function StageDialog({ close, children }: { close: () => void; ch
   const dialog = useRef<HTMLDialogElement>(null);
   const [tab, select] = useState<"mic" | "posture" | "throat" | "parts">("mic");
   const initialShape = useRef(useSing.getState().mechanics);
+  const initialDynamics = useRef(useStore.getState().vowelDynamics);
+  const initialProfile = useRef(useStore.getState().vowelProfile);
+  const initialPressure = useRef(useStore.getState().source.pressure);
   const body = tab === "posture";
   const setStage = useStore(s => s.setStage);
   const error = useStore(s => s.startError);
@@ -253,8 +296,13 @@ export default function StageDialog({ close, children }: { close: () => void; ch
         <Chip on={tab === "throat"} onClick={() => select("throat")}>Throat</Chip>
         <Chip on={tab === "parts"} onClick={() => select("parts")}>Parts</Chip>
         {tab === "parts" ? null : tab === "throat"
-          ? <Chip toggle={false} title="Restore the voice shape from when Stage opened"
-              onClick={() => changeThroat(initialShape.current)}>Undo</Chip>
+          ? <Chip toggle={false} title="Restore shape, opening response and breath pressure from when Stage opened"
+              onClick={() => {
+                changeThroat(initialShape.current);
+                const s = useStore.getState();
+                s.setVowelDynamics(initialDynamics.current, initialProfile.current);
+                if (s.source.pressure !== initialPressure.current) s.setSource({ pressure: initialPressure.current });
+              }}>Undo</Chip>
           : <Chip toggle={false} title={body ? "Reset posture" : "Reset mic placement and turn it off"}
               onClick={() => setStage(stageReset(body))}>Reset</Chip>}
       </div>
