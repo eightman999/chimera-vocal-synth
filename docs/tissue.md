@@ -229,6 +229,19 @@ before blending. The product of Natural and Lungs interpolates between
 the simple and mechanical pressure ratios. The Ribs screen's CHECK
 instead shows the third value, the inspiratory effort on a descent.
 
+In expiration the command opposing recoil follows it with a 92 ms
+time constant. With increasing inspiratory flow this shortens to 25 ms.
+Flow and dynamic wall load each have a 21 ms filter. A brief opening
+of the folds can therefore lower the supply pressure into the following
+vowel, even with a fixed pressure setting. The pressure just below the
+folds also depends on tracheal flow and acoustic waves.
+
+These times are modeling choices. Rothenberg examined
+[active pressure changes with little transglottal flow](https://www.rothenberg.org/Breath-Stream/3.htm)
+and [passive responses to a change in resistance](https://www.rothenberg.org/Breath-Stream/4.htm)
+in plosive production. Neither experiment measured the recoil controller
+during an intervocalic /h/ in singing.
+
 The 35% default on **Abdomen** is independent of the relaxed lung
 volume. [Measurements of rib and abdominal motion](https://pmc.ncbi.nlm.nih.gov/articles/PMC4861272/)
 informed this starting proportion. They do not determine either wall's
