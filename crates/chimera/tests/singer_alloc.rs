@@ -186,6 +186,27 @@ fn the_counter_sees_allocations() {
 }
 
 #[test]
+fn a_short_key_after_small_tsu_reaches_its_vowel_without_allocating() {
+    let mut e = Engine::new(48000.0);
+    let mut s = Singer::new();
+    let _ = s.set_syllables(syllables_from(&lyrics_to_syllables("あっきゃ", &EnglishG2P::new())));
+    let mut buf = [0.0_f32; 9216]; // 192 ms per key
+    e.render(&mut buf[..128]);
+    let before = counts();
+    for key in 55..=57 {
+        s.note_on(&mut e, key, 96.0);
+        if key > 55 {
+            s.note_off(&mut e, key - 1);
+        }
+        e.render(&mut buf);
+    }
+    s.note_off(&mut e, 57);
+    assert_eq!(counts(), before);
+    let peak = buf[buf.len() / 2..].iter().fold(0.0_f32, |p, x| p.max(x.abs()));
+    assert!(peak > 0.01, "missing vowel after っ: {peak}");
+}
+
+#[test]
 fn notes_sound() {
     let mut e = Engine::new(44100.0);
     let mut s = Singer::new();

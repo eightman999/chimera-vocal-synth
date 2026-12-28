@@ -138,6 +138,13 @@ too many. To hold a mora where the tune does, type ー (or the router's `~`, spa
   がっこう as 過去. Before a vowel, a glide, a tap, ん or the end of a word (あっ!) a glottal stop
   cuts the note before and is held, silent, through っ's own note as its nucleus; at the start of a word there is
   no note to go on from and it is dropped.
+  A live key cannot anticipate the next press. For a holdable consonant the key for っ starts
+  the constriction (`liveHold`). A stop closes, a fricative continues to hiss. The next key
+  uses the usual live duration for the first consonant (`heldOnset`), including when resuming
+  from that key alone. Otherwise the 250 ms would come out of the new key and a quick release
+  could erase its vowel. A timed song keeps the melisma and the full onset. See
+  [Kawahara, section 2.1](https://shigetokawahara.github.io/pdf/HandbookSokuonPublished.pdf#page=2)
+  on the contrast between closure and frication duration.
 - **あ is [a̠]**, a target of its own between French [a] and English [ɑ]: F2 1251 Hz in men and 1586 in
   women (Nakagawa et al. 1980), where [a] had 1450 and 1744. え and お are sung on the shared [e] and [o],
   which the sung mouth opens.

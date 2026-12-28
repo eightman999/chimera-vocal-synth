@@ -180,6 +180,29 @@ fn small_tsu_is_a_note_that_ends_in_the_long_consonant() {
 }
 
 #[test]
+fn a_live_key_holds_the_consonant_before_its_release() {
+    use chimera::control::singer::syllables_from;
+
+    for text in ["あっか", "アッカ", "ｱｯｶ", "きって", "あっさ", "あっちゃ", "あっぎゃ"] {
+        let syllables = syls(text);
+        let live = syllables_from(&syllables);
+        let onset = &syllables[2].onset;
+        assert_eq!(syllables[1].melisma, Some(true));
+        assert!(onset[0].dur.unwrap() > 0.25);
+        assert!(!live[1].melisma);
+        assert_eq!(live[1].nucleus.as_str(), onset[0].ipa);
+        let mut parts = live[2].onset.iter();
+        assert_eq!(parts.next().unwrap().dur, None);
+        assert!(parts.map(|c| c.dur).eq(onset.iter().skip(1).map(|s| s.dur)));
+    }
+    assert!(syllables_from(&syls("あーか"))[1].melisma);
+    assert_eq!(syllables_from(&syls("あっあ"))[1].nucleus.as_str(), "ʔ");
+    let mut manual = syls("か");
+    manual[0].onset[0].dur = Some(0.314);
+    assert_eq!(syllables_from(&manual)[0].onset.iter().next().unwrap().dur, Some(0.314));
+}
+
+#[test]
 fn long_vowels_continue_the_vowel_as_melisma() {
     assert_eq!(sung("コーヒー"), "kʰo\u{31d}.~o\u{31d}.çi\u{31d}.~i\u{31d}");
     assert_eq!(shown("コーヒー"), ["コ", "ー", "ヒ", "ー"]);

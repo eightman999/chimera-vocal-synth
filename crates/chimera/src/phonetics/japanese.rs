@@ -462,9 +462,12 @@ pub fn word_syllables(word: &str) -> Vec<Syllable> {
                     out.push(Syllable { text: src.clone(), nucleus, melisma: Some(true), ..Default::default() });
                 } else {
                     let mut segs = onset_segments(onset, after_nasal || out.is_empty());
-                    if let (true, Some(first)) = (geminate, segs.first_mut()) {
+                    if let (true, Some(first), Some(hold)) = (geminate, segs.first_mut(), out.last_mut()) {
+                        // The song can close before the beat. A live key has no
+                        // lookahead, so begin closing on っ and release on か.
                         let spoken = phoneme(&first.ipa, BodyMix::MALE).map_or(0.07, |d| d.dur);
                         first.dur = Some(spoken * SUNG_CONSONANT + GEMINATE_HOLD);
+                        hold.live_hold = Some(first.ipa.clone());
                     }
                     // Word-medial voiceless stops can have a much shorter
                     // lag (Ogasawara 2011), and the other consonants are
@@ -479,7 +482,7 @@ pub fn word_syllables(word: &str) -> Vec<Syllable> {
                     let voice_lag = voice_lag(&segs);
                     // (not after っ: its closure is meant to be long, and っ's own note is before it)
                     let onset_share = (!geminate && !segs.is_empty()).then_some(ONSET_SHARE);
-                    out.push(Syllable { text: src.clone(), onset: segs, linked_onset, voice_lag, onset_share, nucleus: Segment::new(sung_vowel(vowel)), ..Default::default() });
+                    out.push(Syllable { text: src.clone(), onset: segs, linked_onset, voice_lag, onset_share, held_onset: geminate, nucleus: Segment::new(sung_vowel(vowel)), ..Default::default() });
                     head = Some(out.len() - 1);
                     last_vowel = Some(vowel);
                     sings_vowel = true;

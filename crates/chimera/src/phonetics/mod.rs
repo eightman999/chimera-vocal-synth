@@ -156,6 +156,14 @@ pub struct Syllable {
     /// continue the previous syllable's vowel at a new pitch
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub melisma: Option<bool>,
+    /// A consonant to hold on this key instead of continuing the vowel.
+    /// A scored melisma has a known end and takes the closure from the next onset.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub live_hold: Option<String>,
+    /// The preceding key held the first consonant. On this key use
+    /// the normal live duration for its release, even after a rest.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub held_onset: bool,
     /// last syllable of a word (codas sound here; phrase breaks follow punctuation); may be left
     /// out of hand-written JSON (false)
     #[serde(default)]

@@ -378,9 +378,15 @@ function addNote(midi: number, t0: number, text: string, demo = false, t1: numbe
   return n;
 }
 
+// A timed plan can put an onset before the next beat. Live, the player
+// holds it on this key (e.g. っ), even if the song continues a vowel here.
+function liveMelisma(syl?: Syllable): boolean {
+  return !!syl?.melisma && syl.liveHold === undefined;
+}
+
 /** The syllable a melisma at index i continues. */
 function parentOf(syls: Syllable[], i: number): Syllable {
-  for (let k = i; k >= 0; k--) if (!syls[k].melisma) return syls[k];
+  for (let k = i; k >= 0; k--) if (!liveMelisma(syls[k])) return syls[k];
   return AH;
 }
 
@@ -439,11 +445,11 @@ export function followPluginNote(note: number, sung: number, serial: number, clo
   }
   const syls = useSing.getState().syllables;
   const syl = syls[sung] ?? AH;
-  if (s && (!pressed || syl.melisma)) {
+  if (s && (!pressed || liveMelisma(syl))) {
     s.midi = note;
     s.note = addNote(note, clock, pressed ? syl.text : "~");
   } else {
-    sounding = { midi: note, syl: syl.melisma ? parentOf(syls, sung) : syl, tag: 0, note: addNote(note, clock, syl.text) };
+    sounding = { midi: note, syl: liveMelisma(syl) ? parentOf(syls, sung) : syl, tag: 0, note: addNote(note, clock, syl.text) };
   }
 }
 
@@ -461,9 +467,9 @@ export function singNoteOn(midi: number, velocity: number, body: BodyMix): void 
   const syls = st.syllables.length ? st.syllables : [AH];
   const i = st.cursor % syls.length;
   const syl = syls[i];
-  if (syl.melisma && sounding) glide(midi, syl.text, body);
+  if (liveMelisma(syl) && sounding) glide(midi, syl.text, body);
   // a melisma with nothing held: sing its vowel again, without the onset
-  else startNote(syl.melisma ? { ...parentOf(syls, i), onset: [] } : syl, midi, velocity, body, syl.text);
+  else startNote(liveMelisma(syl) ? { ...parentOf(syls, i), onset: [] } : syl, midi, velocity, body, syl.text);
   useSing.setState({ cursor: (i + 1) % syls.length });
 }
 
@@ -481,7 +487,7 @@ export function singNoteOff(midi: number, body: BodyMix): void {
   sounding = null;
   // a melisma comes next: this vowel carries on there, and the coda waits for the chain's end
   const st = useSing.getState();
-  if (st.syllables[st.cursor]?.melisma) return;
+  if (liveMelisma(st.syllables[st.cursor])) return;
   const gs = planNoteOff(s.syl, midi, body);
   if (!gs.length) return;
   const tag = nextTag;

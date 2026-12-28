@@ -316,6 +316,10 @@ export interface Syllable {
   nucleus: Segment;
   coda: Segment[];
   melisma?: boolean;
+  /** On a live key, hold this consonant in place of the continuing vowel. */
+  liveHold?: string;
+  /** The previous key held the long part of this onset. */
+  heldOnset?: boolean;
   wordEnd: boolean;
   phraseEnd: boolean;
   /** pitch bends inside the sung note, written by the syllable's front end (a tone, an accent) */

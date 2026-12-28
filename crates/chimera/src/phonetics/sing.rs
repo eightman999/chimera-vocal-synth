@@ -1890,13 +1890,17 @@ impl LiveSyllable {
 
 impl From<&Syllable> for LiveSyllable {
     fn from(s: &Syllable) -> LiveSyllable {
+        let mut onset = Cluster::from_segments(&s.onset);
+        if s.held_onset && !onset.is_empty() {
+            onset.cs[0].dur = None;
+        }
         LiveSyllable {
-            onset: Cluster::from_segments(&s.onset),
-            nucleus: Label::new(&s.nucleus.ipa),
+            onset,
+            nucleus: Label::new(s.live_hold.as_deref().unwrap_or(&s.nucleus.ipa)),
             nasalized: s.nucleus.nasalized,
             breathy: s.nucleus.breathy,
             coda: Cluster::from_segments(&s.coda),
-            melisma: s.melisma == Some(true),
+            melisma: s.melisma == Some(true) && s.live_hold.is_none(),
         }
     }
 }
