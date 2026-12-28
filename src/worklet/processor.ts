@@ -8,7 +8,7 @@
  * restarts playback state.
  */
 import { schedulePiece, writeSteps, fromUtf8, utf8, setArtic, setBody, setSource, type EngineExports } from "../wasm/wire.ts";
-import { TELE_HEADER, TELE_LABELS, decodeTelemetry, telemetryLength } from "./telemetry.ts";
+import { TELE_HEADER, TELE_LABELS, decodeTelemetry, telemetryLength, type TelemetryScratch } from "./telemetry.ts";
 import { FoldMotion, TELEMETRY_BLOCKS } from "./foldMotion.ts";
 import type { ToWorklet, FromWorklet, TelemetryMessage } from "./protocol.ts";
 import type { BodyMix, CreatureTelemetry, Gesture } from "../wasm/types.ts";
@@ -34,7 +34,12 @@ class ChimeraProcessor extends AudioWorkletProcessor {
   private readonly x: EngineExports;
   private readonly h: number;
   private failed = false;
+  private output?: Float32Array;
   private telemetryOn = true;
+  // postMessage clones these arrays before the next snapshot can reuse them.
+  private readonly telemetryScratch: TelemetryScratch = [];
+  private telemetryView?: Float64Array;
+  private labelView?: Uint8Array;
   private foldScope?: FoldMotion;
   private breathScope?: Float32Array;
   private breathView?: Float64Array;
@@ -211,7 +216,11 @@ class ChimeraProcessor extends AudioWorkletProcessor {
       if (this.sent) this.sent = false;
       else if (this.rest) this.feed();
       const p = this.x.engine_render(this.h, ch0.length);
-      ch0.set(new Float32Array(this.mem, p, ch0.length));
+      const mem = this.mem;
+      if (this.output?.buffer !== mem || this.output.byteOffset !== p || this.output.length !== ch0.length) {
+        this.output = new Float32Array(mem, p, ch0.length);
+      }
+      ch0.set(this.output);
       if (this.foldScope && this.telemetryOn && !this.creature) this.foldScope.sample(this.x, this.h);
     } catch (err) {
       ch0.fill(0);
@@ -244,8 +253,17 @@ class ChimeraProcessor extends AudioWorkletProcessor {
   private humanTelemetry(): TelemetryMessage {
     const x = this.x, h = this.h;
     const p = x.engine_telemetry(h);
-    const block = new Float64Array(this.mem, p, telemetryLength(new Float64Array(this.mem, p, TELE_HEADER)));
-    const { t, nPh, nOr } = decodeTelemetry(block, new Uint8Array(this.mem, x.engine_tele_labels(h), TELE_LABELS));
+    const labels = x.engine_tele_labels(h), mem = this.mem;
+    // A new body can change the slice lengths even if the allocation stayed put.
+    let block = this.telemetryView;
+    if (block?.buffer !== mem || block.byteOffset !== p) block = new Float64Array(mem, p, TELE_HEADER);
+    const length = telemetryLength(block);
+    if (block.length !== length) block = new Float64Array(mem, p, length);
+    this.telemetryView = block;
+    if (this.labelView?.buffer !== mem || this.labelView.byteOffset !== labels) {
+      this.labelView = new Uint8Array(mem, labels, TELE_LABELS);
+    }
+    const { t, nPh, nOr } = decodeTelemetry(block, this.labelView, this.telemetryScratch);
     const message: TelemetryMessage = {
       type: "telemetry",
       t,

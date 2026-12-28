@@ -5,27 +5,49 @@
  * whole, a piece a render quantum, not cut at it), and MIDI notes held on several
  * keyboards/channels end only when the last one lets go. (Tagged releases: crates/chimera/tests/live_control.rs.)
  */
-import { describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { wasmModule } from "./harness.ts";
-import { fromUtf8 } from "../src/wasm/wire.ts";
+import { decodeTelemetry, type TelemetryScratch } from "../src/worklet/telemetry.ts";
+import type { FromWorklet } from "../src/worklet/protocol.ts";
+import { fromUtf8, type EngineExports } from "../src/wasm/wire.ts";
 
 describe("worklet ordering", () => {
-  test("a note scheduled right after a body change plays on the new voice; a stop cancels what came before it; a plan longer than the record area goes in whole, a piece a render quantum", async () => {
-    type Proc = { port: { onmessage: ((e: { data: unknown }) => void) | null }; process: (i: unknown, o: Float32Array[][]) => boolean };
-    let Ctor: (new (o: unknown) => Proc) | null = null;
-    const posted: { type: string; body?: unknown; message?: string }[] = [];
-    const g = globalThis as Record<string, unknown>;
+  type Processor = {
+    posted: FromWorklet[];
+    port: { onmessage: (e: { data: unknown }) => void };
+    process: (i: unknown, o: Float32Array[][]) => boolean;
+    x: EngineExports;
+    h: number;
+    rest: unknown;
+  };
+  let Processor: new (o: unknown) => Processor;
+  const g = globalThis as Record<string, unknown>;
+  const saved = ["sampleRate", "AudioWorkletProcessor", "registerProcessor"].map((k) => [k, Object.getOwnPropertyDescriptor(g, k)] as const);
+  beforeAll(async () => {
     g.sampleRate = 48000;
     g.AudioWorkletProcessor = class {
-      port = { onmessage: null as unknown, postMessage: (m: { type: string }) => posted.push(m) };
+      posted: FromWorklet[] = [];
+      port = { onmessage: null, postMessage: (m: FromWorklet) => this.posted.push(structuredClone(m)) };
     };
-    g.registerProcessor = (_name: string, ctor: typeof Ctor) => (Ctor = ctor);
+    g.registerProcessor = (_name: string, ctor: typeof Processor) => (Processor = ctor);
     await import("../src/worklet/processor.ts");
-    const p = new Ctor!({ processorOptions: { module: wasmModule } });
-    const send = (data: unknown) => p.port.onmessage!({ data });
+  });
+  afterAll(() => {
+    for (const [k, d] of saved) {
+      if (d) Object.defineProperty(g, k, d);
+      else delete g[k];
+    }
+  });
+
+  function worklet() {
+    const p = new Processor({ processorOptions: { module: wasmModule } });
+    return { p, posted: p.posted, send: (data: unknown) => p.port.onmessage({ data }) };
+  }
+
+  test("a note scheduled right after a body change plays on the new voice; a stop cancels what came before it; a plan longer than the record area goes in whole, a piece a render quantum", () => {
+    const { p, posted, send } = worklet();
     const block = () => p.process([], [[new Float32Array(128)]]);
-    // the processor's engine, for inspection
-    const { x, h } = p as unknown as { x: Record<string, (...a: number[]) => number> & { memory: WebAssembly.Memory }; h: number };
+    const { x, h } = p;
     const score = (): { t0: number }[] => {
       x.engine_score_json(h);
       return JSON.parse(fromUtf8(new Uint8Array(x.memory.buffer, x.chimera_result_ptr(), x.chimera_result_len())));
@@ -67,7 +89,7 @@ describe("worklet ordering", () => {
     // before the plan starts. Only the first piece replaces what was there; an empty plan still
     // clears it
     const long = Array.from({ length: 10000 }, (_, i) => ({ ...breath, t0: 1 + i * 1e-3, t1: 1.5 + i * 1e-3, label: `l${i}` }));
-    const rest = () => (p as unknown as { rest: unknown }).rest;
+    const rest = () => p.rest;
     const sizes = (n = 4) => [scoreSize(), ...Array.from({ length: n }, () => (block(), scoreSize()))];
     send({ type: "schedule", gestures: [breath], segments: [], end: 1, id: 20, replace: false });
     send({ type: "schedule", gestures: long, segments: [], end: 11, id: 21, replace: true });
@@ -104,6 +126,46 @@ describe("worklet ordering", () => {
     expect(new Set((score() as unknown as { targets: { vibrato: number } }[]).map((g) => g.targets.vibrato))).toEqual(new Set([80]));
     expect(posted.filter((m) => m.type === "error")).toEqual([]);
   });
+
+  test("output follows the quantum and wasm memory; posted snapshots outlive their layout", () => {
+    const { p, posted, send } = worklet();
+    const render = (n: number) => {
+      const left = new Float32Array(n).fill(NaN), right = new Float32Array(n);
+      p.process([], [[left, right]]);
+      expect(left.every(Number.isFinite)).toBe(true);
+      expect(left).toEqual(right);
+    };
+    send({ type: "gate", level: 1 });
+    for (let i = 0; i < 12; i++) render(128);
+    const first = posted.at(-1)!;
+    if (first.type !== "telemetry") throw new Error("missing snapshot");
+    const before = structuredClone(first);
+    p.x.memory.grow(1);
+    for (const n of [128, 64, 257, 128, 128, 128]) render(n);
+    send({ type: "body", body: { female: 0, child: 1 } });
+    for (let i = 0; i < 6; i++) render(128);
+    expect(posted.filter((m) => m.type === "error")).toEqual([]);
+    expect(posted.filter((m) => m.type === "telemetry")).toHaveLength(4);
+    const last = posted.at(-1)!;
+    if (last.type !== "telemetry") throw new Error("missing snapshot");
+    expect(last.t.phAreas).toHaveLength(last.nPh);
+    expect(last.nPh).not.toBe(first.nPh);
+    expect(first).toEqual(before);
+  });
+});
+
+test("telemetry scratch tracks channel offsets; the default decoder keeps snapshots independent", () => {
+  const block = new Float64Array(40), labels = new Uint8Array(100);
+  const scratch: TelemetryScratch = [];
+  const read = () => decodeTelemetry(block, labels);
+  block.set([2, 1, 2, 2, 0], 11);
+  for (let i = 17; i < block.length; i++) block[i] = i + 0.3;
+  const saved = read(), before = structuredClone(saved);
+  expect(decodeTelemetry(block, labels, scratch)).toEqual(saved);
+  block.set([2, 2, 1, 2, 0], 11); // same total, different pharynx and mouth
+  block[17] = -1;
+  expect(decodeTelemetry(block, labels, scratch)).toEqual(read());
+  expect(saved).toEqual(before);
 });
 
 describe("MIDI ownership", () => {
