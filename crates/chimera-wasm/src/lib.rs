@@ -43,6 +43,8 @@ use chimera::engine::{Engine, MAX_SCHEDULE};
 use chimera::phonetics::beatbox::{BeatStep, MAX_BEAT_STEPS};
 use chimera::voice::human_voice::{SourcePatch, TELE_LABELS, VoiceTelemetry};
 
+use chimera::voice::stage::Stage;
+
 pub const GESTURE_RECORD: usize = 296;
 /// Where the label starts in a gesture record: after the targets.
 const LABEL_AT: usize = 8 * (8 + N_CONTROL);
@@ -147,6 +149,7 @@ pub fn write_gesture(g: &Gesture, b: &mut [u8]) {
 pub struct Handle {
     engine: Engine,
     out: Vec<f32>,
+    right: Vec<f32>,
     /// MAX_SCHEDULE gesture records written by JS before `engine_schedule`
     records: Vec<u8>,
     /// N_ARTIC values (NaN: absent) for `engine_set_artic`; also source values for `engine_set_source`
@@ -159,6 +162,7 @@ pub struct Handle {
     /// Optional offline microscope. Never written on the audio path.
     motion: [f64; 12],
     breath: [f64; 4],
+    stage_motion: [f64; 8],
     /// the creature's telemetry (sized when it is chosen) and its flat block
     ctele: Option<chimera::creatures::voice::CreatureTelemetry>,
     ctele_block: Vec<f64>,
@@ -169,6 +173,7 @@ pub extern "C" fn engine_new(sample_rate: f64) -> *mut Handle {
     let mut h = Box::new(Handle {
         engine: Engine::new(sample_rate),
         out: vec![0.0; MAX_RENDER],
+        right: vec![0.0; MAX_RENDER],
         records: vec![0u8; MAX_SCHEDULE * GESTURE_RECORD],
         values: vec![f64::NAN; VALUE_SLOTS],
         tele: VoiceTelemetry::default(),
@@ -176,6 +181,7 @@ pub extern "C" fn engine_new(sample_rate: f64) -> *mut Handle {
         tele_labels: vec![0u8; TELE_LABELS],
         motion: [0.0; 12],
         breath: [0.0; 4],
+        stage_motion: [0.0; 8],
         ctele: None,
         ctele_block: Vec::new(),
     });
@@ -209,6 +215,27 @@ pub unsafe extern "C" fn engine_render(h: *mut Handle, n: usize) -> *const f32 {
     let n = n.min(MAX_RENDER);
     h.engine.render(&mut h.out[..n]);
     h.out.as_ptr()
+}
+
+/// Render up to MAX_RENDER frames. Return the left channel, paired with `engine_right`.
+///
+/// # Safety
+/// `h` must be a live handle.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn engine_render_stereo(h: *mut Handle, n: usize) -> *const f32 {
+    let h = handle!(h);
+    let n = n.min(MAX_RENDER);
+    h.engine.render_stereo(&mut h.out[..n], &mut h.right[..n]);
+    h.out.as_ptr()
+}
+
+/// Right channel of the last `engine_render_stereo`. Does not advance the voice.
+///
+/// # Safety
+/// `h` must be a live handle.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn engine_right(h: *mut Handle) -> *const f32 {
+    handle!(h).right.as_ptr()
 }
 
 /// The record area JavaScript fills before `engine_schedule` (MAX_SCHEDULE records).
@@ -349,6 +376,34 @@ pub unsafe extern "C" fn engine_breath_motion(h: *mut Handle) -> *const f64 {
     let h = handle!(h);
     h.breath = h.engine.voice().breath_motion();
     h.breath.as_ptr()
+}
+
+/// Whole-body motion. First five in metres, larynx in cm, pressure in cm H₂O and hallux force in N.
+///
+/// # Safety
+/// `h` must be a live handle. Copy before another call or free.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn engine_stage_motion(h: *mut Handle) -> *const f64 {
+    let h = handle!(h);
+    h.stage_motion = h.engine.voice().stage_motion();
+    h.stage_motion.as_ptr()
+}
+
+/// Complete independent performance controls in STAGE_KEYS order (stage.ts).
+/// Shares scratch space, not the source, gesture or telemetry layouts.
+///
+/// # Safety
+/// `h` must be a live handle. Write all 16 values before calling this.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn engine_set_stage(h: *mut Handle) {
+    let h = handle!(h);
+    let v = &h.values;
+    h.engine.set_stage(Stage {
+        motion: v[0], lean: v[1], neck: v[2], pelvis: v[3], knees: v[4],
+        arms: v[5], toes: v[6], brace: v[7], recline: v[8],
+        mass: v[9], atlas: v[10],
+        mic: v[11] == 1.0, mic_x: v[12], mic_y: v[13], mic_z: v[14], mic_width: v[15],
+    });
 }
 
 /// Source values in the value area, in this order (NaN: unchanged): f0, glide, pressure,

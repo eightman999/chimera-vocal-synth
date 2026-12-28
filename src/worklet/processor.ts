@@ -7,7 +7,7 @@
  * outputs silence from then on and reports once; the main thread may build a new node, which
  * restarts playback state.
  */
-import { schedulePiece, writeSteps, fromUtf8, utf8, setArtic, setBody, setSource, type EngineExports } from "../wasm/wire.ts";
+import { schedulePiece, writeSteps, fromUtf8, utf8, setArtic, setBody, setSource, setStage, type EngineExports } from "../wasm/wire.ts";
 import { TELE_HEADER, TELE_LABELS, decodeTelemetry, telemetryLength, type TelemetryScratch } from "./telemetry.ts";
 import { FoldMotion, TELEMETRY_BLOCKS } from "./foldMotion.ts";
 import type { ToWorklet, FromWorklet, TelemetryMessage } from "./protocol.ts";
@@ -35,6 +35,9 @@ class ChimeraProcessor extends AudioWorkletProcessor {
   private readonly h: number;
   private failed = false;
   private output?: Float32Array;
+  private right?: Float32Array;
+  private stageScope?: Float32Array;
+  private stageView?: Float64Array;
   private telemetryOn = true;
   // postMessage clones these arrays before the next snapshot can reuse them.
   private readonly telemetryScratch: TelemetryScratch = [];
@@ -125,6 +128,9 @@ class ChimeraProcessor extends AudioWorkletProcessor {
       case "artic":
         setArtic(x, h, m.values, m.tipFree);
         break;
+      case "stage":
+        setStage(x, h, m.values);
+        break;
       case "source":
         setSource(x, h, m.values);
         break;
@@ -137,6 +143,7 @@ class ChimeraProcessor extends AudioWorkletProcessor {
         break;
       case "breathScope":
         this.breathScope = m.enabled ? new Float32Array(4) : undefined;
+        this.stageScope = m.enabled ? new Float32Array(8) : undefined;
         this.breathView = undefined;
         break;
       case "foldScope":
@@ -215,18 +222,27 @@ class ChimeraProcessor extends AudioWorkletProcessor {
       // a long plan's next piece, in the load the app measures (it picks the 32 kHz fallback)
       if (this.sent) this.sent = false;
       else if (this.rest) this.feed();
-      const p = this.x.engine_render(this.h, ch0.length);
+      const p = out.length > 1
+        ? this.x.engine_render_stereo(this.h, ch0.length)
+        : this.x.engine_render(this.h, ch0.length);
       const mem = this.mem;
       if (this.output?.buffer !== mem || this.output.byteOffset !== p || this.output.length !== ch0.length) {
         this.output = new Float32Array(mem, p, ch0.length);
       }
       ch0.set(this.output);
+      if (out.length > 1) {
+        const r = this.x.engine_right(this.h);
+        if (this.right?.buffer !== mem || this.right.byteOffset !== r || this.right.length !== ch0.length) {
+          this.right = new Float32Array(mem, r, ch0.length);
+        }
+        out[1].set(this.right);
+        for (let c = 2; c < out.length; c++) out[c].set(ch0);
+      }
       if (this.foldScope && this.telemetryOn && !this.creature) this.foldScope.sample(this.x, this.h);
     } catch (err) {
-      ch0.fill(0);
+      for (const ch of out) ch.fill(0);
       this.fail(err);
     }
-    for (let c = 1; c < out.length; c++) out[c].set(ch0);
     const dt = Date.now() - t0;
     const budget = (ch0.length / sampleRate) * 1000;
     this.load += 0.05 * (dt / budget - this.load);
@@ -282,6 +298,14 @@ class ChimeraProcessor extends AudioWorkletProcessor {
       }
       this.breathScope.set(this.breathView);
       message.breathMotion = this.breathScope;
+    }
+    if (this.stageScope) {
+      const ptr = x.engine_stage_motion(h);
+      if (this.stageView?.buffer !== this.mem || this.stageView.byteOffset !== ptr) {
+        this.stageView = new Float64Array(this.mem, ptr, 8);
+      }
+      this.stageScope.set(this.stageView);
+      message.stageMotion = this.stageScope;
     }
     return message;
   }

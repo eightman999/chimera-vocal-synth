@@ -144,8 +144,9 @@ function FitButton() {
  * because eight page tabs take a second line and push a wide, low window into scrolling. The plugin
  * has no parameters for the person, so it doesn't offer them.
  */
-export function VoiceScreen(props: { children: ReactNode }) {
+export function VoiceScreen(props: { children: ReactNode; openStage?: () => void }) {
   const [person, setPerson] = useState(false);
+  const virtualMic = useStore(s => s.stage.mic);
   const singing = useStore((s) => s.mode === "sing");
   const tissue = useSing((s) => s.tissue === 1);
   const chip = (
@@ -153,6 +154,12 @@ export function VoiceScreen(props: { children: ReactNode }) {
       <Chip on={person} onClick={() => setPerson(!person)} title="Build, anatomy, take, register and expression">
         Person
       </Chip>
+      {!person && props.openStage && (
+        <Chip toggle={false} on={virtualMic} aria-haspopup="dialog" onClick={props.openStage}
+          title={virtualMic ? "Virtual mic on. Adjust recording position and posture" : "Place the recording mic and adjust the singer’s stance"}>
+          Stage
+        </Chip>
+      )}
       {person && singing && (
         <>
           <Chip on={tissue} onClick={() => useSing.getState().setTissue(!tissue)} title="Use breath pressure to drive the vibration of the vocal folds">

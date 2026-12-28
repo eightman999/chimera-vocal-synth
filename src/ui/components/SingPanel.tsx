@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { lazy, Suspense, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { ARTIC_KEYS } from "../../wasm/engine.ts";
 import type { TelemetryMessage } from "../../worklet/protocol.ts";
 import { sameBody } from "../body.ts";
@@ -19,6 +19,8 @@ import { LangPick } from "./LangPick.tsx";
 import { EncoderPages } from "./Encoder.tsx";
 import { noteName, VoiceScreen, VoiceTypeMenu } from "./VoiceControls.tsx";
 import type { InfoFn } from "./AnatomyView.tsx";
+
+const StageDialog = lazy(() => import("./StageDialog.tsx"));
 
 const STYLE_NAMES: Record<string, string> = { speech: "Original", kayo: "Kayō" };
 const STYLE_OPTIONS = STYLES.map((id) => ({ value: id, label: STYLE_NAMES[id] ?? id[0].toUpperCase() + id.slice(1) }));
@@ -251,7 +253,7 @@ function SongControls() {
  * starting, the dictionary loading) counts as playing: Stop cancels it, and choosing another tune
  * replaces it. Record video sings it again into a clip of the face screen (Share and Save once it's done).
  */
-function SingActions() {
+function SingActions(props: { closeStage?: () => void }) {
   const start = useStore((s) => s.start);
   const playing = useSing((s) => s.playing);
   const tune = useSing((s) => s.tune);
@@ -333,10 +335,16 @@ function SingActions() {
     [],
   );
   const press = () => (playing || pending ? stop() : sing(tune));
+  const transport = <PrimaryButton label="Sing" playing={(!!playing || pending) && !recording} busy={recording ? "Recording…" : null} onClick={press} />;
   const share = clip && typeof navigator.canShare === "function" && navigator.canShare({ files: [clip.file] });
   return (
     <ActionBar label="Song" onSpace={press}>
-      <PrimaryButton label="Sing" playing={(!!playing || pending) && !recording} busy={recording ? "Recording…" : null} onClick={press} />
+      {transport}
+      {props.closeStage && (
+        <Suspense fallback={null}>
+          <StageDialog close={props.closeStage}>{transport}</StageDialog>
+        </Suspense>
+      )}
       <Menu
         label="Tune"
         icon="note"
@@ -387,12 +395,13 @@ export function SingRight() {
   // the pronouncing dictionary for the lyrics: here rather than on the mode switch, since the app
   // opens on Sing without one
   useEffect(ensureDictionary, []);
+  const [stageOpen, setStageOpen] = useState(false);
   const ring = useSyncExternalStore(subscribeRing, currentRing);
   const next = useSing((s) => (s.playing ? null : (s.syllables[s.cursor]?.text ?? null)));
   return (
     <div className="right right-sing">
       {/* the plugin sings what the host plays: no tunes to sing or record */}
-      {!inPlugin && <SingActions />}
+      {!inPlugin && <SingActions closeStage={stageOpen ? () => setStageOpen(false) : undefined} />}
       <Screen watch className="s-roll" title="Pitch">
         <PianoRoll />
       </Screen>
@@ -402,7 +411,7 @@ export function SingRight() {
       <Screen watch className="s-spec" title="Spectrum" sub={ring ? "Ring on" : ""}>
         <SpectrumView ring={ring} />
       </Screen>
-      <VoiceScreen>
+      <VoiceScreen openStage={inPlugin ? undefined : () => setStageOpen(true)}>
         <SongControls />
       </VoiceScreen>
       <Screen className="s-keys" title="Keys" sub={next ? `Next: ${next}` : ""} tools={<MidiButton />}>

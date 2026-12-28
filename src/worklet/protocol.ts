@@ -1,4 +1,5 @@
 /** Messages between the main thread and the CHIMERA AudioWorklet. */
+import type { Stage } from "../wasm/stage.ts";
 import type { HumanArtic } from "../wasm/types.ts";
 import type { VoiceSource, VoiceTelemetry } from "../wasm/types.ts";
 import type { Segment, PlannedSegment } from "../wasm/types.ts";
@@ -17,6 +18,7 @@ export type BodyName = "male" | "female" | "child";
 export type ToWorklet =
   | { type: "body"; body: BodyMix }
   | { type: "artic"; values: Partial<HumanArtic>; tipFree?: boolean }
+  | { type: "stage"; values: Stage }
   | { type: "source"; values: Partial<VoiceSource> }
   | { type: "gate"; level: number }
   | { type: "telemetry"; enabled: boolean }
@@ -56,6 +58,8 @@ export interface TelemetryMessage {
   pharynxWidth?: number;
   /** Rib and abdominal excursions (VC), diaphragm and pressure trim (cm H₂O). */
   breathMotion?: Float32Array;
+  /** Centre of pressure, ribs, front/back diaphragm, viscera (m), larynx (cm), pressure (cm H₂O), toes (N). */
+  stageMotion?: Float32Array;
 }
 
 export interface PlannedMessage {

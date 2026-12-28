@@ -5,6 +5,8 @@
  */
 import type { BodyMix, Gesture, HumanArtic, VoiceSource } from "./types.ts";
 
+import { STAGE_KEYS, type Stage } from "./stage.ts";
+
 export const LAYOUT_VERSION = 14;
 export const VALUE_SLOTS = 40;
 export const GESTURE_RECORD = 296;
@@ -59,6 +61,13 @@ export type EngineExports = { memory: WebAssembly.Memory } & Record<string, (...
 export function setBody(x: EngineExports, h: number, b: BodyMix): void {
   x.engine_set_body(h, b.female, b.child, b.size ?? NaN, b.throat ?? NaN, b.folds ?? NaN, b.sinuses ?? NaN,
     b.low ?? NaN, b.high ?? NaN, b.thickness ?? NaN, b.tube ?? NaN, b.fossa ?? NaN, b.take ?? NaN);
+}
+
+/** Independent of the voice patch and gesture layout. The worklet sends a complete position. */
+export function setStage(x: EngineExports, h: number, stage: Stage): void {
+  const values = new Float64Array(x.memory.buffer, x.engine_values(h), STAGE_KEYS.length);
+  for (let i = 0; i < STAGE_KEYS.length; i++) values[i] = Number(stage[STAGE_KEYS[i]]);
+  x.engine_set_stage(h);
 }
 
 /** Only the first 17 control slots are articulators. NaN leaves a slot alone. */

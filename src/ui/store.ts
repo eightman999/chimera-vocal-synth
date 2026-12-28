@@ -2,6 +2,7 @@ import { create } from "zustand";
 import { engine } from "../audio/AudioEngine.ts";
 import { inPlugin } from "../audio/pluginBridge.ts";
 import { DEFAULT_SOURCE, VOICE_TYPES, type VoiceSource } from "../wasm/engine.ts";
+import { DEFAULT_STAGE, patchStage, type Stage } from "../wasm/stage.ts";
 import { NEUTRAL, restTip, type HumanArtic } from "../wasm/engine.ts";
 import { defaultF0, PRESETS, sameBody, TYPE_KEYS, type BodyMix, type Build } from "./body.ts";
 import type { BodyName } from "../worklet/protocol.ts";
@@ -57,6 +58,9 @@ interface State {
   hold: boolean;
   heldNotes: number[];
   view: ViewOptions;
+  /** Performance settings for this Sing session. Kept out of voice files and host parameters. */
+  stage: Stage;
+  setStage: (patch: Partial<Stage>) => void;
   mode: Mode;
   setMode: (m: Mode) => void;
   /** active non-human creature in the bestiary */
@@ -184,6 +188,7 @@ function sendState(s: State) {
   if (!sameBody(s.body, PRESETS.male)) engine.setBody(s.body);
   engine.setSource(s.source);
   applySingVoice();
+  if (!inPlugin && s.mode === "sing") engine.setStage(s.stage);
   engine.setArtic(s.artic, s.tipFree);
   if (s.mode === "bestiary") engine.setCreature(s.creature, s.cparams[s.creature]);
   if (s.mode === "beatbox") {
@@ -231,6 +236,12 @@ export const useStore = create<State>((set, get) => ({
   hold: false,
   heldNotes: [],
   view: { pressure: true, particles: true, grid: false, calipers: true, threeD: false },
+  stage: DEFAULT_STAGE,
+  setStage: (patch) => {
+    const stage = patchStage(get().stage, patch);
+    set({ stage });
+    if (!inPlugin && get().mode === "sing") engine.setStage(stage);
+  },
   // the app opens on Sing: hearing a song is the quickest way in (the plugin opens there too)
   mode: "sing",
   setMode: (m) => {
@@ -249,6 +260,7 @@ export const useStore = create<State>((set, get) => ({
     // notes held across the switch would keep breathing into the other voice
     set({ mode: m, heldNotes: [] });
     applySingVoice();
+    if (m === "sing" || prev === "sing") engine.setStage(m === "sing" ? get().stage : DEFAULT_STAGE);
     if (prev === "play" && !get().source.voiced) {
       whisperInPlay = true;
       get().setSource({ voiced: true });

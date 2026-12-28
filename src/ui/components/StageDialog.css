@@ -1,0 +1,132 @@
+dialog.stage-dialog {
+  width: min(660px, 96vw);
+  max-width: 96vw;
+  max-height: 94vh;
+  max-height: 94dvh;
+  padding: 0 clamp(10px, 3vw, 20px) 14px;
+  border: 1px solid var(--blue);
+  overflow: auto;
+  overscroll-behavior: contain;
+  scroll-padding-top: 64px;
+  background: var(--console);
+  color: var(--label);
+  font: 500 14px/1.4 var(--font);
+}
+
+.stage-dialog::backdrop {
+  background: rgb(0 0 0 / 75%);
+}
+
+.stage-dialog p {
+  margin: 8px 0;
+}
+
+.stage-dialog .chip {
+  min-height: 36px;
+}
+
+.stage-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding-block: 8px;
+}
+
+.stage-head {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--console);
+  border-bottom: 1px solid var(--frame);
+}
+
+.stage-head .act-primary {
+  padding-inline: 12px;
+  gap: 8px;
+}
+
+.stage-tabs {
+  justify-content: start;
+}
+
+.stage-tabs button:last-child {
+  margin-left: auto;
+}
+
+.stage-columns {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  align-items: center;
+  gap: 16px;
+}
+
+.stage-map {
+  display: block;
+  width: min(100%, 256px);
+  margin-inline: auto;
+  touch-action: none;
+  cursor: crosshair;
+  user-select: none;
+}
+
+.stage-map + p {
+  text-align: center;
+}
+
+.stage-dial {
+  display: grid;
+  grid-template-columns: minmax(92px, 2fr) minmax(60px, 1.6fr) 68px 14px;
+  column-gap: 6px;
+  align-items: center;
+  min-height: 39px;
+}
+
+.stage-dial input {
+  width: 100%;
+  min-width: 0;
+  margin: 0;
+  height: 34px;
+  accent-color: var(--amber);
+}
+
+.stage-dial input[type="number"] {
+  background: var(--inset);
+  border: 1px solid var(--line-strong);
+  color: var(--ink);
+  text-align: right;
+  font: inherit;
+  font-size: 16px;
+}
+
+.stage-meter {
+  border: 1px solid var(--frame);
+  padding: 12px;
+}
+
+.stage-meter dl > div {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px;
+  border-bottom: 1px solid var(--frame);
+  padding-block: 4px;
+}
+
+.stage-meter dd {
+  color: var(--ink);
+  margin: 0;
+}
+
+@media (max-width: 610px) {
+  .stage-columns {
+    grid-template-columns: 1fr;
+    gap: 4px;
+  }
+
+  .stage-map {
+    width: 200px;
+  }
+}

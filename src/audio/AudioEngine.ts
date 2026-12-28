@@ -4,6 +4,7 @@
  */
 import workletUrl from "../worklet/processor.ts?worker&url";
 import { chimeraModule } from "../wasm/chimera.ts";
+import type { Stage } from "../wasm/stage.ts";
 import { inPlugin, ipc, sendToPlugin, setParam, volumeToDb } from "./pluginBridge.ts";
 import { SampleAnalyser, type Analyser } from "./sampleAnalyser.ts";
 import { preferPlaybackSession } from "./session.ts";
@@ -493,6 +494,10 @@ export class AudioEngine {
     this.pendingArtic = { ...(this.pendingArtic ?? {}), ...values };
     if (tipFree !== undefined) this.pendingTipFree = tipFree;
     this.scheduleFlush();
+  }
+
+  setStage(values: Stage): void {
+    if (!inPlugin) this.send({ type: "stage", values });
   }
 
   setSource(values: Partial<VoiceSource>): void {
