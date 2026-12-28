@@ -3,6 +3,8 @@
 //! AudioWorklet, a DAW's audio thread) and offline, sample for sample.
 
 use super::human_airway::{ASPIRATION_HZ, GLOTTAL_ENTRANCE, HumanAirway};
+use super::microphone::Microphone;
+use super::stage::Stage;
 use super::respiration::{ABDOMEN, ChestWall};
 use super::singing_posture::{FoldPreparation, PreparedBreath, SingingPosture, shape_swell};
 use crate::airway::decimator::Decimator;
@@ -382,6 +384,12 @@ pub struct HumanVoice {
     pub artic: ArticulatorBank,
     pub source: VoiceSource,
     dec: Decimator,
+    stage: Stage,
+    receiver: Microphone,
+    // Differentiate at the network tick, before the shared decimation delay.
+    radiation: [Decimator; 2],
+    last_flow: [f64; 2],
+    right_dc: [f64; 2],
     /// internal samples per control step
     ctrl_every: usize,
     ctrl_counter: i64,
@@ -667,6 +675,11 @@ impl HumanVoice {
             artic: ArticulatorBank::new(),
             source: DEFAULT_SOURCE,
             dec: Decimator::new(m),
+            stage: Stage::default(),
+            receiver: Microphone::new(fs_out),
+            radiation: [Decimator::new(m), Decimator::new(m)],
+            last_flow: [0.; 2],
+            right_dc: [0.; 2],
             ctrl_every: 64 * m,
             ctrl_counter: 0,
             gate: 0.0,
@@ -757,6 +770,28 @@ impl HumanVoice {
             self.artic.tip_free = t;
         }
         self.artic.set_target(values);
+    }
+
+    pub fn stage(&self) -> Stage {
+        self.stage
+    }
+
+    /// Retarget the performer and the free-field receiver without rebuilding the airway.
+    pub fn set_stage(&mut self, stage: Stage) {
+        let s = stage.clamped();
+        self.stage = s;
+        let active = self.receiver.active();
+        self.receiver.configure(s.mic, [s.mic_x, s.mic_y, s.mic_z], s.mic_width, self.airway.body.scale, s.head_pitch());
+        if s.mic && !active {
+            for filter in &mut self.radiation {
+                filter.clear_history();
+            }
+            self.last_flow = [self.airway.rad_lips, self.airway.rad_nose].map(|id| self.airway.net.radiated_flow(id));
+            self.right_dc = [self.dc_x, self.dc_y];
+        }
+        if self.clock == 0.0 && (s.mic || active) {
+            self.receiver.clear();
+        }
     }
 
     pub fn set_source(&mut self, values: &SourcePatch) {
@@ -951,14 +986,30 @@ impl HumanVoice {
         self.lung_flow = 0.0;
         self.lung_acc = 0.0;
         self.dec.clear_history();
+        for filter in &mut self.radiation {
+            filter.clear_history();
+        }
+        self.receiver.clear();
+        self.last_flow = [0.; 2];
+        self.right_dc = [0.; 2];
         self.dc_x = 0.0;
         self.dc_y = 0.0;
         self.lim_env = 0.0;
         self.lim_hold = 0;
     }
 
-    /// Render `out.len()` output samples.
+    /// Mono delivery. With two capsules this is the mean of the stereo recording.
     pub fn render(&mut self, out: &mut [f32]) {
+        self.render_channels(out, None);
+    }
+
+    /// Two simultaneous capsules, or the exact same signal twice when dry.
+    pub fn render_stereo(&mut self, left: &mut [f32], right: &mut [f32]) {
+        assert_eq!(left.len(), right.len());
+        self.render_channels(left, Some(right));
+    }
+
+    fn render_channels(&mut self, out: &mut [f32], mut right: Option<&mut [f32]>) {
         let m = self.m;
         let lungs = self.airway.lungs;
         let (lung_port, lung_excess, lung_coef) = (self.airway.lung_port, self.airway.lung_port_excess, self.airway.lung_port_coef);
@@ -995,6 +1046,14 @@ impl HumanVoice {
                     net.ext_flow[supra] += above;
                 }
                 let y = net.step_in_run(&mut run);
+                let spatial = self.receiver.active();
+                if spatial {
+                    for (k, id) in [self.airway.rad_lips, self.airway.rad_nose].into_iter().enumerate() {
+                        let u = net.radiated_flow(id);
+                        self.radiation[k].push((u - self.last_flow[k]) * self.fs);
+                        self.last_flow[k] = u;
+                    }
+                }
                 if self.dec.push(y) {
                     // output sample
                     // At 9 cm water even 6 dB of headroom leaves a resonant
@@ -1003,16 +1062,33 @@ impl HumanVoice {
                     // Follow the smoothed source blend, never the note or vowel.
                     let natural = self.glottis.natural_mix();
                     let ceiling = 0.75 + 0.19 * natural;
-                    let mut v = self.dec.value * self.output_gain * (1.0 - 0.60 * natural);
+                    let [left, r] = if spatial {
+                        let lips = self.radiation[0].value;
+                        let nose = self.radiation[1].value;
+                        // The rest is the distributed wall radiation. The sum retains
+                        // the original phase and level through the dry/wet transition.
+                        self.receiver.process([lips, nose, self.dec.value - (lips + nose)])
+                    } else {
+                        [self.dec.value; 2]
+                    };
+                    let mut v = left * self.output_gain * (1.0 - 0.60 * natural);
                     // DC blocker
                     let hp = v - self.dc_x + self.dc_coef * self.dc_y;
                     self.dc_x = v;
                     self.dc_y = hp;
                     v = hp;
+                    let mut vr = if spatial {
+                        let x = r * self.output_gain * (1.0 - 0.60 * natural);
+                        let y = x - self.right_dc[0] + self.dc_coef * self.right_dc[1];
+                        self.right_dc = [x, y];
+                        y
+                    } else {
+                        hp
+                    };
                     // output limiter: a peak envelope held for longer than a glottal period, so a loud
                     // sung vowel is turned down by a steady gain instead of being squared off; only a
                     // rising level touches the soft clip
-                    let av = v.abs();
+                    let av = v.abs().max(vr.abs());
                     if av >= self.lim_env {
                         self.lim_env = av;
                         self.lim_hold = self.lim_hold_n;
@@ -1022,14 +1098,24 @@ impl HumanVoice {
                         self.lim_env *= self.lim_release;
                     }
                     if self.lim_env > ceiling {
-                        v *= ceiling / self.lim_env;
+                        let gain = ceiling / self.lim_env;
+                        v *= gain;
+                        vr *= gain;
                     }
-                    let al = v.abs();
-                    if al > 0.95 {
-                        v = js_sign(v) * (0.95 + 0.05 * tanh((al - 0.95) / 0.05));
+                    let clip = |x: f64| if x.abs() > 0.95 {
+                        js_sign(x) * (0.95 + 0.05 * tanh((x.abs() - 0.95) / 0.05))
+                    } else {
+                        x
+                    };
+                    v = clip(v);
+                    vr = if spatial { clip(vr) } else { v };
+                    if let Some(channel) = &mut right {
+                        *o = v as f32;
+                        channel[i] = vr as f32;
+                    } else {
+                        *o = if spatial { (v as f32 + vr as f32) * 0.5 } else { v as f32 };
                     }
-                    *o = v as f32;
-                    self.out_acc += v * v;
+                    self.out_acc += if spatial { (v * v + vr * vr) * 0.5 } else { v * v };
                     self.out_count += 1;
                     // glottal scope at output rate
                     // Keep sample positions, not just ring indices: two long periods
@@ -1218,6 +1304,9 @@ impl HumanVoice {
         self.glottis.flush_tiny();
         crate::airway::network::tiny(&mut self.dc_x);
         crate::airway::network::tiny(&mut self.dc_y);
+        for x in self.right_dc.iter_mut().chain(&mut self.last_flow) {
+            crate::airway::network::tiny(x);
+        }
         crate::airway::network::tiny(&mut self.lim_env);
         crate::airway::network::tiny(&mut self.lung_flow);
         let tilt = self.fold_preparation.step(&posture, &self.source, self.glottis.tissue_state(), self.phrase_age, dt);
@@ -1634,7 +1723,8 @@ impl HumanVoice {
         use crate::airway::network::is_denormal;
         let own = [self.gate, self.dc_x, self.dc_y, self.lim_env, self.p_lung_now, self.lung_flow, self.lung_volume, self.lung_acc];
         let artic = ArticKey::ALL.iter().filter(|k| is_denormal(self.artic.x.get(**k))).count() + self.artic.v.iter().filter(|v| is_denormal(**v)).count();
-        self.wall.denormals() + self.airway.net.denormal_states() + self.glottis.denormal_states() + own.iter().filter(|x| is_denormal(**x)).count() + self.flow_sm.iter().filter(|x| is_denormal(**x)).count() + artic
+        self.receiver.denormals() + self.right_dc.iter().chain(&self.last_flow).filter(|x| is_denormal(**x)).count()
+            + self.wall.denormals() + self.airway.net.denormal_states() + self.glottis.denormal_states() + own.iter().filter(|x| is_denormal(**x)).count() + self.flow_sm.iter().filter(|x| is_denormal(**x)).count() + artic
     }
 
     /// Fill a telemetry snapshot and reset the accumulators.

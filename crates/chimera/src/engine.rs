@@ -15,6 +15,7 @@ use crate::control::score::{Gesture, GestureScore};
 use crate::creatures::types::CreatureDef;
 use crate::creatures::voice::{CreatureTelemetry, CreatureVoice};
 use crate::phonetics::beatbox::{BeatStep, MAX_SOUND_GESTURES};
+use crate::voice::stage::Stage;
 use crate::voice::human_voice::{HumanVoice, SourcePatch, VoiceTelemetry, oversample_for};
 
 /// Samples per sub-block: the browser's render quantum, kept for every host.
@@ -56,8 +57,8 @@ pub struct Engine {
     /// samples rendered so far (sub-block phase)
     pos: u64,
     /// Last delivered sample and the short ramp across a body change.
-    last: f32,
-    from: f32,
+    last: [f32; 2],
+    from: [f32; 2],
     ramp_len: usize,
     ramp_left: usize,
     /// One beatbox hit. Scheduled gestures go straight into the score.
@@ -71,7 +72,7 @@ impl Engine {
     pub fn new(sample_rate: f64) -> Engine {
         crate::init();
         let body = BodyMix::MALE;
-        Engine { sample_rate, body, voice: Self::make_voice(sample_rate, body, GestureScore::new()), gate_level: 0.0, pos: 0, last: 0.0, from: 0.0, ramp_len: 0, ramp_left: 0, scratch: Vec::with_capacity(MAX_SOUND_GESTURES), beat: BeatPlayer::new(), creature: None }
+        Engine { sample_rate, body, voice: Self::make_voice(sample_rate, body, GestureScore::new()), gate_level: 0.0, pos: 0, last: [0.0; 2], from: [0.0; 2], ramp_len: 0, ramp_left: 0, scratch: Vec::with_capacity(MAX_SOUND_GESTURES), beat: BeatPlayer::new(), creature: None }
     }
 
     fn make_voice(fs: f64, body: BodyMix, score: GestureScore) -> HumanVoice {
@@ -127,6 +128,7 @@ impl Engine {
         let mut src = SourcePatch::from_source(&prev.source);
         src.f0 = Some(default_f0(body));
         self.voice.set_source(&src);
+        self.voice.set_stage(prev.stage());
         let mut target = ArticPatch::default();
         for (k, x) in prev.artic.target.to_array().iter().enumerate() {
             target.values[k] = Some(*x);
@@ -148,6 +150,10 @@ impl Engine {
 
     pub fn set_artic(&mut self, values: &ArticPatch, tip_free: Option<bool>) {
         self.voice.set_articulation(values, tip_free);
+    }
+
+    pub fn set_stage(&mut self, stage: Stage) {
+        self.voice.set_stage(stage);
     }
 
     pub fn set_source(&mut self, values: &SourcePatch) {
@@ -306,6 +312,16 @@ impl Engine {
 
     /// Render `out.len()` samples.
     pub fn render(&mut self, out: &mut [f32]) {
+        self.render_channels(out, None);
+    }
+
+    /// Render one scene into two synchronous channels without advancing the clock twice.
+    pub fn render_stereo(&mut self, left: &mut [f32], right: &mut [f32]) {
+        assert_eq!(left.len(), right.len());
+        self.render_channels(left, Some(right));
+    }
+
+    fn render_channels(&mut self, out: &mut [f32], mut right: Option<&mut [f32]>) {
         let mut i = 0;
         while i < out.len() {
             let phase = (self.pos % SUB_BLOCK as u64) as usize;
@@ -313,24 +329,37 @@ impl Engine {
                 self.sub_block_start();
             }
             let n = (SUB_BLOCK - phase).min(out.len() - i);
-            match self.creature.as_mut() {
-                Some(c) => c.render(&mut out[i..i + n]),
-                None => self.voice.render(&mut out[i..i + n]),
+            let left = &mut out[i..i + n];
+            let other = right.as_mut().map(|r| &mut r[i..i + n]);
+            match (self.creature.as_mut(), other) {
+                (Some(c), r) => {
+                    c.render(left);
+                    if let Some(dest) = r {
+                        dest.copy_from_slice(left);
+                    }
+                }
+                (None, Some(r)) => self.voice.render_stereo(left, r),
+                (None, None) => self.voice.render(left),
             }
             i += n;
             self.pos += n as u64;
         }
         if self.ramp_left > 0 {
             let len = self.ramp_len as f32;
-            for y in out.iter_mut().take(self.ramp_left) {
+            for (i, y) in out.iter_mut().take(self.ramp_left).enumerate() {
                 let t = self.ramp_left as f32 / len;
                 let w = t * t * (3.0 - 2.0 * t);
-                *y = w * self.from + (1.0 - w) * *y;
+                if let Some(r) = &mut right {
+                    r[i] = w * self.from[1] + (1.0 - w) * r[i];
+                    *y = w * self.from[0] + (1.0 - w) * *y;
+                } else {
+                    *y = w * (0.5 * (self.from[0] + self.from[1])) + (1.0 - w) * *y;
+                }
                 self.ramp_left -= 1;
             }
         }
         if let Some(&y) = out.last() {
-            self.last = y;
+            self.last = [y, right.and_then(|r| r.last().copied()).unwrap_or(y)];
         }
     }
 

@@ -31,6 +31,7 @@ use chimera::phonetics::japanese;
 use chimera::phonetics::turkish;
 use chimera::phonetics::{Intonation, Phrase, Plan, Syllable};
 use chimera::voice::human_voice::{DEFAULT_SOURCE, HumanVoice, SCOPE_POINTS, SourcePatch, VoiceTelemetry};
+use chimera::voice::stage::Stage;
 use chimera::voice::types::{voice_type, voice_types};
 use std::io::Read;
 use std::time::Instant;
@@ -567,7 +568,9 @@ impl TeleRecorder {
 /// every `TELE_HOP` samples (`tele`). The two cadences are independent; taking telemetry is the
 /// only thing that resets its RMS levels. The voice runs sample by sample, so the sound is the
 /// same either way.
-fn render_tracked(v: &mut HumanVoice, out: &mut [f32], artic: bool, tele: bool) -> Result<(Vec<Vec<f64>>, Option<TeleRecorder>), String> {
+fn render_tracked(
+    v: &mut HumanVoice, out: &mut [f32], mut right: Option<&mut [f32]>, artic: bool, tele: bool,
+) -> Result<(Vec<Vec<f64>>, Option<TeleRecorder>), String> {
     let a_hop = FS as usize / ARTIC_RATE;
     let frame = |v: &HumanVoice| ArticKey::ALL.iter().map(|k| js_round(v.artic.x.get(*k) * 1e4) / 1e4).collect();
     let mut frames = if artic { vec![frame(v)] } else { Vec::new() };
@@ -582,7 +585,13 @@ fn render_tracked(v: &mut HumanVoice, out: &mut [f32], artic: bool, tele: bool) 
         if tele {
             end = end.min(next_t);
         }
-        render_blocks(v, &mut out[pos..end]);
+        if let Some(r) = right.as_deref_mut() {
+            for (left, right) in out[pos..end].chunks_mut(128).zip(r[pos..end].chunks_mut(128)) {
+                v.render_stereo(left, right);
+            }
+        } else {
+            render_blocks(v, &mut out[pos..end]);
+        }
         pos = end;
         if artic && (pos == next_a || pos == n) {
             frames.push(frame(v));
@@ -707,7 +716,10 @@ fn saved_voice(text: &str) -> Result<(BodyMix, SourcePatch), String> {
     Ok((body, source))
 }
 
-/// A melody from a JSON file: `{"bpm", "lyrics", "notes": [[midi, beats], ...], "preset"?, "natural"?, "vibrato"?, "support"?, "gain"?, "openness"?, "style"?, "posture"?, "nasal"?, "meter"?, "upbeat"?, "accent"?, "kobushi"?, "shakuri"?, "fall"?, "vibratoLate"?, "register"?, "pitchAdapt"?, "lungs"?, "catchBreath"?, "vibratoPulse"?, "vibratoShape"?, "softness"?, "voice"?, "body"?, "source"?}`.
+/// A melody from a JSON file: `{"bpm", "lyrics", "notes": [[midi, beats], ...], "preset"?, "natural"?, "vibrato"?, "support"?, "gain"?, "openness"?, "style"?, "posture"?, "nasal"?, "meter"?, "upbeat"?, "accent"?, "kobushi"?, "shakuri"?, "fall"?, "vibratoLate"?, "register"?, "pitchAdapt"?, "lungs"?, "catchBreath"?, "vibratoPulse"?, "vibratoShape"?, "softness"?, "voice"?, "body"?, "source"?, "stage"?}`.
+/// The score's optional `"stage"` holds posture and recording geometry, independent of `--voice-file`.
+/// `{"mic":true,"micX":0,"micY":0.5,"micZ":0,"micWidth":0.17}` writes stereo, including with `--float`.
+/// Distances in metres from the lips, +X singer's right, +Y forward, +Z up. Width is capsule spacing.
 /// `"voice"` starts from a voice type (`voice::types`: "bass", "boysoprano", …): its build, its
 /// source, its vibrato and its preset. `"body"` is a `BodyMix`, a name or `{"female", "child",
 /// "size", "throat", "folds", "sinuses", "thickness", "tube", "fossa", "take", "low", "high"}`
@@ -789,6 +801,15 @@ pub fn notes(ctx: &Ctx, a: &[String]) -> Result<(), String> {
     };
     let mix = person.as_ref().map_or(mix, |(body, _)| *body);
     let patch = source_patch(j.get("source"))?;
+    let stage = match j.get("stage") {
+        None => Stage::default(),
+        Some(value) if value.is_object() => {
+            let stage: Stage = serde_json::from_value(value.clone()).map_err(|e| format!("stage: {e}"))?;
+            stage.validate()?;
+            stage
+        }
+        Some(_) => return Err("stage must be an object".into()),
+    };
     let bpm = j["bpm"].as_f64().ok_or("bpm missing")?;
     let preset = match j.get("preset") {
         None => kind.map_or("", |k| k.style),
@@ -854,6 +875,7 @@ pub fn notes(ctx: &Ctx, a: &[String]) -> Result<(), String> {
     let beat = 60.0 / bpm;
     let mut v = HumanVoice::new(FS, mix.body(), 2);
     let first = raw.iter().find(|n| n[0] > 0.0).ok_or("no notes")?;
+    v.set_stage(stage);
     v.set_source(&SourcePatch {
         f0: Some(midi_to_hz(first[0])),
         voiced: Some(true),
@@ -907,14 +929,16 @@ pub fn notes(ctx: &Ctx, a: &[String]) -> Result<(), String> {
     flush(&mut phrase, start, start_beats, &mut v, &mut end);
     let n = js_round(FS * (end + 0.4)) as usize;
     let mut out = vec![0f32; n];
-    let (frames, rec) = if artic_out.is_some() || tele_out.is_some() {
-        render_tracked(&mut v, &mut out, artic_out.is_some(), tele_out.is_some())?
+    let mut right = stage.mic.then(|| vec![0f32; n]);
+    let (frames, rec) = render_tracked(&mut v, &mut out, right.as_deref_mut(), artic_out.is_some(), tele_out.is_some())?;
+    let level = if let Some(r) = right {
+        crate::wav::write_channels(&out_name, [&out, &r], FS as u32, ctx.float).map_err(|e| format!("{out_name}: {e}"))?;
+        js_max(peak(&out), peak(&r))
     } else {
-        render_blocks(&mut v, &mut out);
-        (Vec::new(), None)
+        ctx.write_wav(&out_name, &out)?;
+        peak(&out)
     };
-    ctx.write_wav(&out_name, &out)?;
-    println!("{out_name}: {} s, peak {}, {} notes", fixed(n as f64 / FS, 2), fixed(peak(&out), 3), sounding);
+    println!("{out_name}: {} s, peak {}, {} notes", fixed(n as f64 / FS, 2), fixed(level, 3), sounding);
     if let Some(path) = &artic_out {
         let j = serde_json::json!({"rate": ARTIC_RATE, "body": mix.nearest().as_str(), "keys": ArticKey::NAMES, "frames": frames});
         std::fs::write(path, j.to_string()).map_err(|e| format!("{path}: {e}"))?;

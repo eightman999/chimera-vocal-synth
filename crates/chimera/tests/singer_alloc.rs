@@ -245,3 +245,22 @@ fn growing_and_releasing_a_second_pair_of_folds_does_not_allocate() {
     }
     assert_eq!(counts(), before);
 }
+
+#[test]
+fn a_moving_stereo_pair_and_body_controls_do_not_allocate_or_free() {
+    use chimera::voice::{human_voice::SourcePatch, stage::Stage};
+    let mut e = Engine::new(48000.);
+    e.set_source(&SourcePatch { tissue: Some(1.), natural: Some(1.), lungs: Some(1.), ..SourcePatch::NONE });
+    e.set_gate(1.);
+    let (mut left, mut right) = ([0.; 128], [0.; 128]);
+    e.render_stereo(&mut left, &mut right);
+    let before = counts();
+    for i in 0..128 {
+        let t = i as f64 / 128.;
+        e.set_stage(Stage { mic: !(64..80).contains(&i), mic_x: t - 0.5,
+            knees: 20. * t, lean: 10. * t, arms: 80. * t, brace: t, ..Stage::default() });
+        e.render_stereo(&mut left, &mut right);
+    }
+    assert_eq!(counts(), before);
+    assert!(left != right);
+}

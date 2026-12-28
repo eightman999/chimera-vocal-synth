@@ -36,8 +36,10 @@ pub mod control {
 pub mod voice {
     pub mod human_airway;
     pub mod human_voice;
+    pub mod microphone;
     mod respiration;
     mod singing_posture;
+    pub mod stage;
     pub mod types;
 }
 
