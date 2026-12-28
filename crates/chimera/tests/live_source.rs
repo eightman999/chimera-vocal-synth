@@ -4,7 +4,38 @@ use chimera::control::score::{ControlKey, Gesture, Targets};
 use chimera::engine::Engine;
 use chimera::phonetics::japanese::word_syllables;
 use chimera::phonetics::sing::{NoteOnOptions, plan_note_on};
-use chimera::voice::human_voice::SourcePatch;
+use chimera::voice::human_voice::{HumanVoice, SourcePatch};
+
+#[test]
+fn a_live_edit_cannot_restore_full_effort_between_breath_updates() {
+    for fs in [16000, 48000] {
+        for releasing in [false, true] {
+            let mut voice = HumanVoice::with_defaults(fs as f64);
+            voice.set_source(&SourcePatch {
+                pressure: Some(11.0), f0: Some(155.0), natural: Some(1.0),
+                tissue: Some(1.0), fold_asymmetry: Some(0.03), growl: Some(1.0),
+                ..SourcePatch::NONE
+            });
+            voice.set_gate(if releasing { 1.0 } else { 0.4 });
+            voice.render(&mut vec![0.0; fs * 280 / 1000]);
+            if releasing {
+                voice.set_gate(0.0);
+                voice.render(&mut vec![0.0; fs * 64 / 1000]);
+            }
+            voice.render(&mut [0.0]);
+            let mut edited = voice.clone();
+            edited.set_source(&SourcePatch { growl: Some(1.0 - 1e-10), ..SourcePatch::NONE });
+            assert_eq!(edited.glottis.params.effort, voice.glottis.params.effort);
+            let mut a = [0.0; 64];
+            let mut b = [0.0; 64];
+            voice.render(&mut a);
+            edited.render(&mut b);
+            let area = |v: &HumanVoice| v.glottis.ventricular_area().unwrap();
+            assert!((area(&voice) - area(&edited)).abs() < 1e-7);
+            assert!(a.iter().zip(b).all(|(x, y)| (x - y).abs() < 1e-6));
+        }
+    }
+}
 
 fn held_vowel() -> Engine {
     let mut e = Engine::new(48000.);
