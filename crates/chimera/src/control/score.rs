@@ -235,11 +235,19 @@ pub struct Gesture {
     /// Multiplier on a live vibrato depth edit. Keep it even when the initial depth is zero.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub vibrato_scale: Option<f64>,
+    /// How much live Ring to add to the scaled epilarynx target of this
+    /// vowel. Zero for absolute targets, including old saved gestures.
+    #[serde(default, skip_serializing_if = "is_zero_ring")]
+    pub ring_base: f32,
+}
+
+fn is_zero_ring(x: &f32) -> bool {
+    *x == 0.0
 }
 
 impl Gesture {
     pub fn new(t0: f64, t1: f64, ramp_in: f64, ramp_out: f64, strength: f64, targets: Targets) -> Gesture {
-        Gesture { t0, t1, ramp_in, ramp_out, strength, targets, speed: None, release_hold: None, label: None, tag: None, vibrato_scale: None }
+        Gesture { t0, t1, ramp_in, ramp_out, strength, targets, speed: None, release_hold: None, label: None, tag: None, vibrato_scale: None, ring_base: 0.0 }
     }
     pub fn label(mut self, l: &str) -> Self {
         self.label = Some(Label::new(l));
@@ -513,12 +521,12 @@ impl GestureScore {
     /// Blend every key at time t in one pass over the score (same sums, in the same order, as
     /// calling `blend` per key).
     pub fn blend_all(&self, t: f64, out: &mut [Blended; N_CONTROL]) {
-        self.blend_with(t, out, |_, a| a);
+        self.blend_with(t, out, 0.0, |_, a| a);
     }
 
     /// The performer can read and shape the active envelopes in the
     /// same pass as blending. Targets, speed holds and times stay intact.
-    pub(crate) fn blend_with(&self, t: f64, out: &mut [Blended; N_CONTROL], mut adjust: impl FnMut(&Gesture, f64) -> f64) {
+    pub(crate) fn blend_with(&self, t: f64, out: &mut [Blended; N_CONTROL], ring: f64, mut adjust: impl FnMut(&Gesture, f64) -> f64) {
         let mut wsum = [0.0f64; N_CONTROL];
         let mut vsum = [0.0f64; N_CONTROL];
         let mut speed = [1.0f64; N_CONTROL];
@@ -545,6 +553,12 @@ impl GestureScore {
                 }
                 wsum[i] += w;
                 vsum[i] += w * target;
+            }
+            // Interpolate each vowel against the performer's current Ring
+            // before combining it with overlapping gestures. The style part
+            // of the target already carries the Posture amount.
+            if ring > 0.0 && g.ring_base > 0.0 && act > 0.0 && g.targets.has(ArticKey::Epilarynx) {
+                vsum[ArticKey::Epilarynx.index()] += w * ring * js_min(1.0, g.ring_base as f64);
             }
         }
         for i in 0..N_CONTROL {

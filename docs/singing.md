@@ -111,6 +111,11 @@ Hold the same vowel at the same pitch. Try the following changes one at a time.
   The section diagram can change even with the tongue stationary in the side view.
 - **Song → Ring** adjusts the narrow tube just above the vocal folds. Compare
   40% with 70% to hear a change in constriction at constant tube length.
+  With **Style → Posture** at zero, the vowel keeps the live Ring setting.
+  At 50% the target is halfway from that setting to the style's narrowing.
+  Even at 100% the resting shape keeps a small influence, like the other
+  vowel controls. The face and spectrum mark **Ring on** when the current
+  narrowing reaches 80%. This is a measure of shape, not a loudness meter.
 
 The amber outline spans the pharynx and the white one follows the mouth to the
 lips. The outline is the equivalent radius calculated from each section's area.

@@ -1064,12 +1064,13 @@ impl HumanVoice {
         let mut posture = SingingPosture::default();
         let height = clamp(self.source.larynx_height, -0.8, 0.8);
         if self.score.size() > 0 {
+            let ring = clamp(self.artic.target.epilarynx, 0.0, 1.0);
             if self.source.tissue >= 0.5 && nat > 0.0 {
-                self.score.blend_with(t, &mut self.blend, |g, a| posture.add(g, a, nat, t));
+                self.score.blend_with(t, &mut self.blend, ring, |g, a| posture.add(g, a, nat, t));
                 posture.shape(&mut self.blend, self.airway.body.scale, nat);
                 posture.forte(&mut self.blend, self.source.pressure, nat);
             } else {
-                self.score.blend_all(t, &mut self.blend);
+                self.score.blend_with(t, &mut self.blend, ring, |_, a| a);
             }
             if nat > 0.0 {
                 shape_swell(&mut self.blend, nat);

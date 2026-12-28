@@ -19,6 +19,8 @@ export interface Gesture {
   tag?: number;
   /** The singer's multiplier on live depth edits, including zero at a straight attack. */
   vibratoScale?: number;
+  /** Live Ring retained in a style's epilarynx target. Absent on absolute gestures. */
+  ringBase?: number;
 }
 
 export interface Vec {

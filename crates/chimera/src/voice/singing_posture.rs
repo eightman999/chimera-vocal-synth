@@ -269,7 +269,7 @@ mod tests {
     fn posture(score: &GestureScore, t: f64) -> (SingingPosture, Blended) {
         let mut b = [Blended::default(); N_CONTROL];
         let mut p = SingingPosture::default();
-        score.blend_with(t, &mut b, |g, a| p.add(g, a, 1.0, t));
+        score.blend_with(t, &mut b, 0.0, |g, a| p.add(g, a, 1.0, t));
         (p, b[ControlKey::ABDUCTION.index()])
     }
 
@@ -369,7 +369,7 @@ mod tests {
             }
             let mut blend = [Blended::default(); N_CONTROL];
             let mut p = SingingPosture::default();
-            score.blend_with(0.2 - 0.5 * ramp, &mut blend, |g, a| p.add(g, a, 1.0, 0.2 - 0.5 * ramp));
+            score.blend_with(0.2 - 0.5 * ramp, &mut blend, 0.0, |g, a| p.add(g, a, 1.0, 0.2 - 0.5 * ramp));
             p.coordinate(&blend, &DEFAULT_SOURCE, 0.6, 1.0)
         };
         let (p, a) = at(0.15, 0.0, 1.0);

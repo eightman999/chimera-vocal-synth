@@ -47,7 +47,9 @@ pub const GESTURE_RECORD: usize = 296;
 /// Where the label starts in a gesture record: after the targets.
 const LABEL_AT: usize = 8 * (8 + N_CONTROL);
 const VIBRATO_SCALE_AT: usize = GESTURE_RECORD - 8;
-const _: () = assert!(LABEL_AT + 1 + Label::CAP <= VIBRATO_SCALE_AT);
+// One aligned f32 fits after the longest label, before vibratoScale.
+const RING_BASE_AT: usize = VIBRATO_SCALE_AT - 4;
+const _: () = assert!(LABEL_AT + 1 + Label::CAP <= RING_BASE_AT);
 pub const STEP_RECORD: usize = 48;
 /// The binary layouts the facade mirrors (gesture and step records, the source value area, the
 /// telemetry block). 3: lungs and lungSupport in the source values, lungVolume in the telemetry.
@@ -61,7 +63,8 @@ pub const STEP_RECORD: usize = 48;
 /// 11: foldAsymmetry at source index 29, four motion offsets after the means.
 /// 12: abdomen at source index 30 and separate chest wall telemetry.
 /// 13: larynxHeight and pharynxWidth at indices 31 and 32, with a 40-value scratch area.
-pub const LAYOUT_VERSION: u32 = 13;
+/// 14: ringBase in the padding after the label. The stride stays at 296.
+pub const LAYOUT_VERSION: u32 = 14;
 /// Capacity of the shared source and articulation scratch area, in f64 values.
 pub const VALUE_SLOTS: usize = 40;
 /// Largest `engine_render` request (frames).
@@ -113,7 +116,8 @@ pub fn read_gesture(b: &[u8]) -> Gesture {
     let len = b[LABEL_AT];
     let label = if len == 255 { None } else { Some(Label::from_bytes(&b[LABEL_AT + 1..LABEL_AT + 1 + (len as usize).min(Label::CAP)])) };
     let vibrato_scale = opt(f(VIBRATO_SCALE_AT / 8));
-    Gesture { t0: f(0), t1: f(1), ramp_in: f(2), ramp_out: f(3), strength: f(4), speed: opt(f(5)), release_hold: opt(f(6)), tag: opt(f(7)), targets, label, vibrato_scale }
+    let ring_base = f32::from_le_bytes(b[RING_BASE_AT..VIBRATO_SCALE_AT].try_into().unwrap());
+    Gesture { t0: f(0), t1: f(1), ramp_in: f(2), ramp_out: f(3), strength: f(4), speed: opt(f(5)), release_hold: opt(f(6)), tag: opt(f(7)), targets, label, vibrato_scale, ring_base }
 }
 
 /// Encode one record (the inverse of [`read_gesture`]).
@@ -126,6 +130,7 @@ pub fn write_gesture(g: &Gesture, b: &mut [u8]) {
         put(8 + k, g.targets.0[k]);
     }
     put(VIBRATO_SCALE_AT / 8, g.vibrato_scale.unwrap_or(f64::NAN));
+    b[RING_BASE_AT..VIBRATO_SCALE_AT].copy_from_slice(&g.ring_base.to_le_bytes());
     match &g.label {
         None => b[LABEL_AT] = 255,
         Some(l) => {

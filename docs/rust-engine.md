@@ -158,11 +158,12 @@ consumption or sums (noise sources, gestures). It retunes nothing. The checks:
     up to 4 096 frames, a command scratch area, and the telemetry block. JS re-creates its
     typed-array views whenever `memory.buffer` has changed, and copies telemetry before the
     next call.
-  - Gestures cross as fixed 296-byte little-endian records, layout version 13. The definitions
+  - Gestures cross as fixed 296-byte little-endian records, layout version 14. The definitions
     in `crates/chimera-wasm/src/lib.rs` and `src/wasm/wire.ts` agree on the following fields.
     - Eight `f64`s for t0, t1, rampIn, rampOut, strength, speed, releaseHold and tag
     - 24 `f64` targets in `ControlKey` order
-    - A u8 label length, 24 bytes of UTF-8 and seven bytes of padding
+    - A u8 label length, 24 bytes of UTF-8 and three bytes of padding
+    - An `f32` ringBase at byte 284, zero for an absolute target
     - An optional `f64` vibratoScale to retain the singer's envelope during live depth edits
 
     NaN marks an absent optional or target. Labels are cut at a character boundary.
@@ -174,7 +175,9 @@ consumption or sums (noise sources, gestures). It retunes nothing. The checks:
     in reference cm at 31 and `pharynxWidth` as a ratio at 32. The value buffer
     now holds 40 doubles (`VALUE_SLOTS`). The 33 source entries and 17 articulation
     entries share that space. Check the layout version before writing it.
-    These versions all keep the gesture size unchanged.
+    Version 14 uses four bytes of former padding to keep a share of the live
+    Ring control on partially styled vowels. Every writer sets those bytes on
+    every record. These versions all keep the gesture size unchanged.
   - `engine_pharynx_width` returns the current lateral scale as a double.
     The worklet includes it with ordinary human telemetry. The display supplies
     this scale to the frame, area and transfer requests and their cache keys.

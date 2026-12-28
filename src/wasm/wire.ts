@@ -1,11 +1,11 @@
 /**
- * The engine's binary gesture records (layout version 13, crates/chimera-wasm/src/lib.rs): how
+ * The engine's binary gesture records (layout version 14, crates/chimera-wasm/src/lib.rs): how
  * gestures cross into the wasm engine on the audio thread, where JSON and TextEncoder are out of
  * reach. 296 little-endian bytes per gesture; NaN marks an absent value.
  */
 import type { BodyMix, Gesture, HumanArtic, VoiceSource } from "./types.ts";
 
-export const LAYOUT_VERSION = 13;
+export const LAYOUT_VERSION = 14;
 export const VALUE_SLOTS = 40;
 export const GESTURE_RECORD = 296;
 
@@ -22,6 +22,7 @@ const LABEL_CAP = 24;
 /** The label's byte offset in a record: after the head and the targets. */
 const LABEL_AT = 64 + 8 * CONTROL_KEYS.length;
 const VIBRATO_SCALE_AT = GESTURE_RECORD - 8;
+const RING_BASE_AT = VIBRATO_SCALE_AT - 4;
 
 /** UTF-8 encode (no TextEncoder in the AudioWorkletGlobalScope). */
 export function utf8(s: string): number[] {
@@ -133,6 +134,7 @@ export function writeGestures(buf: ArrayBuffer, at: number, gestures: readonly G
       if (k !== undefined && value !== undefined) dv.setFloat64(o + 64 + k * 8, value, true);
     }
     dv.setFloat64(o + VIBRATO_SCALE_AT, g.vibratoScale ?? NaN, true);
+    dv.setFloat32(o + RING_BASE_AT, g.ringBase ?? 0, true);
     if (g.label === undefined) bytes[o + LABEL_AT] = 255;
     else {
       let b = utf8(g.label);

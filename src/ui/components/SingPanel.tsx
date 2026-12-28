@@ -1,4 +1,7 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { ARTIC_KEYS } from "../../wasm/engine.ts";
+import type { TelemetryMessage } from "../../worklet/protocol.ts";
+import { sameBody } from "../body.ts";
 import { inPlugin } from "../../audio/pluginBridge.ts";
 import { commitBuild, useStore } from "../store.ts";
 import { useSing, playTune, stopSinging, soundingSyllable, sungNow, TUNES, ensureDictionary, METERS, STYLES } from "../singing.ts";
@@ -20,8 +23,26 @@ import type { InfoFn } from "./AnatomyView.tsx";
 const STYLE_NAMES: Record<string, string> = { speech: "Original", kayo: "Kayō" };
 const STYLE_OPTIONS = STYLES.map((id) => ({ value: id, label: STYLE_NAMES[id] ?? id[0].toUpperCase() + id.slice(1) }));
 
-/** epilarynx narrowing for the singer's ring (measured: +3 to +12 dB at 2.4–3.6 kHz, adult male) */
-const RING = 0.85;
+// The style moves the tube above the folds. The dial shows its resting
+// position, while the face and spectrum show the current narrowing.
+const EPILARYNX = ARTIC_KEYS.indexOf("epilarynx");
+function ringOn(tele: TelemetryMessage | null): boolean {
+  return (tele?.t.artic[EPILARYNX] ?? useStore.getState().artic.epilarynx) >= 0.8;
+}
+
+function currentRing(): boolean {
+  const tele = engine.latest;
+  return ringOn(tele && sameBody(tele.body, useStore.getState().body) ? tele : null);
+}
+
+// Only a threshold crossing should render the panel again.
+function subscribeRing(notify: () => void) {
+  const off = engine.onTelemetry(notify);
+  const unsubscribe = useStore.subscribe((s, prev) => {
+    if (s.body !== prev.body || s.artic.epilarynx !== prev.artic.epilarynx) notify();
+  });
+  return () => { off(); unsubscribe(); };
+}
 
 /** the syllable being sung now: the tune's, or the one the held key is singing */
 function syllableNow(): string | null {
@@ -41,7 +62,7 @@ export const singInfo: InfoFn = (_m, _f, tele) => {
   const syl = syllableNow();
   if (syl) out.push(`Syllable ${syl}`);
   if (tele && !inPlugin && useSing.getState().lungs > 0) out.push(`Air ${Math.round(tele.t.lungVolume * 100)}%`);
-  out.push(useStore.getState().artic.epilarynx >= RING - 0.05 ? "Ring on" : "Ring off");
+  out.push(ringOn(tele) ? "Ring on" : "Ring off");
   return out;
 };
 
@@ -366,7 +387,7 @@ export function SingRight() {
   // the pronouncing dictionary for the lyrics: here rather than on the mode switch, since the app
   // opens on Sing without one
   useEffect(ensureDictionary, []);
-  const ring = useStore((s) => s.artic.epilarynx >= RING - 0.05);
+  const ring = useSyncExternalStore(subscribeRing, currentRing);
   const next = useSing((s) => (s.playing ? null : (s.syllables[s.cursor]?.text ?? null)));
   return (
     <div className="right right-sing">

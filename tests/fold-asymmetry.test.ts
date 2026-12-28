@@ -65,8 +65,8 @@ test("applying or undoing a throat fit touches only the proposed controls, inclu
   expect(fittedMechanics(manual, start, [])).toEqual(manual);
 });
 
-test("layout 13 appends resonance controls after abdomen and clears exactly 40 slots", () => {
-  expect(LAYOUT_VERSION).toBe(13);
+test("layout 14 keeps resonance controls after abdomen and clears exactly 40 slots", () => {
+  expect(LAYOUT_VERSION).toBe(14);
   expect(VALUE_SLOTS).toBe(40);
   expect(SOURCE_KEYS.indexOf("larynxHeight")).toBe(31);
   expect(SOURCE_KEYS.indexOf("pharynxWidth")).toBe(32);

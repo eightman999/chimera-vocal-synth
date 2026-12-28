@@ -51,7 +51,7 @@ fn no_style_is_the_plan_as_it_was() {
     assert!(PlanOptions::default().posture.is_none());
     // the amount scales the pull, the root and the epilarynx
     let (full, half) = (style_posture("choral", 1.0, 0.0).unwrap(), style_posture("choral", 0.5, 0.0).unwrap());
-    assert_eq!(half, SungPosture { larynx: full.larynx, pull: 0.5 * full.pull, root: 0.5 * full.root, epilarynx: 0.5 * full.epilarynx, velum: 0.0 });
+    assert_eq!(half, SungPosture { larynx: full.larynx, pull: 0.5 * full.pull, root: 0.5 * full.root, epilarynx: 0.5 * full.epilarynx, ring_base: 0.5, velum: 0.0 });
     // posture without openness, and openness without posture, each change the plan on their own
     let no_open = |style: &str| format!("{:?}", plan_song(&phrase(), &SongOptions { openness: 0.0, ..opts(style, None, 0.0) }).gestures);
     assert_ne!(no_open("choral"), no_open(""));
@@ -237,6 +237,32 @@ fn the_ring_is_where_singers_have_it() {
             let (sung, plain) = (f4(true), f4(false));
             println!("{name} /{v}/ {sung:?} (no ring {plain:?})");
             assert!(range.contains(&sung[3]), "{name} /{v}/: F4 {:.0} Hz", sung[3]);
+        }
+    }
+}
+
+#[test]
+fn partial_posture_keeps_live_ring_on_the_key_and_in_a_song() {
+    let syl = syl("", "a", true);
+    let note = SungNote { midi: 57.0, beats: 2.0, syl: syl.clone() };
+    let fs = 16000.0;
+    for posture in [0.0, 0.01, 0.5, 1.0] {
+        let live = plan_note_on(&syl, note.midi, &NoteOnOptions {
+            body: "male".into(), style: "solo".into(), posture: Some(posture), tag: 20.0, ..Default::default()
+        });
+        let song = plan_song(std::slice::from_ref(&note), &opts("solo", Some(posture), 0.0));
+        for (gestures, tissue) in [(&live, 0.0), (&song.gestures, 1.0)] {
+            let mut v = HumanVoice::new(fs, BodyName::Male.body(), oversample_for(fs));
+            v.set_source(&SourcePatch { natural: Some(1.0), tissue: Some(tissue), ..SourcePatch::NONE });
+            v.schedule(gestures);
+            // Same held vowel, with a manual edit and no replanning.
+            for (ring, frames) in [(0.7, 14400), (0.85, 6400)] {
+                v.set_articulation(&ArticPatch::default().with(ArticKey::Epilarynx, ring), None);
+                v.render(&mut vec![0.0; frames]);
+                let expected = ring + (0.76 - ring) * posture / 1.05;
+                let actual = v.artic.x.epilarynx;
+                assert!((actual - expected).abs() < 1e-4, "Tissue {tissue}, Ring {ring}, Posture {posture}: {actual} vs {expected}");
+            }
         }
     }
 }

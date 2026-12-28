@@ -861,7 +861,10 @@ pub fn style_posture(style: &str, amount: f64, nasal: f64) -> Option<SungPosture
         "anime" => (0.25, 0.65, 0.0, 0.68),
         _ => (0.0, 0.0, 0.0, 0.0),
     };
-    let p = SungPosture { larynx, pull: pull * a, root: root * a, epilarynx: epilarynx * a, velum: NASAL_PORT * n };
+    // At zero the style sends no epilarynx target. Approach that same
+    // live narrowing continuously, even while Ring is automated.
+    let ring_base = if epilarynx * a > 0.0 { (1.0 - a) as f32 } else { 0.0 };
+    let p = SungPosture { larynx, pull: pull * a, root: root * a, epilarynx: epilarynx * a, ring_base, velum: NASAL_PORT * n };
     (p.pull > 0.0 || p.root != 0.0 || p.epilarynx > 0.0 || p.velum > 0.0).then_some(p)
 }
 

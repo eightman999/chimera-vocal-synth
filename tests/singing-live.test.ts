@@ -132,6 +132,26 @@ describe("Sing mode, live keys", () => {
     }
   });
 
+  test("a partial posture carries live Ring past the label without disturbing vibrato or the next record", async () => {
+    const { lyricsToSyllables, planSong, planNoteOn } = await import("../src/wasm/engine.ts");
+    const [syl] = lyricsToSyllables("あ");
+    const options = { body: MALE, style: "solo", posture: 0.01, vibrato: 35 };
+    const v = new WasmVoice(FS);
+    for (const gs of [
+      planSong([{ syl, midi: 57, beats: 2 }], { ...options, bpm: 60, t0: 0.2 }).gestures,
+      planNoteOn(syl, 57, { ...options, tag: 2 }),
+    ]) {
+      const vowel = gs.find((g) => g.targets.epilarynx !== undefined)!;
+      expect(vowel.ringBase).toBeCloseTo(0.99, 6);
+      const label = "あいうえおかきく"; // all 24 bytes
+      v.schedule([{ ...vowel, label, vibratoScale: 0.625 }], 0, true);
+      expect(v.score()[0]).toMatchObject({ label, vibratoScale: 0.625, ringBase: vowel.ringBase });
+      // The record area is reused for an older absolute gesture.
+      v.schedule([{ ...vowel, ringBase: undefined }], 0, true);
+      expect(v.score()[0].ringBase).toBeUndefined();
+    }
+  });
+
   test("changing depth from zero keeps the singer's vibrato shape on held notes and tunes", async () => {
     const { lyricsToSyllables, planSong, planNoteOn, planMelisma } = await import("../src/wasm/engine.ts");
     const [syl] = lyricsToSyllables("あ");

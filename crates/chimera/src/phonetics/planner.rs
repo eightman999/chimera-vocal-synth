@@ -458,6 +458,8 @@ pub struct SungPosture {
     pub root: f64,
     /// the epilarynx narrowing (0..1, the singer's formant); 0 leaves it unset
     pub epilarynx: f64,
+    /// Share of the live Ring setting retained alongside this target.
+    pub ring_base: f32,
     /// the velum port on the vowels (cm²); 0 leaves it unset (closed)
     pub velum: f64,
 }
@@ -1053,7 +1055,11 @@ pub fn plan_timed<'a>(input: impl Iterator<Item = TimedSegment<'a>>, o: &PlanOpt
         if i + 1 < segs.len() && segs[i + 1].vowel.is_some() && segs[i + 1].glide.is_some() {
             r_out = js_max(0.01, times[i + 1].t1 - times[i + 1].t0);
         }
-        gestures.push(Gesture::new(times[i].t0, times[i].t1, r_in, r_out, 1.0, artic_targets(segs[i].vowel.as_ref().unwrap())).label(segs[i].ipa));
+        let mut vowel = Gesture::new(times[i].t0, times[i].t1, r_in, r_out, 1.0, artic_targets(segs[i].vowel.as_ref().unwrap())).label(segs[i].ipa);
+        if let Some(p) = o.posture {
+            vowel.ring_base = p.ring_base;
+        }
+        gestures.push(vowel);
     }
     // utterance-initial/final consonants: lend them the nearest vowel's body posture
     // ---- consonant gestures
