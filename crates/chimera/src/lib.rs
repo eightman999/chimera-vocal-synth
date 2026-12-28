@@ -34,6 +34,7 @@ pub mod control {
 }
 
 pub mod voice {
+    pub mod body;
     pub mod human_airway;
     pub mod human_voice;
     pub mod microphone;

@@ -691,7 +691,7 @@ impl HumanVoice {
             p_lung_step: 0.0,
             lung_flow: 0.0,
             lung_volume: LUNG_FULL,
-            wall: ChestWall::default(),
+            wall: ChestWall::new(body.scale, 64. / fs_out),
             lung_acc: 0.0,
             lung_off: 0.0,
             f0: DEFAULT_SOURCE.f0,
@@ -780,6 +780,9 @@ impl HumanVoice {
     pub fn set_stage(&mut self, stage: Stage) {
         let s = stage.clamped();
         self.stage = s;
+        if let Some(body) = &mut self.wall.body {
+            body.configure(s);
+        }
         let active = self.receiver.active();
         self.receiver.configure(s.mic, [s.mic_x, s.mic_y, s.mic_z], s.mic_width, self.airway.body.scale, s.head_pitch());
         if s.mic && !active {
@@ -1160,7 +1163,11 @@ impl HumanVoice {
         let mut register_goal = 0.0;
         let nat = clamp(self.source.natural, 0.0, 1.0);
         let mut posture = SingingPosture::default();
-        let height = clamp(self.source.larynx_height, -0.8, 0.8);
+        // Use the last completed mechanical tick, never a microphone signal.
+        let traction = if self.source.tissue >= 0.5 && self.source.lungs > 0. && nat > 0. {
+            self.stage_motion()[5] * nat * self.source.lungs.min(1.)
+        } else { 0. };
+        let height = clamp(self.source.larynx_height + traction, -0.8, 0.8);
         if self.score.size() > 0 {
             let ring = clamp(self.artic.target.epilarynx, 0.0, 1.0);
             if self.source.tissue >= 0.5 && nat > 0.0 {
@@ -1508,6 +1515,21 @@ impl HumanVoice {
     /// (cm H₂O). All zero with the mechanical respiratory drive off.
     pub fn breath_motion(&self) -> [f64; 4] {
         self.wall.motion()
+    }
+
+    /// Centre of pressure forward from the ankle, rib expansion, cranial anterior/posterior
+    /// diaphragm and abdominal displacement (m), transmitted height (cm), pressure change
+    /// (cm H₂O before gating) and combined hallux normal reaction (N).
+    pub fn stage_motion(&self) -> [f64; 8] {
+        self.wall.body.as_ref().map_or([0.; 8], |b| b.readings())
+    }
+
+    pub fn body_balance(&self) -> super::body::Balance {
+        self.wall.body.as_ref().map_or_else(Default::default, |b| b.balance())
+    }
+
+    pub fn body_loads(&self) -> impl Iterator<Item = super::body::BodyLoad> + '_ {
+        self.wall.body.iter().flat_map(|b| b.loads())
     }
 
     /// Bottomless lungs (`lungs` 0): the state waits full, so switching them on starts a phrase

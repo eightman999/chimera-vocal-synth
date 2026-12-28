@@ -5,6 +5,7 @@
 //! Volumes are fractions of vital capacity, rates per second, muscle
 //! pressures in cm H₂O (positive on expiration). See docs/tissue.md for
 //! the evidence and the assumptions behind the time constants.
+use super::body::{Body, Step};
 use super::human_voice::{LUNG_FULL, LUNG_RECOIL, LUNG_RECOIL_REST as REST, LUNG_VC, VoiceSource};
 use crate::airway::network::tiny;
 use crate::math::{clamp, js_max, js_min, ln, log2, smoothstep};
@@ -30,6 +31,8 @@ fn follow(state: &mut f64, target: f64, tau: f64, dt: f64) {
 
 #[derive(Default, Debug, Clone)]
 pub(super) struct ChestWall {
+    /// Allocated once with the voice. Isolated wall tests can omit the external loads.
+    pub body: Option<Box<Body>>,
     volume: f64,
     ribs: f64,  // fraction of static compliance, zero before the first sample
     shift: f64, // isovolume displacement towards the ribs
@@ -44,6 +47,10 @@ pub(super) struct ChestWall {
 }
 
 impl ChestWall {
+    pub fn new(size: f64, dt: f64) -> Self {
+        Self { body: Some(Box::new(Body::new(size, dt))), ..Self::default() }
+    }
+
     /// Signed rib and abdominal volume excursions relative to relaxed
     /// expiration, inspiratory effort and pressure correction before mixing.
     pub fn motion(&self) -> [f64; 4] {
@@ -61,7 +68,11 @@ impl ChestWall {
 
     pub fn clear(&mut self) {
         if self.ribs != 0.0 {
-            *self = Self::default();
+            let mut body = self.body.take();
+            if let Some(b) = &mut body {
+                b.reset();
+            }
+            *self = Self { body, ..Self::default() };
         }
     }
 
@@ -76,12 +87,22 @@ impl ChestWall {
         let ka = STIFFNESS / a;
         let nr = 0.105 * kr;
         let na = 0.043 * ka;
-        let rate = (difference - (kr + ka) * self.shift + (na * a - nr * r) * flow)
-            / (nr + na + dt * (kr + ka));
+        let drive = difference - (kr + ka) * self.shift + (na * a - nr * r) * flow;
+        let impedance = nr + na + dt * (kr + ka);
+        let (rate, extra) = if let Some(body) = &mut self.body && body.enabled() {
+            let before = self.volume - REST - flow * dt;
+            let rib = r * before + self.shift;
+            body.step(Step {
+                dt, flow, fraction: r, rib, abdomen: before - rib, drive, impedance,
+                stiffness: kr + ka, rib_spring: kr, rib_damping: nr,
+            })
+        } else {
+            (drive / impedance, 0.)
+        };
         self.shift += dt * rate;
         tiny(&mut self.shift);
         // The static part, STIFFNESS*(V−REST), is already in recoil().
-        kr * self.shift + nr * (r * flow + rate)
+        kr * self.shift + nr * (r * flow + rate) + extra
     }
 
     /// A brief reversal on a descending interval. Use only the score,
@@ -180,7 +201,7 @@ impl ChestWall {
         ]
         .iter()
         .filter(|x| crate::airway::network::is_denormal(**x))
-        .count()
+        .count() + self.body.as_ref().map_or(0, |b| b.denormals())
     }
 }
 
