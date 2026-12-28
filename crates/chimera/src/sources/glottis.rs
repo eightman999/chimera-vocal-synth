@@ -219,6 +219,7 @@ pub fn register_shape(r: f64, oq: f64, skew: f64, sharp: f64) -> (f64, f64, f64,
 pub struct ParametricGlottis {
     pub fs: f64,
     pub params: GlottisParams,
+    pub(crate) pressure_stretch: f64,
     folds: Folds,
     previous_area: f64,
     bridge: f64,
@@ -231,6 +232,9 @@ pub struct ParametricGlottis {
     rng: Rng,
     drift: Drift,
     drift_value: f64,
+    reflex: StretchReflex,
+    reflex_relax: f64,
+    reflex_step: f64,
     drift_counter: i32,
     pitch_factor: f64,
     /// the vibrato's extent deviation this cycle (pulse 1), and the generator of the next
@@ -279,6 +283,35 @@ pub struct ParametricGlottis {
     sm_coef: f64,
 }
 
+/// Delayed negative feedback on small perturbations in fold stretch
+/// (Titze et al., 2002, PMID 12051447). The delay and time constant are
+/// model settings. The loop has gain < 1 and no independent oscillator.
+#[derive(Clone, Debug, Default)]
+struct StretchReflex {
+    history: [f64; 32],
+    pos: usize,
+    phase: f64,
+    tone: f64,
+}
+
+impl StretchReflex {
+    // 32 uniformly spaced samples of 74 ms of muscle tone, regardless
+    // of internal audio rate. The pitch controller runs every 32 frames.
+    fn respond(&mut self, drive: f64, relax: f64, step: f64) -> f64 {
+        let past = lerp(self.history[self.pos], self.history[(self.pos + 1) % 32], self.phase);
+        let goal = drive - 0.9 * past;
+        self.tone += relax * (goal - self.tone);
+        crate::airway::network::tiny(&mut self.tone);
+        self.phase += step;
+        if self.phase >= 1.0 {
+            self.phase -= 1.0;
+            self.history[self.pos] = clamp(self.tone, -3.5, 3.5);
+            self.pos = (self.pos + 1) % 32;
+        }
+        goal
+    }
+}
+
 impl ParametricGlottis {
     pub fn new(fs: f64) -> Self {
         Self::with_take(fs, 0)
@@ -304,6 +337,10 @@ impl ParametricGlottis {
             rng: Rng::new(seed(777)),
             drift: Drift::new(fs / 32.0, 0.3, seed(4242)),
             drift_value: 0.0,
+            pressure_stretch: 0.0,
+            reflex: StretchReflex::default(),
+            reflex_relax: 1.0 - exp(-32.0 / (0.023 * fs)),
+            reflex_step: js_min(1.0, (1024.0 / 0.074) / fs),
             drift_counter: 0,
             pitch_factor: 1.0,
             vib_extent: 0.0,
@@ -348,6 +385,7 @@ impl ParametricGlottis {
     pub(crate) fn set_tissue(&mut self, enabled: bool, length: f64, scale: f64, material: Material) {
         if self.folds.active != enabled {
             self.recruited = 0.0;
+            self.reflex = StretchReflex::default();
             self.previous_area = self.area;
             self.bridge = if self.area != 0.0 { 1.0 } else { 0.0 };
             self.phase = 0.0;
@@ -364,6 +402,12 @@ impl ParametricGlottis {
 
     pub fn tissue_state(&self) -> &TissueState {
         &self.folds.state
+    }
+
+    /// Air displaced into the trachea and pharynx by the last tissue step.
+    #[inline]
+    pub(crate) fn wall_flow(&self) -> Option<[f64; 2]> {
+        self.folds.active.then_some(self.folds.wall_flow)
     }
 
     /// Reset phase etc.
@@ -384,6 +428,7 @@ impl ParametricGlottis {
         self.cover = Cover::default();
         self.contact = 0.0;
         self.recruited = 0.0;
+        self.reflex = StretchReflex::default();
         self.spread = 0.0;
     }
 
@@ -391,12 +436,12 @@ impl ParametricGlottis {
     /// Returns the glottal area (cm²).
     #[inline]
     pub fn next(&mut self, dp: f64) -> f64 {
-        self.next_loaded(dp, 0.0)
+        self.next_loaded(dp, 0.0, CM_H2O)
     }
 
     #[inline]
-    pub(crate) fn next_loaded(&mut self, dp: f64, supra: f64) -> f64 {
-        let mut a = self.area_step(dp, supra);
+    pub(crate) fn next_loaded(&mut self, dp: f64, supra: f64, lung: f64) -> f64 {
+        let mut a = self.area_step(dp, supra, lung);
         if self.bridge > 0.0 {
             a += self.bridge * (self.previous_area - a);
             self.bridge = js_max(0.0, self.bridge - 250.0 / self.fs);
@@ -406,7 +451,7 @@ impl ParametricGlottis {
     }
 
     #[inline]
-    fn area_step(&mut self, dp: f64, supra: f64) -> f64 {
+    fn area_step(&mut self, dp: f64, supra: f64, lung: f64) -> f64 {
         let mut p = self.params;
         // a head register reshapes the pulse on top of the rest (skipped in chest voice, so that
         // voice is exactly what it was)
@@ -439,6 +484,7 @@ impl ParametricGlottis {
                     self.cover = Cover::default();
                     self.contact = 0.0;
                     self.recruited = 0.0;
+                    self.reflex = StretchReflex::default();
                     self.spread = 0.0;
                 }
             }
@@ -513,6 +559,10 @@ impl ParametricGlottis {
             let active = (0.85 + 1.85 * p.thick) * (1.0 - 0.55 * p.register);
             let recruitment = nat * p.thick * (1.0 - p.register) * self.recruited;
             let motor = Motor {
+                // A silent closure still moves tissue. Couple both force and
+                // displaced volume only when a breath is present. Fade below
+                // 0.1 cm H₂O, well below the onset of sustained vibration.
+                engagement: smoothstep(0.0, 0.1 * CM_H2O, lung.abs()),
                 hz: f0 * (1.0 + 0.010 * recruitment),
                 recruitment,
                 compression: nat * self.compression(&p),
@@ -723,14 +773,26 @@ impl ParametricGlottis {
         }
         let wave = sin(TAU * self.vib_phase) * (1.0 + nat * self.nat_vib_ext);
         let drift_cents = p.drift + NAT_DRIFT_CENTS * nat;
-        let cents = p.vibrato_depth * wave + drift_cents * self.drift_value;
+        let mut cents = p.vibrato_depth * wave + drift_cents * self.drift_value;
+        if self.folds.active {
+            // Longer contact recruits longitudinal tension (1% is
+            // about 17.31 cents). Share a little motor noise with rate
+            // wander in chest voice. Only *changes* caused by the reflex
+            // feed back: drift, stretch and recruitment already act once.
+            let bulk = p.thick * (1.0 - p.register);
+            let wander = (6.0 * bulk) * self.nat_vib_rate_val;
+            let motor = nat * (17.312 * bulk * self.recruited + wander);
+            let drive = (drift_cents * self.drift_value + motor + self.pressure_stretch) / 12.0;
+            let response = self.reflex.respond(drive, self.reflex_relax, self.reflex_step);
+            cents += nat * (12.0 * (response - drive) + wander);
+        }
         self.pitch_factor = pow(2.0, cents / 1200.0);
         self.vib_swing = if pulse > 0.0 { wave * clamp(p.vibrato_depth / VIB_REF_CENTS, 0.0, 2.0) } else { 0.0 };
     }
 
     /// How many of the smoothed values are denormal (for tests: none should be).
     pub fn denormal_states(&self) -> usize {
-        self.folds.denormals() + [self.dp_sm, self.voicing_sm, self.amp_sm, self.closure_sm, self.static_sm, self.pulse_sm, self.cover.x, self.cover.v, self.contact, self.recruited, self.spread]
+        self.folds.denormals() + [self.reflex.tone, self.dp_sm, self.voicing_sm, self.amp_sm, self.closure_sm, self.static_sm, self.pulse_sm, self.cover.x, self.cover.v, self.contact, self.recruited, self.spread]
             .iter().filter(|x| crate::airway::network::is_denormal(**x)).count()
     }
 
@@ -1000,5 +1062,33 @@ fn steady_phonation_moves_contact_slowly_without_retriggering_pitch() {
         };
         let (fast, slow) = (motion(1), motion(20));
         assert!(slow > 0.1 && slow > 5.0 * fast, "{fs} Hz, 10 ms {fast}, 200 ms {slow}");
+    }
+}
+
+#[cfg(test)]
+mod reflex_tests {
+    use super::*;
+
+    #[test]
+    fn an_impulse_returns_after_the_same_delay_at_each_rate_then_dies_away() {
+        for fs in [16000.0, 44100.0, 48000.0, 88200.0, 96000.0, 192000.0] {
+            let mut g = ParametricGlottis::new(fs);
+            let mut first = None;
+            let mut tail = 0.0_f64;
+            for n in 0..(6.0 * fs / 32.0) as u32 {
+                let t = n as f64 * 32.0 / fs;
+                let drive = if t < 0.01 { 1.0 } else { 0.0 };
+                let response = g.reflex.respond(drive, g.reflex_relax, g.reflex_step);
+                if response < -0.001 && first.is_none() {
+                    first = Some(t);
+                }
+                if t > 5.5 {
+                    tail = tail.max(response.abs());
+                }
+            }
+            let t = first.expect("missing inhibitory response");
+            assert!((0.071..0.078).contains(&t), "{fs} Hz, first response {t}");
+            assert!(tail < 0.0001, "{fs} Hz, tail {tail}");
+        }
     }
 }

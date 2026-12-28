@@ -121,6 +121,12 @@ impl ArticulatorBank {
     /// mean value, total weight and a speed multiplier. The performer's base target joins with
     /// weight `base_weight`.
     pub fn step(&mut self, dt: f64, blend: Option<&[Blended]>, base_weight: f64) {
+        self.step_at_height(dt, blend, base_weight, 0.0);
+    }
+
+    /// Shift the neutral height after gesture blending. Both a sustained
+    /// vowel and a manual target use the same range and muscle dynamics.
+    pub(crate) fn step_at_height(&mut self, dt: f64, blend: Option<&[Blended]>, base_weight: f64, height: f64) {
         if self.tip_free {
             let tip = rest_tip(self.x.jaw, self.x.tb_x, self.x.tb_y);
             self.target.tt_x = tip.x;
@@ -144,6 +150,9 @@ impl ArticulatorBank {
                     }
                     sp *= b.speed;
                 }
+            }
+            if k == ArticKey::Larynx {
+                tgt += height;
             }
             let s = ARTIC_SPECS[i];
             if tgt < s.min {

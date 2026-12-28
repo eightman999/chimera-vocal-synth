@@ -22,6 +22,7 @@ export type ToWorklet =
   | { type: "telemetry"; enabled: boolean }
   /** Send samples of the two folds only while viewing Balance. */
   | { type: "foldScope"; enabled: boolean }
+  | { type: "breathScope"; enabled: boolean }
   /** gestures planned on the main thread with times relative to "now" (the worklet adds its clock) */
   | { type: "schedule"; gestures: Gesture[]; segments: PlannedSegment[]; end: number; id: number; replace: boolean; lead?: number }
   | { type: "stopSpeech" }
@@ -51,6 +52,10 @@ export interface TelemetryMessage {
   beatStep: number;
   /** Outward displacement in reference mm per quantum, lower L/R then upper L/R. */
   foldMotion?: Float32Array;
+  /** Lateral scale of the lower pharynx after mechanical relaxation. */
+  pharynxWidth?: number;
+  /** Rib and abdominal excursions (VC), diaphragm and pressure trim (cm H₂O). */
+  breathMotion?: Float32Array;
 }
 
 export interface PlannedMessage {

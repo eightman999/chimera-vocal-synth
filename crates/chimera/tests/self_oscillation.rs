@@ -153,7 +153,7 @@ fn each_material_dial_changes_the_folds_only_when_enabled() {
 #[test]
 fn saved_sources_before_the_switch_and_new_patches_round_trip() {
     let mut legacy = serde_json::to_value(DEFAULT_SOURCE).unwrap();
-    for key in ["tissue", "upperMass", "foldCoupling", "foldDamping", "restGap", "foldAsymmetry"] {
+    for key in ["tissue", "upperMass", "foldCoupling", "foldDamping", "restGap", "foldAsymmetry", "abdomen"] {
         legacy.as_object_mut().unwrap().remove(key).unwrap();
     }
     let restored: VoiceSource = serde_json::from_value(legacy).unwrap();
@@ -165,6 +165,7 @@ fn saved_sources_before_the_switch_and_new_patches_round_trip() {
         fold_damping: 0.84,
         rest_gap: 1.25,
         fold_asymmetry: 0.07,
+        abdomen: 0.47,
         ..restored
     };
     let mut patch = SourcePatch::NONE;
@@ -313,7 +314,15 @@ fn a_breathy_singer_can_start_a_rounded_vowel_without_waiting_for_a_swell() {
     let syl = lyrics_to_syllables("う", &EnglishG2P::new()).remove(0);
     // At ±12% tension a high, airy "う" also started, then lost the
     // oscillation for 170 ms as the folds relaxed after the attack.
-    for (midi, difference) in [(57.0, 0.0), (63.0, 0.0), (68.0, 0.0), (63.0, 0.12), (65.0, 0.12), (68.0, 0.12)] {
+    // With the compliant chest at the same effort a second take
+    // exposed an interruption around 320–420 ms at 330–415 Hz.
+    for (midi, difference, take) in [
+        (57.0, 0.0, 1.0), (63.0, 0.0, 1.0), (68.0, 0.0, 1.0),
+        (63.0, 0.12, 1.0), (65.0, 0.12, 1.0), (68.0, 0.12, 1.0),
+        (64.0, 0.12, 0.0), (66.0, 0.12, 0.0), (68.0, 0.12, 0.0),
+    ] {
+        body.traits.take = take;
+        let options = SongOptions { body, ..options.clone() };
         let mut e = Engine::new(48000.0);
         e.set_body(body);
         let hz = midi_to_hz(midi);

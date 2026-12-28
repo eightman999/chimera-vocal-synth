@@ -1,8 +1,8 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { fitVoice } from "../../song/fitClient.ts";
-import { kanaVowels, type VoiceBasis, type VoiceFit, type Vowel } from "../../song/voiceFit.ts";
+import { kanaVowels, type FitRetry, type VoiceBasis, type VoiceFit, type Vowel } from "../../song/voiceFit.ts";
 import { hasKana, VOICE_TYPES } from "../../wasm/engine.ts";
-import { FIT_MECHANICS, fittedMechanics, readVoiceSettings, voiceSettings, type VoiceSettings } from "../voiceSettings.ts";
+import { FIT_DIALS, fittedMechanics, readVoiceSettings, voiceSettings, type VoiceSettings } from "../voiceSettings.ts";
 import { useSing } from "../singing.ts";
 import { useStore } from "../store.ts";
 import { Chip } from "./Screen.tsx";
@@ -16,11 +16,13 @@ const labels = {
   sinuses: "Sinuses", thickness: "Thickness", tube: "Tube", fossa: "Fossa", take: "Take",
   low: "Lowest", high: "Highest", pressure: "Breath", tension: "Pressed", breathiness: "Breathy",
   brightness: "Bright", roughness: "Rough", fry: "Fry", cheeks: "Cheeks", growl: "Growl",
-  upperMass: "Upper mass", foldCoupling: "Coupling", foldDamping: "Damping", restGap: "Rest gap", foldAsymmetry: "Asymmetry",
+  upperMass: "Upper mass", foldCoupling: "Coupling", foldDamping: "Damping", restGap: "Rest gap", foldAsymmetry: "Asymmetry", abdomen: "Abdomen",
+  larynxHeight: "Larynx height", pharynxWidth: "Pharynx width",
   falsetto: "Falsetto", strain: "Strain", raw: "Raw", inhale: "Inhale", onset: "Onset", chest: "Chest", tissue: "Tissue",
 };
 type Dial = keyof typeof labels;
 function show(k: Dial, x: number) {
+  if (k === "larynxHeight") return `${+(x * 10).toFixed(1)} mm`;
   if (k === "tissue") return x ? "On" : "Off";
   if (k === "take") return String(x);
   if (k === "low" || k === "high") return x ? String(x) : "Auto";
@@ -59,18 +61,18 @@ function Suggestion({ start, next, fit, retry }: Preview & { retry: () => void }
   const apply = () => {
     const s = useStore.getState();
     const { body, source, strain, raw, inhale, voice } = applied ? original : next;
-    const { chest, onset, tissue, upperMass, foldCoupling, foldDamping, restGap, foldAsymmetry, ...tone } = source;
+    const { chest, onset, tissue, upperMass, foldCoupling, foldDamping, restGap, foldAsymmetry, abdomen, larynxHeight, pharynxWidth, ...tone } = source;
     // setBody resets Play's pitch. Never import it from the file or the vowels.
     s.setBody(applied ? start.body : body);
     s.setSource({ ...tone, f0: start.source.f0 });
-    if (fit && FIT_MECHANICS.some(({ key }) => fit.dials.source[key] !== undefined)) {
-      useSing.setState(({ mechanics }) => ({ mechanics: fittedMechanics(mechanics, source) }));
-    }
-    if (!fit) {
+    if (fit) {
+      const dials = FIT_DIALS.filter(({ key }) => fit.dials.source[key] !== undefined);
+      if (dials.length) useSing.setState(({ mechanics }) => ({ mechanics: fittedMechanics(mechanics, source, dials) }));
+    } else {
       // Recall the base type for Speak without reapplying the preset over
       // the imported dials or changing the current singing style.
       useStore.setState({ voiceType: voice ?? "" });
-      useSing.setState({ chest, onset, tissue, mechanics: { upperMass, foldCoupling, foldDamping, restGap, foldAsymmetry }, strain, raw, inhale });
+      useSing.setState({ chest, onset, tissue, mechanics: { upperMass, foldCoupling, foldDamping, restGap, foldAsymmetry, abdomen, larynxHeight, pharynxWidth }, strain, raw, inhale });
     }
     setApplied(!applied);
   };
@@ -104,7 +106,7 @@ function Suggestion({ start, next, fit, retry }: Preview & { retry: () => void }
 export function VoiceFitPanel() {
   const [kana, setKana] = useState(() => hasKana(useSing.getState().lyrics));
   const tissue = useSing((s) => s.tissue === 1);
-  const [fitTissue, setFitTissue] = useState(false);
+  const [extra, setExtra] = useState<"none" | "tissue" | "shape">("none");
   const fry = useStore((s) => s.source.fry);
   const [files, setFiles] = useState<Partial<Record<Vowel, File>>>({});
   const [progress, setProgress] = useState<number | null>(null);
@@ -113,14 +115,25 @@ export function VoiceFitPanel() {
   const load = useRef<HTMLInputElement>(null);
   const [loading, setLoading] = useState(false);
   const request = useRef<AbortController | null>(null);
-  useLayoutEffect(() => () => request.current?.abort(), []);
+  const retry = useRef<FitRetry>({});
+  useLayoutEffect(() => () => {
+    request.current?.abort();
+    retry.current = {};
+  }, []);
   // A hidden or replaced button can leave focus on the page, where Space starts a song.
   const busy = progress !== null;
   useLayoutEffect(() => {
     document.getElementById("voice-fit-title")?.focus();
   }, [busy, preview]);
 
+  const cancel = () => {
+    request.current?.abort();
+    request.current = null;
+    setProgress(null);
+  };
   const choose = (v: Vowel, file?: File) => {
+    if (request.current) cancel();
+    retry.current = {};
     const next = { ...files };
     if (file) next[v] = file;
     else delete next[v];
@@ -130,6 +143,7 @@ export function VoiceFitPanel() {
 
   const loadVoice = async (file?: File) => {
     if (!file || loading || request.current) return;
+    retry.current = {};
     setError("");
     setLoading(true);
     try {
@@ -142,11 +156,6 @@ export function VoiceFitPanel() {
       setLoading(false);
     }
   };
-  const cancel = () => {
-    request.current?.abort();
-    request.current = null;
-    setProgress(null);
-  };
   const run = async () => {
     if (request.current || loading) return;
     const controller = new AbortController();
@@ -158,7 +167,7 @@ export function VoiceFitPanel() {
     try {
       const fit = await fitVoice(start, files, signal, (fraction) => {
         if (!signal.aborted) setProgress(fraction);
-      }, tissue && fitTissue);
+      }, tissue && extra === "tissue", retry.current, tissue && extra === "shape");
       if (!signal.aborted) {
         const next = voiceSettings({ ...start, body: { ...start.body, ...fit.dials.body }, source: { ...start.source, ...fit.dials.source } });
         setPreview({ start, fit, next });
@@ -184,9 +193,14 @@ export function VoiceFitPanel() {
         {fry > 0 && <p>Fry is off during the pitch comparison. It stays on your voice.</p>}
         <div className="fit-options">
           <Chip on={kana} onClick={() => setKana(!kana)}>Japanese vowels</Chip>
-          {tissue && <Chip on={fitTissue} onClick={() => setFitTissue(!fitTissue)}>Fit 4 tissue dials</Chip>}
+          {tissue && <>
+            <Chip on={extra === "tissue"} onClick={() => setExtra(extra === "tissue" ? "none" : "tissue")}>Fit 4 tissue dials</Chip>
+            <Chip on={extra === "shape"} onClick={() => setExtra(extra === "shape" ? "none" : "shape")}>Fit throat shape</Chip>
+          </>}
         </div>
-        {tissue && <p>Fit keeps asymmetry fixed and adds up to eight trials per vowel for the other four tissue dials. It matches tone and cannot measure a singer’s anatomy.</p>}
+        {tissue && <p>{extra === "shape" ? "Try larynx height (±2 mm) and lower pharynx width (±8 percentage points) together."
+          : extra === "tissue" ? "Try upper mass, coupling, damping and rest gap."
+          : "Optionally refine either tissue or throat shape."} Each option adds up to eight trials per vowel. Asymmetry and Abdomen stay fixed.</p>}
         {vowels.map((v) => (
           <form key={v} className="fit-file" onReset={(e) => {
             choose(v);

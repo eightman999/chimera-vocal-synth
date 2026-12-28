@@ -3,7 +3,8 @@
 import { FFT, hann } from "../../tools/lib/fft.ts";
 import { measureVowel } from "./vowelMeasure.ts";
 import { PROBE_RATE, vowelProbe } from "./vowelProbe.ts";
-import type { FitRequest, VoiceBasis, VoiceDials, VoiceFit, Vowel, VowelClip } from "./voiceFit.ts";
+import { checkFitOptions } from "./voiceFit.ts";
+import type { FitRequest, FitRetry, VoiceBasis, VoiceDials, VoiceFit, Vowel, VowelClip } from "./voiceFit.ts";
 
 /** Energy in each harmonic's neighbourhood, averaged over four windows.
  * Use a common pitch grid for the recording and the sung trial. Keep the
@@ -94,11 +95,32 @@ const tissueAxes = [
   ["restGap", 0.08, 0.7, 1.3],
 ] as const;
 
-export function fitVowels({ module, clips, basis, fitTissue }: FitRequest, progress: (f: number) => void): VoiceFit {
+// Keep the centre at the user's settings. At a limit omit the blocked
+// direction, including corners that would duplicate an axial trial.
+export function placementSteps({ larynxHeight = 0, pharynxWidth = 1 }: VoiceBasis["source"]) {
+  const heights = [Math.max(-0.8, larynxHeight - 0.2), Math.min(0.8, larynxHeight + 0.2)].filter((h) => h !== larynxHeight);
+  const widths = [Math.max(0.75, pharynxWidth - 0.08), Math.min(1.3, pharynxWidth + 0.08)].filter((w) => w !== pharynxWidth);
+  return [
+    ...heights.map((h) => ({ larynxHeight: h })),
+    ...widths.map((w) => ({ pharynxWidth: w })),
+    ...heights.flatMap((h) => widths.map((w) => ({ larynxHeight: h, pharynxWidth: w }))),
+  ];
+}
+
+export function fitVowels({ module, clips, basis, fitTissue, fitPlacement }: FitRequest, progress: (f: number) => void, retry?: FitRetry): VoiceFit {
+  checkFitOptions(fitTissue, fitPlacement);
   if (!clips.length || clips.length > 5 || new Set(clips.map((c) => c.vowel)).size !== clips.length) {
     throw new Error("Choose one clip per vowel");
   }
   const refs = clips.map(reference);
+  // Try again can change just the refinement. Compare the entire starting
+  // voice and exact inputs to the loss, in order. The same pitch alone says
+  // nothing about the harmonic levels. Never keep a clip or a PCM view.
+  const observations = retry && basis.tissue === 1
+    ? JSON.stringify([basis, refs.map(({ vowel, hz, levels }, i) => [vowel, clips[i].rate, hz, ...levels])])
+    : undefined;
+  const previous = retry?.module === module ? retry.plain : undefined;
+  const plain = previous && previous.observations === observations ? previous : undefined;
   const probe = vowelProbe(module, basis);
   const initial = voiceDials(basis);
   const start = { ...initial.body, ...initial.source };
@@ -118,14 +140,15 @@ export function fitVowels({ module, clips, basis, fitTissue }: FitRequest, progr
     return sum / refs.length;
   };
 
-  const original = loss(initial);
+  const original = plain?.original ?? loss(initial);
   if (!Number.isFinite(original)) throw new Error("No steady simulated vowel at the reference pitch");
-  let best = initial, cost = original, error = original;
-  const passes = [1, 0.5];
+  let best = plain?.dials ?? initial, cost = original, error = plain?.error ?? original;
+  const passes = plain ? [] : [1, 0.5];
   const additional = fitTissue === true && basis.tissue === 1 ? tissueAxes : [];
-  const total = 1 + axes.length * 2 * passes.length + additional.length * 2;
-  let done = 1;
-  progress(done / total);
+  const placement = fitPlacement === true && basis.tissue === 1 ? placementSteps(basis.source) : [];
+  let done = plain ? 0 : 1;
+  const total = done + axes.length * 2 * passes.length + additional.length * 2 + placement.length;
+  if (done || !total) progress(total ? done / total : 1);
   for (const scale of passes) {
     for (const [key, step, min, max] of axes) {
       // Compare both directions from the same point. Keep the starting
@@ -152,6 +175,21 @@ export function fitVowels({ module, clips, basis, fitTissue }: FitRequest, progr
       }
     }
   }
+  // Keep the unrounded error before the optional pass. The two versions
+  // must compare the same candidates, even at the 0.001 dB threshold.
+  const checkpoint = observations ? { observations, dials: structuredClone(best), original, error } : undefined;
+  // Every point in the grid starts from the same plain fit. Apply the
+  // display threshold against that fit, not against an earlier grid point.
+  const centre = best, plainError = error;
+  for (const patch of placement) {
+    const candidate = { body: centre.body, source: { ...centre.source, ...patch } };
+    const e = loss(candidate, 0, error);
+    if (e < error && Math.sqrt(plainError) - Math.sqrt(e) >= 0.001) {
+      best = candidate;
+      error = e;
+    }
+    progress(++done / total);
+  }
   for (const [key, step, min, max] of additional) {
     const centre = basis.source[key] ?? 1;
     for (const sign of [-1, 1]) {
@@ -167,6 +205,10 @@ export function fitVowels({ module, clips, basis, fitTissue }: FitRequest, progr
       }
       progress(++done / total);
     }
+  }
+  if (retry) {
+    retry.module = module;
+    retry.plain = checkpoint;
   }
   return { dials: best, before: Math.sqrt(original), after: Math.sqrt(error), pitches: refs.map(({ vowel, hz }) => ({ vowel, hz })) };
 }

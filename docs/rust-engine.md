@@ -149,7 +149,7 @@ consumption or sums (noise sources, gestures). It retunes nothing. The checks:
     up to 4 096 frames, a command scratch area, and the telemetry block. JS re-creates its
     typed-array views whenever `memory.buffer` has changed, and copies telemetry before the
     next call.
-  - Gestures cross as fixed 296-byte little-endian records, layout version 11. The definitions
+  - Gestures cross as fixed 296-byte little-endian records, layout version 13. The definitions
     in `crates/chimera-wasm/src/lib.rs` and `src/wasm/wire.ts` agree on the following fields.
     - Eight `f64`s for t0, t1, rampIn, rampOut, strength, speed, releaseHold and tag
     - 24 `f64` targets in `ControlKey` order
@@ -161,7 +161,16 @@ consumption or sums (noise sources, gestures). It retunes nothing. The checks:
     and puts `onset` and `chest` at source indices 22 and 23. Version 10 appends
     `tissue`, `upperMass`, `foldCoupling`, `foldDamping` and `restGap` in the
     source scratch area at 24–28. Version 11 appends `foldAsymmetry` at 29.
+    Version 12 adds `abdomen` at index 30. Version 13 adds `larynxHeight`
+    in reference cm at 31 and `pharynxWidth` as a ratio at 32. The value buffer
+    now holds 40 doubles (`VALUE_SLOTS`). The 33 source entries and 17 articulation
+    entries share that space. Check the layout version before writing it.
     These versions all keep the gesture size unchanged.
+  - `engine_pharynx_width` returns the current lateral scale as a double.
+    The worklet includes it with ordinary human telemetry. The display supplies
+    this scale to the frame, area and transfer requests and their cache keys.
+    Absence means 1, including after leaving Sing. The larynx's actual position
+    already travels as articulator 12. The telemetry block layout is unchanged.
   - The optional [self-oscillating source](tissue.md) exposes two wrapping `u32`
     counters. `engine_tissue_steps` counts mechanical integration steps including
     unvoiced intervals. `engine_tissue_cycles` counts detected periods of the inferior
@@ -180,6 +189,16 @@ consumption or sums (noise sources, gestures). It retunes nothing. The checks:
     message holds six groups of four floats in reference mm, lower left,
     lower right, upper left, upper right. The two axes of each plot refer
     to the same instant. Changing the body discards a partial group.
+    `engine_breath_motion` returns four `f64` values. In order they are rib and
+    abdominal volume change in fractions of vital capacity from relaxed expiration,
+    inspiratory effort on a descending leap, and the bounded change to driving
+    pressure from the mechanical model before the Natural × Lungs mix.
+    The two pressures use cm H₂O. At full support with 8 cm H₂O set, 50%
+    Natural and 100% Lungs, half of that fourth value reaches the drive
+    before the separate low-volume falloff. Read the four values before
+    another call. A voice without an active respiratory
+    model returns four zeros. The worklet sends the optional `breathMotion`
+    as four floats with ordinary telemetry only while the Ribs view is observed.
   - The worklet scope has no `TextEncoder`/`TextDecoder`, so a tiny UTF-8 helper handles
     labels and ids.
 - **Main thread.** Rich, non-real-time calls are JSON in and out through `serde_json`:

@@ -20,6 +20,8 @@ use std::sync::OnceLock;
 
 /// label of the end-of-breath-group abduction (a live note can drop it when the next one starts)
 pub const EXHALE_LABEL: &str = "exhale";
+/// Oral constriction and partial abduction that still permit voicing.
+pub(crate) const VOICED_FRICATION_LABEL: &str = "voiced frication";
 /// The light, short-ramp strike used for sung Japanese /ɾ/.
 pub(crate) const LIGHT_TAP_SPEED: f64 = 1.8;
 /// The end of a sung phrase on a vowel or sonorant (s): the folds are fully apart this long after
@@ -1291,7 +1293,7 @@ pub fn plan_timed<'a>(input: impl Iterator<Item = TimedSegment<'a>>, o: &PlanOpt
             // opens (about 20 ms after t1, for both)
             let after_nasal = prev_seg.and_then(|p| p.def.as_ref()).is_some_and(|d| d.manner == Manner::Nasal);
             let opening = if def.ipa == "ð" && after_nasal { DH_OPENING } else { VOICED_FRICATIVE_OPENING };
-            gestures.push(Gesture::new(t0 - 0.015, t1, 0.03, 0.03, 3.0, one(ControlKey::ABDUCTION, opening)).label("voiced frication"));
+            gestures.push(Gesture::new(t0 - 0.015, t1, 0.03, 0.03, 3.0, one(ControlKey::ABDUCTION, opening)).label(VOICED_FRICATION_LABEL));
         } else if def.manner == Manner::Affricate {
             // the speakers' /dʒ/ differs from their /tʃ/ at its ends, not its frication: voice carries into
             // the closure and fades there, and the frication is as loud and as voiceless as /tʃ/'s

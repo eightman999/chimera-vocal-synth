@@ -1,9 +1,9 @@
 import { expect, test } from "bun:test";
 import { measureVowel } from "../src/song/vowelMeasure.ts";
 import { initEngine, wasmModule } from "./harness.ts";
-import { fitVowels, harmonicLevels, UnclearVowel, voiceDials } from "../src/song/fitVowels.ts";
+import { fitVowels, harmonicLevels, placementSteps, UnclearVowel, voiceDials } from "../src/song/fitVowels.ts";
 import { vowelProbe, PROBE_RATE } from "../src/song/vowelProbe.ts";
-import type { VoiceBasis, VowelClip } from "../src/song/voiceFit.ts";
+import { fitFiles, type FitRetry, type VoiceBasis, type VowelClip } from "../src/song/voiceFit.ts";
 
 await initEngine();
 const { DEFAULT_SOURCE, NEUTRAL, restTip, singerPreset, VOICE_TYPES } = await import("../src/wasm/engine.ts");
@@ -30,6 +30,36 @@ test("a bad clip identifies the vowel, and duplicate labels are not extra eviden
   expect(() => run([])).toThrow();
   expect(() => run([clip, clip])).toThrow("one clip per vowel");
   expect(() => run([clip])).toThrow(UnclearVowel);
+});
+
+test("placement and tissue refinements are exclusive before decoding or starting a worker", async () => {
+  expect(() => fitVowels({ module: wasmModule, basis, clips: [], fitTissue: true, fitPlacement: true },
+    () => {})).toThrow("either tissue or placement");
+  await expect(fitFiles(wasmModule, () => { throw new Error("unexpected worker"); }, basis, {},
+    new AbortController().signal, () => {}, true, {}, true)).rejects.toThrow("either tissue or placement");
+});
+
+test("placement searches axes then corners relative to the manual settings, without duplicate limits", () => {
+  expect(placementSteps({})).toEqual([
+    { larynxHeight: -0.2 }, { larynxHeight: 0.2 }, { pharynxWidth: 0.92 }, { pharynxWidth: 1.08 },
+    { larynxHeight: -0.2, pharynxWidth: 0.92 }, { larynxHeight: -0.2, pharynxWidth: 1.08 },
+    { larynxHeight: 0.2, pharynxWidth: 0.92 }, { larynxHeight: 0.2, pharynxWidth: 1.08 },
+  ]);
+  for (const larynxHeight of [-0.8, -0.73, 0.71, 0.8]) {
+    for (const pharynxWidth of [0.75, 0.77, 1.27, 1.3]) {
+      const centre = { larynxHeight, pharynxWidth };
+      const grid = placementSteps(centre).map((patch) => ({ ...centre, ...patch }));
+      const n = (Math.abs(larynxHeight) === 0.8 ? 2 : 3) * ([0.75, 1.3].includes(pharynxWidth) ? 2 : 3);
+      expect(new Set([centre, ...grid].map((p) => JSON.stringify(p))).size).toBe(n);
+      expect(grid).toHaveLength(n - 1);
+      for (const p of grid) {
+        expect(p.larynxHeight >= -0.8 && p.larynxHeight <= 0.8).toBe(true);
+        expect(p.pharynxWidth >= 0.75 && p.pharynxWidth <= 1.3).toBe(true);
+        expect(Math.abs(p.larynxHeight - larynxHeight)).toBeLessThanOrEqual(0.2 + 1e-10);
+        expect(Math.abs(p.pharynxWidth - pharynxWidth)).toBeLessThanOrEqual(0.08 + 1e-10);
+      }
+    }
+  }
 });
 
 test("kana fits use the five sung Japanese targets, including the compressed う", () => {
@@ -114,6 +144,10 @@ test("a held vowel yields dial suggestions without changing the instrument or ca
   expect(result.after).toBeLessThan(result.before - 0.5);
   expect(Object.keys(result.dials.body).sort()).toEqual(["fossa", "size", "thickness", "throat", "tube"]);
   expect(Object.keys(result.dials.source).sort()).toEqual(["breathiness", "brightness", "tension"]);
+  const steps: number[] = [];
+  expect(fitVowels({ module: wasmModule, basis, fitPlacement: true, clips: [{ pcm, rate: PROBE_RATE, vowel: "a" }] },
+    (p) => steps.push(p))).toEqual(result);
+  expect(steps).toHaveLength(33);
   expect(JSON.stringify(result).length).toBeLessThan(500);
   expect(basis).toEqual(original);
   expect(pcm).toEqual(copy);
@@ -145,21 +179,28 @@ test("opt-in tissue refinement adds at most eight trials, keeps the normal fit a
   Object.assign(target.source, { restGap: 1.28, foldDamping: 1.15 });
   const pcm = new Float32Array(PROBE_RATE / 2);
   pcm.set(vowelProbe(wasmModule, singer)(target, "a", 196), 7200);
-  const run = (fitTissue?: boolean) => {
+  const run = (fitTissue: boolean, retry: FitRetry, steps: number) => {
     const progress: number[] = [];
     const result = fitVowels({ module: wasmModule, basis: singer, clips: [{ pcm, rate: PROBE_RATE, vowel: "a" }], fitTissue },
-      (fraction) => progress.push(fraction));
-    expect(progress.length).toBe(fitTissue ? 41 : 33);
+      (fraction) => progress.push(fraction), retry);
+    expect(progress.length).toBe(steps);
     expect(progress.at(-1)).toBe(1);
     expect(progress.every((p, i) => p > (progress[i - 1] ?? 0))).toBe(true);
     return result;
   };
-  const normal = run(), extra = run(true);
+  const fromNormal: FitRetry = {}, fromExtra: FitRetry = {};
+  const normal = run(false, fromNormal, 33), extra = run(true, fromExtra, 41);
+  expect(run(true, fromNormal, 8)).toEqual(extra);
+  expect(run(false, fromExtra, 1)).toEqual(normal);
+  expect(run(false, fromNormal, 1)).toEqual(normal);
   expect(extra.before).toBe(normal.before);
   expect(extra.pitches).toEqual(normal.pitches);
   expect(extra.dials.body).toEqual(normal.dials.body);
   expect(extra.dials.source).toMatchObject(normal.dials.source);
   expect(extra.dials.source).not.toHaveProperty("foldAsymmetry");
+  expect(extra.dials.source).not.toHaveProperty("abdomen");
+  expect(extra.dials.source).not.toHaveProperty("larynxHeight");
+  expect(extra.dials.source).not.toHaveProperty("pharynxWidth");
   expect(Object.keys(normal.dials.source)).toHaveLength(3);
   expect(extra.after).toBeLessThan(normal.after);
   expect(Object.keys(extra.dials.source).length).toBeGreaterThan(3);
@@ -168,6 +209,52 @@ test("opt-in tissue refinement adds at most eight trials, keeps the normal fit a
   }
   expect(singer).toEqual(original);
 }, 45000);
+
+test("placement matches an exhaustive fixed grid, and switching refinements reuses only the plain fit", () => {
+  const singer = { ...basis, tissue: 1, source: { ...basis.source, larynxHeight: -0.23, pharynxWidth: 1.06, restGap: 0.96 } };
+  const original = structuredClone(singer);
+  const probe = vowelProbe(wasmModule, singer);
+  const target = voiceDials(singer);
+  Object.assign(target.source, { larynxHeight: 0.38, pharynxWidth: 0.8 });
+  const pcm = new Float32Array(PROBE_RATE / 2);
+  pcm.set(probe(target, "a", 196), 7200);
+  const clips: VowelClip[] = [{ vowel: "a", pcm, rate: PROBE_RATE }];
+  const run = (retry: FitRetry, kind: "plain" | "placement" | "tissue", count: number) => {
+    const steps: number[] = [];
+    const result = fitVowels({ module: wasmModule, basis: singer, clips,
+      fitPlacement: kind === "placement", fitTissue: kind === "tissue" }, (f) => steps.push(f), retry);
+    expect(steps).toEqual(Array.from({ length: count }, (_, i) => (i + 1) / count));
+    return result;
+  };
+  const retry: FitRetry = {};
+  const fresh = run(retry, "placement", 41);
+  const plain = run(retry, "plain", 1);
+  expect(plain.dials.source).not.toHaveProperty("larynxHeight");
+  expect(plain.dials.source).not.toHaveProperty("pharynxWidth");
+  const { hz, start, end } = measureVowel(pcm, PROBE_RATE);
+  const ref = harmonicLevels(pcm.subarray(start, end), PROBE_RATE, hz);
+  let best = plain;
+  for (const patch of placementSteps(singer.source)) {
+    const dials = { body: plain.dials.body, source: { ...plain.dials.source, ...patch } };
+    const trial = probe(dials, "a", hz, "fit");
+    if (!trial) continue;
+    const levels = harmonicLevels(trial, PROBE_RATE, hz);
+    const after = Math.sqrt(ref.reduce((sum, x, i) => sum + (levels[i] - x) ** 2, 0) / ref.length);
+    if (after < best.after && plain.after - after >= 0.001) best = { ...plain, dials, after };
+  }
+  expect(fresh).toEqual(best);
+  expect(fresh.after).toBeLessThan(plain.after);
+  expect(fresh.dials.source).not.toHaveProperty("restGap");
+  const tissue = run(retry, "tissue", 8);
+  expect(tissue.dials.source).not.toHaveProperty("larynxHeight");
+  expect(tissue.dials.source).not.toHaveProperty("pharynxWidth");
+  expect(run(retry, "placement", 8)).toEqual(fresh);
+  expect(run(retry, "plain", 1)).toEqual(plain);
+  // Even a perfect trial cannot beat this checkpoint by the displayed 0.001 dB.
+  const nearExact = { ...retry, plain: { ...retry.plain!, error: 0.0005 ** 2 } };
+  expect(run(nearExact, "placement", 8)).toEqual({ ...plain, after: 0.0005 });
+  expect(singer).toEqual(original);
+}, 90000);
 
 test("tissue Fit keeps a stable onset and can recover a slow or irregular vowel without changing the pitch", () => {
   for (const [id, vowel, hz] of [["baritone", "a", 196], ["intimate", "u", 220], ["rasp", "a", 196]] as const) {
@@ -215,7 +302,39 @@ test("a recording that changes pitch and colour contributes just one matched 200
   const measured = harmonicLevels(pcm.subarray(chosen.start, chosen.end), PROBE_RATE, chosen.hz);
   const trial = harmonicLevels(probe(start, "a", chosen.hz, "fit")!, PROBE_RATE, chosen.hz);
   const expected = Math.sqrt(measured.reduce((sum, value, i) => sum + (trial[i] - value) ** 2, 0) / measured.length);
-  const fit = fitVowels({ module: wasmModule, basis: singer, clips: [{ vowel: "a", pcm, rate: PROBE_RATE }] }, () => {});
+  const retry: FitRetry = {};
+  const fit = fitVowels({ module: wasmModule, basis: singer, clips: [{ vowel: "a", pcm, rate: PROBE_RATE }] }, () => {}, retry);
   expect(fit.pitches).toEqual([{ vowel: "a", hz: chosen.hz }]);
   expect(fit.before).toBeCloseTo(expected, 9);
+  // The penultimate sample of the window affects the spectrum but falls
+  // after the last decimated pitch sample. Equal Hz alone must not hit.
+  const changed = pcm.slice(0, chosen.end);
+  changed[changed.length - 2] += 0.5;
+  expect(measureVowel(changed, PROBE_RATE).hz).toBe(chosen.hz);
+  const clip: VowelClip = { vowel: "a", pcm, rate: PROBE_RATE };
+  const checkpoint = retry.plain;
+  const miss = (voice: VoiceBasis, c: VowelClip, cache = retry) => {
+    const progress: number[] = [];
+    expect(() => fitVowels({ module: wasmModule, basis: voice, clips: [c], fitTissue: true }, (p) => {
+      progress.push(p);
+      throw new Error("cancel");
+    }, cache)).toThrow("cancel");
+    expect(progress).toEqual([1 / 41]);
+    expect(cache.plain).toBe(checkpoint);
+  };
+  miss(singer, { ...clip, pcm: changed });
+  miss(singer, { ...clip, vowel: "i" });
+  miss({ ...singer, kana: false }, clip);
+  miss({ ...singer, source: { ...singer.source, foldAsymmetry: 0.03 } }, clip);
+  miss({ ...singer, source: { ...singer.source, abdomen: 0.52 } }, clip);
+  miss({ ...singer, source: { ...singer.source, larynxHeight: -0.25 } }, clip);
+  miss({ ...singer, source: { ...singer.source, pharynxWidth: 1.22 } }, clip);
+  miss(singer, clip, { module: structuredClone(wasmModule), plain: checkpoint });
+  expect(() => fitVowels({ module: wasmModule, basis: singer, clips: [{ ...clip, pcm: new Float32Array(pcm.length) }] },
+    () => {}, retry)).toThrow(UnclearVowel);
+  const progress: number[] = [];
+  const repeat = fitVowels({ module: wasmModule, basis: structuredClone(singer), clips: [structuredClone(clip)] },
+    (p) => progress.push(p), retry);
+  expect(progress).toEqual([1]);
+  expect(repeat).toEqual(fit);
 }, 30000);

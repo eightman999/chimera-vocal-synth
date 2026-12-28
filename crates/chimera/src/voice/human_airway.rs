@@ -134,6 +134,8 @@ pub struct HumanAirway {
     /// areas committed at the start of the current control step (slew-limit baseline)
     base: Option<[Vec<f64>; 4]>,
     base_dt: f64,
+    /// Lateral scale at the lower pharynx. Independent of tongue position.
+    pharynx_width: f64,
     noise_list: Vec<NoiseSpec>,
     scratch_frame: HumanFrame,
 }
@@ -256,6 +258,7 @@ impl HumanAirway {
             natural: 0.0,
             base: None,
             base_dt: 0.0,
+            pharynx_width: 1.0,
             noise_list: Vec::with_capacity(8),
             scratch_frame: HumanFrame::with_capacity(),
         }
@@ -297,10 +300,53 @@ impl HumanAirway {
         self.commit(a, self.base_dt)
     }
 
+    /// First-order relaxation of the lateral walls. Advance once per
+    /// control tick, even if tongue contact requires a second geometry pass.
+    pub(super) fn adjust_pharynx(&mut self, dt: f64, target: f64) {
+        let delta = target - self.pharynx_width;
+        if delta.abs() < 1e-10 {
+            self.pharynx_width = target;
+        } else {
+            self.pharynx_width += delta * (dt / (0.035 + dt));
+        }
+    }
+
+    /// Current lateral scale, including a live edit still in progress.
+    pub fn pharynx_width(&self) -> f64 {
+        self.pharynx_width
+    }
+
+    /// Place a static analysis model at the measured width without ramping.
+    pub fn set_pharynx_width(&mut self, ratio: f64) {
+        self.pharynx_width = crate::math::clamp(ratio, 0.75, 1.30);
+    }
+
+    /// Compute the same area function for the display as for the airway.
+    pub fn compute_frame(&mut self, a: &HumanArtic, f: &mut HumanFrame) {
+        self.tract.compute(a, f);
+        if self.pharynx_width != 1.0 {
+            // A lateral change leaves the midsagittal contour and zero
+            // closures intact. Start at the top of the epilarynx, taper
+            // to neutral before reaching the velum. Resample the modified
+            // grid so inertance and jet losses see the same cross sections.
+            let start = f.grid[0].s;
+            let extent = js_min(3.0 * self.body.scale, f.pharynx_length - start);
+            if extent > 0.0 {
+                for g in &mut f.grid {
+                    let s = g.s - start;
+                    if g.region != 1 || s >= extent {
+                        break;
+                    }
+                    g.area *= 1.0 + (self.pharynx_width - 1.0) * smooth(extent, 0.25 * extent, s);
+                }
+            }
+        }
+    }
+
     fn commit(&mut self, a: &HumanArtic, dt: f64) -> &HumanFrame {
         // compute into the frame kept from last time (its buffers are reused)
         let mut f = self.frame.take().unwrap_or_else(|| core::mem::take(&mut self.scratch_frame));
-        self.tract.compute(a, &mut f);
+        self.compute_frame(a, &mut f);
         let (ph_len, or_len) = self.tract.resample(a, &f, &mut self.ph_areas, &mut self.or_areas, Some(&mut self.ph_min), Some(&mut self.or_min));
         if dt > 0.0
             && let Some(base) = &self.base

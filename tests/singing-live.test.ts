@@ -692,8 +692,8 @@ describe("settings that belong to one tab stay in it", () => {
     const sing = useSing.getState;
     const before = sing();
     try {
-      const neutral = { upperMass: 1, foldCoupling: 1, foldDamping: 1, restGap: 1, foldAsymmetry: 0 };
-      const custom = { upperMass: 0.84, foldCoupling: 1.17, foldDamping: 1.04, restGap: 1.29, foldAsymmetry: 0.09 };
+      const neutral = { upperMass: 1, foldCoupling: 1, foldDamping: 1, restGap: 1, foldAsymmetry: 0, abdomen: 0.35, larynxHeight: 0, pharynxWidth: 1 };
+      const custom = { upperMass: 0.84, foldCoupling: 1.17, foldDamping: 1.04, restGap: 1.29, foldAsymmetry: 0.09, abdomen: 0.46, larynxHeight: -0.68, pharynxWidth: 1.22 };
       expect(useSing.getInitialState().tissue).toBe(0);
       expect(useSing.getInitialState().mechanics).toEqual(neutral);
       st().setMode("sing");
@@ -718,7 +718,7 @@ describe("settings that belong to one tab stay in it", () => {
       rebuilt();
       expect(sent.source.at(-1)).toMatchObject({ tissue: 1, ...custom });
       sing().setTissue(false);
-      expect(sent.source.at(-1)).toMatchObject({ tissue: 0, ...neutral });
+      expect(sent.source.at(-1)).toMatchObject({ tissue: 0, ...neutral, larynxHeight: -0.68, pharynxWidth: 1.22 });
       sing().setTissue(true);
       expect(sent.source.at(-1)).toMatchObject({ tissue: 1, ...custom });
     } finally {

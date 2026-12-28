@@ -1,5 +1,5 @@
-/** The vowel search runs away from the audio thread. Only the dial changes
- * travel back. No samples, filenames, or frame-by-frame controls in a fit. */
+/** The vowel search runs away from the audio thread. No samples, filenames,
+ * or frame-by-frame controls in a fit. */
 import type { BodyMix, HumanArtic, VoiceSource } from "../wasm/types.ts";
 
 export type Vowel = "a" | "i" | "u" | "e" | "o";
@@ -37,7 +37,7 @@ export interface VoiceBasis {
 export interface VoiceDials {
   body: Required<Pick<BodyMix, "size" | "throat" | "thickness" | "tube" | "fossa">>;
   source: Pick<VoiceSource, "tension" | "breathiness" | "brightness"> &
-    Partial<Pick<VoiceSource, "upperMass" | "foldCoupling" | "foldDamping" | "restGap">>;
+    Partial<Pick<VoiceSource, "upperMass" | "foldCoupling" | "foldDamping" | "restGap" | "larynxHeight" | "pharynxWidth">>;
 }
 
 export interface VoiceFit {
@@ -48,18 +48,32 @@ export interface VoiceFit {
   pitches: { vowel: Vowel; hz: number }[];
 }
 
+/** One dialog's completed first pass. Never include it in the applied or saved voice.
+ * The worker checks the freshly measured vowels before using these squared errors. */
+export interface FitRetry {
+  module?: WebAssembly.Module;
+  plain?: { observations: string; dials: VoiceDials; original: number; error: number };
+}
+
 export interface FitRequest {
   module: WebAssembly.Module;
   basis: VoiceBasis;
   clips: VowelClip[];
   /** Opt in to a short second search when the pressure-driven source is on. */
   fitTissue?: boolean;
+  /** Refine height and width instead of the four tissue multipliers. */
+  fitPlacement?: boolean;
+  plain?: FitRetry["plain"];
+}
+
+export function checkFitOptions(fitTissue = false, fitPlacement = false): void {
+  if (fitTissue && fitPlacement) throw new Error("Choose either tissue or placement refinement.");
 }
 
 export type FitMessage =
   | { progress: number }
   | { problem: "vowel" | "simulation"; vowel?: Vowel }
-  | { result: VoiceFit };
+  | { result: VoiceFit; plain?: FitRetry["plain"] };
 
 // A few MB of compressed audio can decode to minutes of PCM. Check the
 // container first. Close the media element and revoke the local URL on abort.
@@ -117,8 +131,10 @@ async function decode(context: OfflineAudioContext, vowel: Vowel, file: File, si
 }
 
 export async function fitFiles(module: WebAssembly.Module, createWorker: () => Worker, basis: VoiceBasis,
-  files: Partial<Record<Vowel, File>>, signal: AbortSignal, progress: (f: number) => void, fitTissue = false): Promise<VoiceFit> {
+  files: Partial<Record<Vowel, File>>, signal: AbortSignal, progress: (f: number) => void, fitTissue = false, retry?: FitRetry,
+  fitPlacement = false): Promise<VoiceFit> {
   signal.throwIfAborted();
+  checkFitOptions(fitTissue, fitPlacement);
   const context = new OfflineAudioContext(1, 1, 48000);
   const clips: VowelClip[] = [];
   for (const vowel of ["a", "i", "u", "e", "o"] as const) {
@@ -136,17 +152,28 @@ export async function fitFiles(module: WebAssembly.Module, createWorker: () => W
       signal.addEventListener("abort", cancel, { once: true });
       worker.onerror = worker.onmessageerror = () => reject(new Error("Could not start the fitting worker."));
       worker.onmessage = ({ data }: MessageEvent<FitMessage>) => {
+        if (signal.aborted) return;
         if ("progress" in data) progress(data.progress);
-        else if ("result" in data) resolve(data.result);
+        else if ("result" in data) {
+          if (retry) {
+            retry.module = module;
+            retry.plain = data.plain;
+          }
+          resolve(data.result);
+        }
         else if (data.vowel) reject(new Error(`${data.vowel.toUpperCase()}: sing a steady vowel at 80–600 Hz without accompaniment.`));
         else reject(new Error(basis.tissue === 1
           ? "Could not sustain the simulated vowels. Try more breath pressure or a different voice type."
           : "Could not sing these vowels. Try a different voice type."));
       };
-      worker.postMessage({ module, basis, clips, fitTissue } satisfies FitRequest, clips.map((c) => c.pcm.buffer));
+      // Structured cloning into a fresh worker changes the module's identity.
+      // Check it here, before sending the previous result across.
+      const plain = retry?.module === module ? retry.plain : undefined;
+      worker.postMessage({ module, basis, clips, fitTissue, fitPlacement, plain } satisfies FitRequest, clips.map((c) => c.pcm.buffer));
     });
   } finally {
     signal.removeEventListener("abort", cancel!);
+    worker.onmessage = null;
     worker.terminate();
   }
 }

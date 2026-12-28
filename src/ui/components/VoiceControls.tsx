@@ -2,13 +2,15 @@ import { useRef, useState, type ReactNode } from "react";
 import { inPlugin } from "../../audio/pluginBridge.ts";
 import { VOICE_TYPES } from "../../wasm/engine.ts";
 import { buildOf, rangeOf } from "../body.ts";
-import { MECHANICS } from "../voiceSettings.ts";
+import { ABDOMEN, ASYMMETRY, FIT_MECHANICS, LARYNX_HEIGHT, PHARYNX_WIDTH, type MECHANICS } from "../voiceSettings.ts";
 import { useSing } from "../singing.ts";
 import { useStore } from "../store.ts";
 import { Menu } from "./Controls.tsx";
 import { Chip, Screen } from "./Screen.tsx";
 import { EncoderPages, type EncoderPage } from "./Encoder.tsx";
 import { FoldScope } from "./FoldScope.tsx";
+import { BreathScope } from "./BreathScope.tsx";
+import { TractScope } from "./TractScope.tsx";
 
 const NOTE = ["C", "C♯", "D", "D♯", "E", "F", "F♯", "G", "G♯", "A", "A♯", "B"];
 export const noteName = (f: number) => {
@@ -87,15 +89,23 @@ function PersonControls() {
       ],
     },
   ];
-  if (singing && tissue) {
-    // Four physical slots per page. Keep the manually set left/right offset separate.
-    const dials = MECHANICS.map(({ key, ...dial }) => ({
+  if (singing) {
+    const encoder = ({ key, ...dial }: typeof MECHANICS[number]) => ({
       ...dial, value: mechanics[key], step: 0.01, format: pct,
       onChange: (v: number) => setMechanic(key, Math.round(v * 100) / 100),
-    }));
-    pages.push(
-      { name: "Mechanics", encoders: dials.slice(0, 4) },
-      { name: "Balance", encoders: dials.slice(4), readout: <FoldScope /> },
+    });
+    pages.push({
+      name: "Shape",
+      encoders: [
+        { ...encoder(LARYNX_HEIGHT), format: (v) => ({ value: (v > 0 ? "+" : "") + (v * 10).toFixed(1), unit: "mm" }) },
+        encoder(PHARYNX_WIDTH),
+      ],
+      readout: <TractScope />,
+    });
+    if (tissue) pages.push(
+      { name: "Mechanics", encoders: FIT_MECHANICS.map(encoder) },
+      { name: "Balance", encoders: [encoder(ASYMMETRY)], readout: <FoldScope /> },
+      { name: "Ribs", encoders: [encoder(ABDOMEN)], readout: <BreathScope /> },
     );
   }
   return <EncoderPages label="Person" pages={pages} />;
@@ -154,7 +164,7 @@ export function VoiceScreen(props: { children: ReactNode }) {
     </>
   );
   return (
-    <Screen className="s-voice" title="Voice" tools={inPlugin ? undefined : chip}>
+    <Screen className={person ? "s-voice s-person" : "s-voice"} title="Voice" tools={inPlugin ? undefined : chip}>
       {person ? <PersonControls /> : props.children}
     </Screen>
   );

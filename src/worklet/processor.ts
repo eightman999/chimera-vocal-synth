@@ -36,6 +36,8 @@ class ChimeraProcessor extends AudioWorkletProcessor {
   private failed = false;
   private telemetryOn = true;
   private foldScope?: FoldMotion;
+  private breathScope?: Float32Array;
+  private breathView?: Float64Array;
   private blocks = 0;
   private load = 0;
   private creature: CreatureInfo | null = null;
@@ -127,6 +129,10 @@ class ChimeraProcessor extends AudioWorkletProcessor {
       case "telemetry":
         this.telemetryOn = m.enabled;
         this.foldScope?.reset();
+        break;
+      case "breathScope":
+        this.breathScope = m.enabled ? new Float32Array(4) : undefined;
+        this.breathView = undefined;
         break;
       case "foldScope":
         this.foldScope = m.enabled ? new FoldMotion() : undefined;
@@ -248,8 +254,17 @@ class ChimeraProcessor extends AudioWorkletProcessor {
       nPh,
       nOr,
       beatStep: x.engine_beat_step(h),
+      pharynxWidth: x.engine_pharynx_width(h),
     };
     if (this.foldScope) message.foldMotion = this.foldScope.packet();
+    if (this.breathScope) {
+      const ptr = x.engine_breath_motion(h);
+      if (this.breathView?.buffer !== this.mem || this.breathView.byteOffset !== ptr) {
+        this.breathView = new Float64Array(this.mem, ptr, 4);
+      }
+      this.breathScope.set(this.breathView);
+      message.breathMotion = this.breathScope;
+    }
     return message;
   }
 

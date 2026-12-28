@@ -53,7 +53,7 @@ fn render(s: &Value) -> Vec<f32> {
 
 unsafe fn apply(h: *mut Handle, o: &Value) {
     unsafe {
-        let vals = std::slice::from_raw_parts_mut(engine_values(h), 32);
+        let vals = std::slice::from_raw_parts_mut(engine_values(h), VALUE_SLOTS);
         match o["op"].as_str().unwrap() {
             "gate" => engine_set_gate(h, o["level"].as_f64().unwrap()),
             "artic" => {
@@ -70,7 +70,7 @@ unsafe fn apply(h: *mut Handle, o: &Value) {
             }
             "source" => {
                 vals.fill(f64::NAN);
-                let names = ["f0", "glide", "pressure", "breathiness", "tension", "fry", "roughness", "vibratoDepth", "vibratoRate", "drift", "voiced", "brightness", "lungs", "lungSupport", "vibratoPulse", "natural", "cheeks", "falsetto", "growl", "strain", "raw", "inhale", "onset", "chest", "tissue", "upperMass", "foldCoupling", "foldDamping", "restGap", "foldAsymmetry"];
+                let names = ["f0", "glide", "pressure", "breathiness", "tension", "fry", "roughness", "vibratoDepth", "vibratoRate", "drift", "voiced", "brightness", "lungs", "lungSupport", "vibratoPulse", "natural", "cheeks", "falsetto", "growl", "strain", "raw", "inhale", "onset", "chest", "tissue", "upperMass", "foldCoupling", "foldDamping", "restGap", "foldAsymmetry", "abdomen", "larynxHeight", "pharynxWidth"];
                 for (k, v) in o["values"].as_object().unwrap() {
                     let i = names.iter().position(|n| n == k).unwrap();
                     vals[i] = v.as_f64().unwrap_or_else(|| if v.as_bool().unwrap() { 1.0 } else { 0.0 });

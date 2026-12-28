@@ -9,16 +9,37 @@ export const FIT_MECHANICS = [
   { key: "foldDamping", label: "Damping", min: 0.8, max: 1.2, help: "Viscous damping of the vibrating tissue." },
   { key: "restGap", label: "Rest gap", min: 0.7, max: 1.3, help: "Opening between the vocal folds at rest." },
 ] as const;
-export const MECHANICS = [
-  ...FIT_MECHANICS,
-  { key: "foldAsymmetry", label: "Asymmetry", min: 0, max: 0.12, help: "Tension shifts in opposite directions by 0–12% per fold. Mass scales inversely. Zero keeps both sides equal." },
-] as const;
+export const ASYMMETRY = {
+  key: "foldAsymmetry", label: "Asymmetry", min: 0, max: 0.12,
+  help: "Tension shifts in opposite directions by 0–12% per fold. Mass scales inversely. Zero keeps both sides equal.",
+} as const;
+export const ABDOMEN = {
+  key: "abdomen", label: "Abdomen", min: 0.14, max: 0.55,
+  help: "Share of passive breathing volume change carried by the abdomen. Turn up Lungs and Natural to hear it.",
+} as const;
+export const LARYNX_HEIGHT = {
+  key: "larynxHeight", label: "Larynx", min: -0.8, max: 0.8,
+  help: "Raise (+) or lower (−) the resting larynx in reference millimetres. The singer still moves it for each sound.",
+} as const;
+export const PHARYNX_WIDTH = {
+  key: "pharynxWidth", label: "Pharynx", min: 0.75, max: 1.30,
+  help: "Width of the lower throat just above the larynx. 100% is neutral. Ring adjusts the narrower tube below it.",
+} as const;
+export const MECHANICS = [...FIT_MECHANICS, ASYMMETRY, ABDOMEN, LARYNX_HEIGHT, PHARYNX_WIDTH] as const;
+export const FIT_DIALS = [...FIT_MECHANICS, LARYNX_HEIGHT, PHARYNX_WIDTH] as const;
 export type FoldMechanics = Pick<VoiceSource, typeof MECHANICS[number]["key"]>;
-export const DEFAULT_MECHANICS: FoldMechanics = { upperMass: 1, foldCoupling: 1, foldDamping: 1, restGap: 1, foldAsymmetry: 0 };
+export const DEFAULT_MECHANICS: FoldMechanics = { upperMass: 1, foldCoupling: 1, foldDamping: 1, restGap: 1, foldAsymmetry: 0, abdomen: 0.35, larynxHeight: 0, pharynxWidth: 1 };
 
-/** Applying or undoing a vowel fit leaves the manual left/right offset alone. */
-export function fittedMechanics(current: FoldMechanics, source: FoldMechanics): FoldMechanics {
-  return { ...foldMechanics(source), foldAsymmetry: current.foldAsymmetry };
+/** Apply and undo only the dials the vowel search can change. */
+export function fittedMechanics(
+  current: FoldMechanics,
+  source: FoldMechanics,
+  dials: readonly (typeof FIT_DIALS)[number][] = FIT_MECHANICS,
+): FoldMechanics {
+  const fitted = foldMechanics(source);
+  const next = { ...current };
+  for (const { key } of dials) next[key] = fitted[key];
+  return next;
 }
 
 /** A missing dial in an older file keeps the neutral model. Only local

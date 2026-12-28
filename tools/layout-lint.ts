@@ -457,7 +457,7 @@ async function main() {
           const tissue = control("Tissue");
           const wasOn = await tissue.getAttribute("aria-pressed") === "true";
           if (!wasOn) await tissue.click();
-          for (const name of ["Mechanics", "Balance"]) {
+          for (const name of ["Mechanics", "Balance", "Ribs"]) {
             await control(name).click();
             await check(`sing, Person, ${name}`);
             await steady(`sing, Person, ${name}`);
@@ -482,6 +482,14 @@ async function main() {
         // a slow machine may have sung it to the end meanwhile
         const stop = page.getByRole("button", { name: /^Stop$/ });
         if (await stop.count()) await stop.click();
+        if (fit) {
+          // In a short desktop window the second lyric line and the extra
+          // row of Person tabs together used to push the keyboard offscreen.
+          const person = page.locator(".s-voice").getByRole("button", { name: "Person", exact: true });
+          await person.click();
+          await check("sing, Person, two lines of lyrics");
+          await person.click();
+        }
         await page.locator(".lyrics textarea").fill("one two");
         const video = page.getByRole("button", { name: /^Video$/ });
         if (await video.count()) {

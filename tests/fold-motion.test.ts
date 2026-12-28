@@ -41,7 +41,7 @@ test("the live fold scope pairs L/R in millimetres, never velocities or a previo
   expect(scope.packet()).toBeUndefined();
 });
 
-test("switching the Balance display during a note leaves every PCM sample alone", async () => {
+test("switching the Balance and Ribs displays during a note leaves every PCM sample alone", async () => {
   type Port = { onmessage: (e: { data: ToWorklet }) => void };
   type Proc = { port: Port; process: (i: unknown, o: Float32Array[][]) => boolean };
   let Ctor: new (options: unknown) => Proc;
@@ -60,17 +60,27 @@ test("switching the Balance display during a note leaves every PCM sample alone"
       messages.length = 0;
       const voice = new Ctor({ processorOptions: { module: wasmModule } });
       const send = (data: ToWorklet) => voice.port.onmessage({ data });
-      send({ type: "source", values: { f0: 155, pressure: 9, tissue: 1, foldAsymmetry: 0.08 } });
+      send({ type: "source", values: { f0: 155, pressure: 9, tissue: 1, foldAsymmetry: 0.08, natural: 1, lungs: 1, abdomen: 0.47 } });
       send({ type: "gate", level: 1 });
       const pcm = new Float32Array(128 * 96);
       for (let i = 0; i < 96; i++) {
         if (display && (i === 8 || i === 80)) send({ type: "foldScope", enabled: i === 8 });
+        if (display && (i === 18 || i === 60)) send({ type: "breathScope", enabled: i === 18 });
         voice.process([], [[pcm.subarray(128 * i, 128 * (i + 1))]]);
       }
       expect(messages.some(m => m.type === "error")).toBe(false);
       const packets = messages.filter(m => m.type === "telemetry");
       expect(packets.length).toBe(16);
       const data = packets.map(m => m.foldMotion);
+      for (const [i, packet] of packets.entries()) {
+        const b = packet.breathMotion;
+        expect(!!b).toBe(display && i >= 3 && i < 10);
+        if (b) {
+          expect(b.length).toBe(4);
+          expect(b[0] + b[1]).toBeCloseTo(packet.t.lungVolume - 0.35, 6);
+          expect(b[2]).toBe(0);
+        }
+      }
       if (display) {
         expect(data.map(Boolean)).toEqual(data.map((_, i) => i >= 2 && i < 13));
         expect(data[12]!.some((d, i, a) => i % 2 === 1 && Math.abs(d - a[i - 1]) > 0.01)).toBe(true);

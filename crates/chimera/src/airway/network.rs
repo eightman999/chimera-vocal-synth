@@ -1133,7 +1133,6 @@ impl AirwayNetwork {
         {
             // the arrays the branch loop reads, borrowed once (checked indexing costs nothing
             // measurable here, against get_unchecked)
-            let area = &self.area[..n];
             let amin = &self.amin[..n];
             let inv_a = &self.inv_a[..n];
             let inv_amin = &self.inv_amin[..n];
@@ -1162,12 +1161,12 @@ impl AirwayNetwork {
                 let mut rh = 0.0;
                 let series = b_kind[j] == KIND_SERIES;
                 if series {
-                    let aa = area[a];
-                    let ab = area[b];
                     let ma = amin[a];
                     let mb = amin[b];
                     a_eff = if ma < mb { ma } else { mb };
-                    if (if aa < ab { aa } else { ab }) < closed || a_eff < closed {
+                    // The geometry sweep clamps each minimum to its current
+                    // area, so a closed cell also closes its minimum.
+                    if a_eff < closed {
                         u_arr[j] = 0.0;
                         mom[j] = 0.0;
                         // a closed branch holds no current in its loss either, and reopens from rest
@@ -1316,6 +1315,17 @@ impl AirwayNetwork {
         let is_junction = &self.is_junction[..n];
         let inv_lsum = &self.inv_lsum[..n];
         let t2 = t * t;
+        // Native builds can vectorize these independent pressure increments.
+        // Keep the existing scalar pass for wasm, where another sweep costs
+        // more. The volume source has finished with the spill scratch.
+        #[cfg(not(target_arch = "wasm32"))]
+        let rise = {
+            let rise = &mut self.spill[..n];
+            for k in 0..n {
+                rise[k] = (t / (vol[k] / RHO_C2)) * flow_sum[k];
+            }
+            rise
+        };
         let mut rad_total = wall_rad_sum;
         let cl = self.closed_area;
         for k in 0..n {
@@ -1324,7 +1334,7 @@ impl AirwayNetwork {
             }
             // sealed if the cell itself, or its narrowest point, is closed (then all its series
             // branches are closed too, and compressing its remaining volume would trap pressure)
-            if area[k] < cl || amin[k] < cl {
+            if amin[k] < cl {
                 let rr = rad_of[k];
                 if rr >= 0 {
                     // sealed aperture: its outer face is the atmosphere, so it relaxes to 0 (tracking the
@@ -1336,7 +1346,7 @@ impl AirwayNetwork {
                     let mut cnt = 0usize;
                     for e in self.nbr_start[k]..self.nbr_start[k + 1] {
                         let m = self.nbr_list[e];
-                        if area[m] >= cl && amin[m] >= cl {
+                        if amin[m] >= cl {
                             sum += p[m];
                             cnt += 1;
                         }
@@ -1352,6 +1362,13 @@ impl AirwayNetwork {
                     self.rad_u[rr] = self.rad_ul[rr];
                     rad_total += self.rad_ul[rr];
                 }
+                continue;
+            }
+            // Write in node order, so a sealed cell still sees the same
+            // neighbours. Junctions and radiators need their own compliance.
+            #[cfg(not(target_arch = "wasm32"))]
+            if rad_of[k] < 0 && !is_junction[k] {
+                p[k] += rise[k];
                 continue;
             }
             let mut c = vol[k] / RHO_C2;

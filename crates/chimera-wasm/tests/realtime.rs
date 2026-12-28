@@ -64,12 +64,14 @@ fn the_audio_thread_abi_does_not_allocate() {
         assert!(engine_score_room(h) > 0);
         engine_refuse(h, 1);
         render(400); // speech: labelled gestures in every telemetry snapshot
-        let vals = std::slice::from_raw_parts_mut(engine_values(h), 32);
+        let vals = std::slice::from_raw_parts_mut(engine_values(h), VALUE_SLOTS);
         vals.fill(f64::NAN);
         vals[0] = 0.8; // jaw
         engine_set_artic(h, 2);
         vals.fill(f64::NAN);
         vals[0] = 140.0; // f0
+        vals[31] = -0.6;
+        vals[32] = 1.22;
         engine_set_source(h);
         engine_set_gate(h, 1.0);
         let steps = std::slice::from_raw_parts_mut(engine_records(h), 4 * STEP_RECORD);
@@ -78,6 +80,7 @@ fn the_audio_thread_abi_does_not_allocate() {
         }
         engine_set_beat(h, 1, 4, 120.0, 0.1, 1);
         render(300);
+        assert!((engine_pharynx_width(h) - 1.22).abs() < 0.01);
         write_step(&mut steps[..STEP_RECORD], "K");
         engine_beat_hit(h);
         engine_release(h, 7.0);

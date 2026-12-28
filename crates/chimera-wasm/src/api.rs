@@ -68,7 +68,11 @@ fn to_json<T: serde::Serialize>(v: &T) -> Res {
 
 fn model<'a>(st: &'a mut State, req: &Value) -> Result<&'a mut Model, String> {
     let id: usize = arg(req, "model")?;
-    st.models.iter_mut().find(|m| m.id == id).ok_or_else(|| format!("no model {id}"))
+    let m = st.models.iter_mut().find(|m| m.id == id).ok_or_else(|| format!("no model {id}"))?;
+    // One model serves successive frames, including the first one after
+    // leaving Sing. Missing width always means neutral.
+    m.airway.set_pharynx_width(req["pharynxWidth"].as_f64().unwrap_or(1.0));
+    Ok(m)
 }
 
 fn dispatch(st: &mut State, req: &Value) -> Res {
@@ -112,7 +116,8 @@ fn dispatch(st: &mut State, req: &Value) -> Res {
         "frame" => {
             let a: HumanArtic = arg(req, "artic")?;
             let m = model(st, req)?;
-            let f: HumanFrame = m.airway.tract.compute_new(&a);
+            let mut f = HumanFrame::default();
+            m.airway.compute_frame(&a, &mut f);
             serde_json::to_value(&f).map_err(|e| e.to_string())
         }
         "apply" => {

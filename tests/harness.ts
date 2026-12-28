@@ -5,7 +5,7 @@
 import { fileURLToPath } from "node:url";
 import { readFileSync } from "node:fs";
 import { initChimera } from "../src/wasm/chimera.ts";
-import { scheduleRecords, fromUtf8, SOURCE_KEYS } from "../src/wasm/wire.ts";
+import { scheduleRecords, fromUtf8, SOURCE_KEYS, VALUE_SLOTS } from "../src/wasm/wire.ts";
 import type { Gesture } from "../src/wasm/types.ts";
 
 // fileURLToPath, not pathname: on Windows the pathname ("/C:/…") is not a readable path
@@ -49,7 +49,7 @@ export class WasmVoice {
   }
   /** Source values by name (crates/chimera-wasm engine_set_source order). */
   setSource(values: Record<string, number | boolean>): void {
-    const v = new Float64Array(this.x.memory.buffer, this.x.engine_values(this.h), 32).fill(NaN);
+    const v = new Float64Array(this.x.memory.buffer, this.x.engine_values(this.h), VALUE_SLOTS).fill(NaN);
     for (const [k, val] of Object.entries(values)) v[SOURCE_KEYS.indexOf(k)] = typeof val === "boolean" ? (val ? 1 : 0) : val;
     this.x.engine_set_source(this.h);
   }

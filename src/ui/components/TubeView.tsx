@@ -77,7 +77,7 @@ export function TubeView() {
     seg(ctx, x0, axisY, x1, axisY, V.blueDim, 0.8, { dash: [2, 5], alpha: 0.8 });
 
     // landmarks
-    const f = m.frame(tele ? VoiceModel.articFromArray(tele.t.artic) : st.artic);
+    const f = m.frame(tele ? VoiceModel.articFromArray(tele.t.artic) : st.artic, tele?.pharynxWidth);
     const marks: [number, string][] = [[0, "GLOTTIS"], [phLen, "VELUM"], [f.teethS, "TEETH"], [total, "LIPS"]];
     let lastRight = -Infinity;
     for (const [s, name] of marks) {

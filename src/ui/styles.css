@@ -1656,12 +1656,18 @@ button.primary.large {
   grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 
-.enc-row .fold-scope {
+.enc-row .fold-scope,
+.enc-row .tract-scope {
   grid-column: 2 / -1;
   align-self: center;
-  width: 100%;
+  justify-self: end;
+  width: calc(100% - 8px);
   min-width: 0;
   height: 112px;
+}
+
+.enc-row .tract-scope {
+  grid-column: 3 / -1;
 }
 
 .encoder {
@@ -1954,6 +1960,10 @@ input[type="range"]::-moz-range-thumb {
   .enc-row {
     grid-template-columns: repeat(2, minmax(0, 1fr));
     row-gap: 10px;
+  }
+  .enc-row .tract-scope {
+    grid-column: 1 / -1;
+    width: 100%;
   }
 }
 
@@ -2284,12 +2294,41 @@ input[type="range"]::-moz-range-thumb {
   font-size: 11px;
 }
 
-/* With Tissue on, keep all seven pages on one row in the 1728 x 808
-   desktop layout. Leave the dials, type size and phone targets alone. */
-@media (min-width: 1101px) {
-  .right-sing .s-voice .enc-tabs:has(> .enc-tab:nth-child(7)) .enc-tab {
-    padding-inline: 4px;
-    letter-spacing: 0.03em;
+/* Keep the Person tabs on two rows as the indicator moves. With the
+   mechanical source, the four additional controls occupy row two. */
+.right-sing .s-person .enc-tabs:has(> .enc-tab:nth-child(6)) {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.right-sing .s-person .enc-tabs:has(> .enc-tab:nth-child(9)) {
+  grid-template-columns: repeat(20, minmax(0, 1fr));
+  column-gap: 0;
+}
+
+.right-sing .s-person .enc-tabs:has(> .enc-tab:nth-child(9)) .enc-tab {
+  grid-column: span 4;
+  margin-inline: 1px;
+}
+
+.right-sing .s-person .enc-tabs:has(> .enc-tab:nth-child(9)) .enc-tab:nth-child(n + 6) {
+  grid-column: span 5;
+}
+
+.right-sing .s-person .enc-tabs:has(> .enc-tab:nth-child(6)) .enc-tab {
+  padding-inline: 2px;
+  font-size: 11px;
+  letter-spacing: 0.04em;
+}
+
+/* Keep two lines of lyrics and two rows of tabs above the keyboard
+   on short desktop windows. Preserve the dial, text and key sizes. */
+@media (min-width: 1101px) and (max-height: 840px) {
+  .right-sing {
+    row-gap: 7px;
+  }
+  .right-sing :is(.lyrics, .enc-pages) {
+    padding-bottom: 4px;
   }
 }
 

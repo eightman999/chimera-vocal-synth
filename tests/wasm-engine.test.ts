@@ -6,7 +6,7 @@
 import { fileURLToPath } from "node:url";
 import { describe, expect, test } from "bun:test";
 import { readFileSync, existsSync } from "node:fs";
-import { writeGestures, writeSteps, scheduleRecords, CONTROL_KEYS, SOURCE_KEYS, LAYOUT_VERSION, GESTURE_RECORD, MAX_BEAT_STEPS } from "../src/wasm/wire.ts";
+import { writeGestures, writeSteps, scheduleRecords, CONTROL_KEYS, SOURCE_KEYS, VALUE_SLOTS, LAYOUT_VERSION, GESTURE_RECORD, MAX_BEAT_STEPS } from "../src/wasm/wire.ts";
 import type { BodyMix, Gesture } from "../src/wasm/types.ts";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
@@ -43,7 +43,7 @@ function render(x: Exports, s: { body: string | BodyMix; fsOut: number; samples:
   while (i < s.samples) {
     while (oi < ops.length && ops[oi].at <= i) {
       const o = ops[oi++];
-      const vals = () => new Float64Array(x.memory.buffer, fn("engine_values")(h), 32).fill(NaN);
+      const vals = () => new Float64Array(x.memory.buffer, fn("engine_values")(h), VALUE_SLOTS).fill(NaN);
       if (o.op === "gate") fn("engine_set_gate")(h, o.level as number);
       else if (o.op === "artic") {
         const v = vals();
@@ -101,7 +101,7 @@ describe("wasm engine", () => {
     const strained = (low: number, high: number) => {
       const h = (x.engine_new as F)(48000);
       (x.engine_set_body as F)(h, 0, 0, 1, 1, 1, 0, low, high);
-      const v = new Float64Array(x.memory.buffer, (x.engine_values as F)(h), 32).fill(NaN);
+      const v = new Float64Array(x.memory.buffer, (x.engine_values as F)(h), VALUE_SLOTS).fill(NaN);
       v[SOURCE_KEYS.indexOf("f0")] = 330;
       v[SOURCE_KEYS.indexOf("strain")] = 1;
       (x.engine_set_source as F)(h);
@@ -143,12 +143,52 @@ describe("wasm engine", () => {
       expect(a.some((y, i) => Math.abs(y - ref[i]) > 0.001)).toBe(true);
     }
   });
+  test.skipIf(!existsSync(WASM))("height and lower pharynx width each reach the voice, with neutral defaults", () => {
+    const x = instance();
+    const held = (values: Record<string, number>) => render(x, {
+      body: "male", fsOut: 48000, samples: 12288,
+      ops: [
+        { at: 0, op: "source", values: { f0: 150, natural: 1, tissue: 1, lungs: 1, abdomen: 0.14, ...values } },
+        { at: 0, op: "gate", level: 1 },
+      ],
+    });
+    const plain = held({});
+    expect(held({ larynxHeight: 0, pharynxWidth: 1 })).toEqual(plain);
+    for (const [key, value] of Object.entries({ larynxHeight: -0.4, pharynxWidth: 1.25 })) {
+      const changed = held({ [key]: value });
+      expect(changed.every(Number.isFinite)).toBe(true);
+      expect(changed.some((s) => Math.abs(s) > 0.001)).toBe(true);
+      expect(changed.some((s, i) => Math.abs(s - plain[i]) > 0.0001)).toBe(true);
+    }
+  });
+  test.skipIf(!existsSync(WASM))("the width probe follows the moving tract, not the requested target", () => {
+    const x = instance();
+    const fn = (name: string) => x[name] as F;
+    const h = fn("engine_new")(48000);
+    try {
+      const width = () => fn("engine_pharynx_width")(h);
+      const values = new Float64Array(x.memory.buffer, fn("engine_values")(h), VALUE_SLOTS).fill(NaN);
+      values[SOURCE_KEYS.indexOf("pharynxWidth")] = 1.25;
+      fn("engine_set_source")(h);
+      fn("engine_set_gate")(h, 1);
+      expect(width()).toBe(1);
+      fn("engine_render")(h, 256);
+      const early = width();
+      expect(early).toBeGreaterThan(1);
+      expect(early).toBeLessThan(1.25);
+      fn("engine_render")(h, 4096);
+      expect(width()).toBeGreaterThan(early);
+      expect(width()).toBeLessThanOrEqual(1.25);
+    } finally {
+      fn("engine_free")(h);
+    }
+  });
   test.skipIf(!existsSync(WASM))("the mechanical probe observes both margins without disturbing the voice", () => {
     const x = instance();
     const fn = (name: string) => x[name] as F;
     const h = fn("engine_new")(48000);
     const source = (tissue: number, foldAsymmetry = 0) => {
-      const v = new Float64Array(x.memory.buffer, fn("engine_values")(h), 32).fill(NaN);
+      const v = new Float64Array(x.memory.buffer, fn("engine_values")(h), VALUE_SLOTS).fill(NaN);
       v[SOURCE_KEYS.indexOf("tissue")] = tissue;
       v[SOURCE_KEYS.indexOf("foldAsymmetry")] = foldAsymmetry;
       v[SOURCE_KEYS.indexOf("f0")] = 150;

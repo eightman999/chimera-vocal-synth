@@ -222,9 +222,9 @@ export function AnatomyView3D(props: { slots?: SlotsFn; info?: InfoFn; showForma
         refit = false;
         stepTween(dt);
         controls.update(dt);
-        const f = m.frame(a);
+        const f = m.frame(a, tele?.pharynxWidth);
         const readouts = readoutsRef.current && !clean;
-        if (readouts && (++fTick % 4 === 0 || formants.length === 0)) formants = m.transfer(a).formants;
+        if (readouts && (++fTick % 4 === 0 || formants.length === 0)) formants = m.transfer(a, tele?.pharynxWidth).formants;
         r.update(m, f, a, tele, view, dt);
         gl.render(r.scene, camera);
         ctx.setTransform(1, 0, 0, 1, 0, 0);

@@ -32,7 +32,7 @@ test("a legacy voice restores the pulse source and a new voice remembers its fol
 
 test("fold mechanics survive a disabled model, and each missing dial alone returns to neutral", () => {
   const base = voice();
-  const scale = { upperMass: 0.8, foldCoupling: 1.2, foldDamping: 0.91, restGap: 1.3, foldAsymmetry: 0.08 };
+  const scale = { upperMass: 0.8, foldCoupling: 1.2, foldDamping: 0.91, restGap: 1.3, foldAsymmetry: 0.08, abdomen: 0.47, larynxHeight: -0.75, pharynxWidth: 1.26 };
   for (const tissue of [0, 1]) {
     const v = voiceSettings({ ...base, ...base.source, tissue, source: { ...base.source, ...scale } });
     expect(v.source).toEqual({ ...base.source, ...scale, tissue });

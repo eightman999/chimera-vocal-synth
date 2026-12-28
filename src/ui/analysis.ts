@@ -78,25 +78,25 @@ export class VoiceModel {
     return a;
   }
 
-  frame(a: HumanArtic): HumanFrame {
-    const key = ARTIC_KEYS.map((k) => a[k].toFixed(3)).join(",");
+  frame(a: HumanArtic, pharynxWidth = 1): HumanFrame {
+    const key = ARTIC_KEYS.map((k) => a[k].toFixed(3)).join(",") + "," + pharynxWidth.toFixed(3);
     if (key !== this.cacheKey || !this.cacheFrame) {
-      this.cacheFrame = airwayFrame(this.model, a);
+      this.cacheFrame = airwayFrame(this.model, a, pharynxWidth);
       this.cacheKey = key;
     }
     return this.cacheFrame;
   }
 
   /** The area function the worklet's airway would get for this articulation. */
-  areas(a: HumanArtic): { phAreas: number[]; orAreas: number[]; phLen: number; orLen: number } {
-    return airwayAreas(this.model, a);
+  areas(a: HumanArtic, pharynxWidth = 1): { phAreas: number[]; orAreas: number[]; phLen: number; orLen: number } {
+    return airwayAreas(this.model, a, pharynxWidth);
   }
 
   /** Transfer function (dB) + formants for an articulation (cached on a coarse key). */
-  transfer(a: HumanArtic): { freqs: number[]; db: number[]; formants: number[] } {
-    const key = ARTIC_KEYS.map((k) => a[k].toFixed(2)).join(",");
+  transfer(a: HumanArtic, pharynxWidth = 1): { freqs: number[]; db: number[]; formants: number[] } {
+    const key = ARTIC_KEYS.map((k) => a[k].toFixed(2)).join(",") + "," + pharynxWidth.toFixed(2);
     if (key === this.tfKey && this.tf) return this.tf;
-    this.tf = airwayTransfer(this.model, a);
+    this.tf = airwayTransfer(this.model, a, pharynxWidth);
     this.tfKey = key;
     return this.tf;
   }

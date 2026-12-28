@@ -172,6 +172,9 @@ function applySingVoice() {
     chest: singing ? sing.chest : 0,
     tissue: singing ? sing.tissue : 0,
     ...(singing && sing.tissue ? sing.mechanics : DEFAULT_MECHANICS),
+    // These two dimensions change the air column with either sound source.
+    larynxHeight: singing ? sing.mechanics.larynxHeight : DEFAULT_MECHANICS.larynxHeight,
+    pharynxWidth: singing ? sing.mechanics.pharynxWidth : DEFAULT_MECHANICS.pharynxWidth,
   });
 }
 

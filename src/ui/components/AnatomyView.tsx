@@ -116,8 +116,8 @@ export function AnatomyView(props: { slots?: SlotsFn; info?: InfoFn; showFormant
       r.face.update(tele, elapsed);
       const m = model.current;
       if (m && w > 0 && h > 0) {
-        const f = m.frame(a);
-        if (++fTick % 4 === 0 || formants.length === 0) formants = m.transfer(a).formants;
+        const f = m.frame(a, tele?.pharynxWidth);
+        if (++fTick % 4 === 0 || formants.length === 0) formants = m.transfer(a, tele?.pharynxWidth).formants;
         const info = infoRef.current(m, f, tele);
         // recording a clip: the head without the measurements
         const clean = recording.on;
@@ -150,7 +150,7 @@ export function AnatomyView(props: { slots?: SlotsFn; info?: InfoFn; showFormant
     const st = useStore.getState();
     const tele = engine.latest && sameBody(engine.latest.body, st.body) ? engine.latest : null;
     const a = tele ? VoiceModel.articFromArray(tele.t.artic) : st.artic;
-    const f = m.frame(a);
+    const f = m.frame(a, tele?.pharynxWidth);
     let best: HandleId | null = null;
     let bd = 22 / r.pxPerCm; // 22 px hit radius
     for (const h of r.handles(m, f, a)) {

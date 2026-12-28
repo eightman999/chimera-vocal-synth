@@ -8,6 +8,8 @@
 //! pressure drop comes from the two ends of the airway port. Bernoulli
 //! supplies a *pressure distribution*, never a second injected airflow.
 //! The port itself still carries momentum, viscous loss and turbulence.
+//! The moving walls displace air on both sides of the port. These signed
+//! volume velocities are conjugate to the forces on the two margins.
 
 use crate::airway::network::{is_denormal, tiny};
 use crate::math::{clamp, js_max, js_min, smoothstep, sqrt};
@@ -23,6 +25,7 @@ const UPPER_K: f64 = 8_000.0;
 const COUPLING: f64 = 25_000.0;
 pub(crate) const LENGTH: f64 = 1.4;
 const DEPTH: f64 = 0.25;
+const UPPER_DEPTH: f64 = 0.05;
 // CGS nonlinear spring coefficients, Ishizaka–Flanagan configuration
 // (https://www2.ims.uni-stuttgart.de/EGG/pagem8.htm).
 const STRETCH: f64 = 100.0;
@@ -72,6 +75,7 @@ impl Material {
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Motor {
     pub hz: f64,
+    pub engagement: f64,
     pub compression: f64,
     pub recruitment: f64,
     pub spread: f64,
@@ -93,6 +97,8 @@ struct Load {
     upper_mass: f64,
     coupling: f64,
     supra: f64,
+    /// Projection of common pressure onto the vibrating medial surface.
+    projection: f64,
 }
 
 /// A linear slit with a mean half-gap x and end points x ± taper.
@@ -163,26 +169,29 @@ impl TissueState {
     /// For time ratio q and compliance c, m scales as 1/(cq²), k as 1/c
     /// and r as 1/(cq). At a steady posture only the air supplies energy.
     #[inline]
-    fn advance(&mut self, dt: f64, pressure: f64, load: Load) {
+    /// Return signed volume velocities into the upstream and downstream
+    /// nodes for both folds in reference coordinates (cm³/s).
+    fn advance(&mut self, dt: f64, pressure: f64, load: Load) -> [f64; 2] {
         // A very slight convergence gives air access to the lower edge
         // even from rest. Above the constriction the jet has detached.
         let a = load.gap + 0.0003 + self.lower;
         let b = load.gap + self.upper;
         let (inlet, contact1) = section(a, load.taper);
         let (outlet, contact2) = section(b, load.taper);
-        let drive = if inlet > outlet && pressure > 0.0 {
+        let transfer = if inlet > outlet && pressure > 0.0 {
             let ratio = outlet / inlet;
             // Pressure only acts along the length open to the jet
             // (Birkholz 2011, eq. 3). Regularize the last 10 µm.
             let exposed = (1.0 - contact1) * js_min(1.0, inlet * 1000.0);
-            pressure * (LENGTH * DEPTH) * (1.0 - ratio * ratio) * exposed
+            (1.0 - ratio * ratio) * exposed
         } else {
             0.0
         };
         // The detached jet is at pharyngeal pressure. Expose the upper
         // edge and the common pressure component of the lower edge.
-        let drive = drive + load.supra * (LENGTH * DEPTH) * (1.0 - contact1);
-        let upper_drive = load.supra * (LENGTH * 0.05) * (1.0 - contact2);
+        let common = load.projection * load.supra;
+        let drive = pressure * (LENGTH * DEPTH) * transfer + common * (LENGTH * DEPTH) * (1.0 - contact1);
+        let upper_drive = common * (LENGTH * UPPER_DEPTH) * (1.0 - contact2);
         let c1 = collision(a, inlet, load.taper);
         let c2 = collision(b, outlet, load.taper);
         // Tension factors Q = 1 ± asymmetry. Following Döllinger et al.
@@ -228,6 +237,15 @@ impl TissueState {
         self.upper_drive = upper_drive;
         self.lower_gap = load.gap + 0.0003 + self.lower;
         self.upper_gap = load.gap + self.upper;
+
+        // Transpose the pressure-to-force map at this very same opening.
+        // Two sides times mean velocity also holds for unequal tensions.
+        // A positive opening velocity takes air out of the nodes.
+        let lower = (2.0 * LENGTH * DEPTH) * self.lower_velocity;
+        let upper = (2.0 * LENGTH * UPPER_DEPTH) * self.upper_velocity;
+        let through = lower * transfer;
+        let swept = load.projection * (lower * (1.0 - contact1) + upper * (1.0 - contact2));
+        [-through, through - swept]
     }
 }
 
@@ -235,6 +253,7 @@ impl TissueState {
 pub(super) struct Folds {
     pub active: bool,
     pub state: TissueState,
+    pub wall_flow: [f64; 2],
     length: f64,
     scale: f64,
     target: Material,
@@ -263,6 +282,7 @@ impl Default for Folds {
         Self {
             active: false,
             state: TissueState::default(),
+            wall_flow: [0.0; 2],
             length: 1.0,
             scale: 1.0,
             target: Material::REFERENCE,
@@ -355,7 +375,10 @@ impl Folds {
         // the posterior leak, deliberate abduction and air supply alone.
         let mut opening = 0.009 + 0.020 * lax + 0.030 * js_max(0.0, lax);
         if self.state.asymmetry != 0.0 {
-            let recruit = 10.0 * self.state.asymmetry * self.state.asymmetry * p.natural * smoothstep(0.72, 0.30, p.effort);
+            // The control is even in left/right tension. At the maximum
+            // imbalance the softest, most relaxed edge closes up to
+            // 27.36% of its *rest* gap (under 2% for a 3% imbalance).
+            let recruit = 19.0 * self.state.asymmetry * self.state.asymmetry * p.natural * smoothstep(0.72, 0.30, p.effort);
             opening *= 1.0 - recruit * smoothstep(0.0, 0.18, lax);
         }
         let rest = opening * compliance * self.target.gap;
@@ -381,6 +404,7 @@ impl Folds {
         self.taper += k * ((rest * tilt * (1.0 - 0.70 * flat) + apart) * (1.0 - squeeze) - self.taper);
         self.flattening += k * (flat - self.flattening);
         let inactive = p.amplitude <= 0.0;
+        let engagement = if inactive { 0.0 } else { motor.engagement };
         let spread = if inactive { 1.0 } else { smoothstep(0.045, 0.17, widened) };
         let damp = 20.0 * self.target.damping - 3.0 * (p.closure_sharpness - 0.25) + 55.0 * spread + 38.0 * squeeze;
         self.upper_loss_delta += k * (40.0 * self.target.damping * (motor.loss_scale - 1.0) - self.upper_loss_delta);
@@ -392,6 +416,9 @@ impl Folds {
         // Project the remaining common pressure on a linearly moving
         // surface (anchored at one side, free at the other).
         self.outside += (190.0 * dt) * (supra - self.outside);
+        // The medial surface becomes thinner at high tension. This
+        // bounded depth law is a model assumption, not a measured curve.
+        let projection = 0.5 * (1.0 - 0.35 * smoothstep(1.25, 2.6, self.speed * self.length));
         let load = Load {
             speed: self.speed,
             compliance: self.compliance,
@@ -401,11 +428,17 @@ impl Folds {
             upper_loss_delta: self.upper_loss_delta,
             upper_mass: self.upper_mass,
             coupling: self.coupling,
-            supra: if inactive { 0.0 } else { 0.5 * clamp(supra - self.outside, -35.0 * CM_H2O, 35.0 * CM_H2O) },
+            supra: engagement * clamp(supra - self.outside, -35.0 * CM_H2O, 35.0 * CM_H2O),
+            projection,
         };
-        let dp = if inactive { 0.0 } else { clamp(pressure, 0.0, 35.0 * CM_H2O) };
+        let dp = engagement * clamp(pressure, 0.0, 35.0 * CM_H2O);
         let old = self.state.lower;
-        self.state.advance(dt, dp, load);
+        let flow = self.state.advance(dt, dp, load);
+        // The mean of a fixed-end sinusoidal mode along the fold is 2/π.
+        // Its effective length and two transverse dimensions restore the
+        // scale factored out of the mechanical equations above.
+        let volume = engagement * (2.0 / crate::math::PI) * self.length * self.scale * self.scale;
+        self.wall_flow = [volume * flow[0], volume * flow[1]];
         self.state.steps = self.state.steps.wrapping_add(1);
         self.observe(old, fs, target);
         // The narrowest cross-section of the two moving margins determines
@@ -482,6 +515,8 @@ impl Folds {
         tiny(&mut self.gap);
         tiny(&mut self.leak);
         tiny(&mut self.flattening);
+        tiny(&mut self.wall_flow[0]);
+        tiny(&mut self.wall_flow[1]);
         tiny(&mut self.outside);
         tiny(&mut self.upper_loss_delta);
     }
@@ -503,6 +538,8 @@ impl Folds {
             self.leak,
             self.flattening,
             self.outside,
+            self.wall_flow[0],
+            self.wall_flow[1],
             self.upper_loss_delta,
         ]
         .iter()
@@ -528,6 +565,7 @@ mod tests {
         upper_mass: UPPER_MASS,
         coupling: COUPLING,
         supra: 0.0,
+        projection: 0.5,
     };
 
     #[derive(Default, Debug)]
@@ -708,6 +746,59 @@ mod tests {
     }
 
     #[test]
+    fn displaced_air_and_tissue_exchange_the_same_power() {
+        // Pressures relative to the backing. Check only pressure work,
+        // independently of changes in spring and collision energy.
+        let mut s = TissueState { asymmetry: 0.11, ..Default::default() };
+        let mut motion = [false; 2];
+        let mut closed = false;
+        for i in 0..8000 {
+            let dp = if i < 7000 { 8.0 * CM_H2O } else { 0.0 };
+            let supra = if i % 311 < 143 { -0.8 } else { 1.1 } * CM_H2O;
+            let projection = if i < 3000 { 0.5 } else { 0.325 };
+            let load = Load { taper: 0.004, supra, projection, ..FIXED };
+            let sealed = s.lower + load.gap + 0.0003 <= -load.taper && s.upper + load.gap <= -load.taper;
+            let [below, above] = s.advance(1.0 / 96000.0, dp, load);
+            if sealed {
+                closed = true;
+                assert_eq!([below, above], [0.0; 2]);
+            }
+            if dp == 0.0 {
+                assert_eq!(below, 0.0);
+            }
+            motion[0] |= below < -0.1;
+            motion[1] |= below > 0.1;
+            let tissue = 2.0 * (s.drive * s.lower_velocity + s.upper_drive * s.upper_velocity);
+            let air = (dp + supra) * below + supra * above;
+            let scale = 1.0 + ((dp + supra) * below).abs() + (supra * above).abs();
+            assert!((air + tissue).abs() < 1e-13 * scale, "step {i}, {air} + {tissue}");
+        }
+        assert!(closed && motion == [true, true]);
+    }
+
+    #[test]
+    fn wall_flow_scales_with_volume_and_clears_on_mute_or_reset() {
+        let motor = Motor { hz: 150.0, engagement: 1.0, compression: 0.0, recruitment: 0.0, spread: 0.0, period_scale: 1.0, loss_scale: 1.0 };
+        let mut folds = Folds::default();
+        folds.set(true, 1.0, 1.0, Material::REFERENCE);
+        let mut small = folds.clone();
+        small.set(true, 1.0, 0.5, Material::REFERENCE);
+        let mut p = GlottisParams { amplitude: 1.0, abduction: 0.0, ..DEFAULT_GLOTTIS };
+        for _ in 0..1024 {
+            for f in [&mut folds, &mut small] {
+                f.step(&p, 96000.0, 8.0 * CM_H2O, CM_H2O, motor);
+            }
+            assert_eq!(folds.wall_flow.map(|v| v * 0.25), small.wall_flow);
+        }
+        assert_ne!(folds.wall_flow, [0.0; 2]);
+        p.amplitude = 0.0;
+        folds.step(&p, 96000.0, 8.0 * CM_H2O, CM_H2O, motor);
+        assert_eq!(folds.wall_flow, [0.0; 2]);
+        small.reset();
+        assert_eq!(small.wall_flow, [0.0; 2]);
+    }
+
+    #[test]
     fn strongly_driven_contact_and_extreme_bends_stay_finite() {
         for fs in [60_000.0, 96_000.0] {
             for (gap, asymmetry) in [(0.7, 0.0), (1.3, 0.0), (0.7, 0.12), (1.3, 0.12)] {
@@ -720,6 +811,7 @@ mod tests {
                     let hz = if i % 7079 < 4027 { 1e6 } else { 35.0 };
                     let dp = if i % 103 < 83 { 35.0 } else { -5.0 };
                     let motor = Motor {
+                        engagement: 1.0,
                         hz,
                         compression: 0.0,
                         recruitment: 0.0,
@@ -731,7 +823,8 @@ mod tests {
                     let area = folds.step(&p, fs, dp * CM_H2O, supra * CM_H2O, motor);
                     let s = folds.state;
                     assert!(
-                        (0.0..1.0).contains(&area)
+                        folds.wall_flow.iter().all(|x| x.is_finite())
+                            && (0.0..1.0).contains(&area)
                             && s.lower.abs() + s.lower_offset.abs() < 0.5
                             && s.upper.abs() + s.upper_offset.abs() < 0.5
                             && s.lower_velocity_offset.is_finite() && s.upper_velocity_offset.is_finite(),

@@ -97,6 +97,32 @@ session. A fresh engine and the same inputs reproduce a take. A running
 instrument keeps its own clock between notes. Speak uses the Natural folds
 once a voice type is chosen. The plugin keeps its existing host controls.
 
+## Move the larynx and change throat width
+
+Open **Sing → Voice → Person → Shape**. These controls work with either source.
+Hold the same vowel at the same pitch. Try the following changes one at a time.
+
+- **Larynx** moves the resting height up or down by up to 8 mm in the reference
+  head. A smaller head scales the distance down. Lowering the larynx usually
+  lengthens the tract. Vowels, effort and the singer's own motion still move
+  the larynx around that position, within the usual articulation limits.
+- **Pharynx** changes the width of the lower throat from 75% to 130%. Try 122%
+  with the larynx at zero, then turn the larynx down. This width acts sideways.
+  The section diagram can change even with the tongue stationary in the side view.
+- **Song → Ring** adjusts the narrow tube just above the vocal folds. Compare
+  40% with 70% to hear a change in constriction at constant tube length.
+
+The amber outline spans the pharynx and the white one follows the mouth to the
+lips. The outline is the equivalent radius calculated from each section's area.
+The length above it is measured along the tract. The dials give resting settings,
+so the readout can keep moving on a held note.
+
+**Save voice** remembers both controls. Older voices use 0 mm and 100%.
+Fit starts with the current shape. The two dials stay fixed unless you
+choose **Fit throat shape** with **Tissue** on. In a notes
+file, `"larynxHeight": -0.4` lowers the larynx by 4 reference mm and
+`"pharynxWidth": 1.1` widens the lower pharynx by 10%. Both go inside `source`.
+
 ## Sing with self-oscillating folds
 
 Open **Sing → Voice → Person** and turn on **Tissue**. Hold a vowel and
@@ -114,6 +140,7 @@ to 0%. Then change one setting at a time.
 | Damping | 80–120% | The viscous loss in both edges |
 | Rest gap | 70–130% | The opening of the vibrating part before air moves it |
 | Asymmetry | 0–12% | Opposing shifts in left and right tension, with reciprocal mass changes |
+| Abdomen | 14–55% | The abdominal share of passive chest wall compliance |
 
 For example, 3% gives the two sides spring strengths of 103% and 97%.
 They share a single air column and collide with one another. A difference
@@ -129,20 +156,29 @@ loop as the two sides move differently. They cover the last 320 ms at
 most. The display samples once per audio block, so it cannot show every
 cycle or measure the vibration rate.
 
+With **Tissue** on and **Lungs** and **Natural** above zero, open **Ribs**.
+The amber and white traces cover three seconds. They show how much air
+each compartment contributes above or below relaxed expiration in percent
+of vital capacity. At rest the display reads zero on both traces, with
+35% of vital capacity still in the model's lungs. The **Abdomen** dial
+changes the way the two compartments move under the same pressure.
+The muscles can move one out while the other moves in. Try a connected
+downward leap and watch **Check** for a brief rise in inspiratory pressure.
+
 You can play the same notes, lyrics, vibrato, onsets and ornaments with
 either source. A mechanical attack may arrive later, and changes in
 pressure and mouth shape can pull a note away from the requested pitch.
 **Tissue** applies to singing in the web app. It stays off for Play,
 Speak and the plugin. Saving a voice keeps the switch, four **Mechanics**
-settings and **Asymmetry**, even with the switch off. Missing settings in
-old voices default to the original source, 100% for the multipliers and
-0% for asymmetry.
+settings, **Asymmetry** and **Abdomen**, even with the switch off. Missing
+settings in old voices default to the original source, 100% for the
+multipliers, 0% for asymmetry and 35% for abdominal compliance.
 
 For the CLI, add this member to an existing notes file, merging the keys
 into its existing `source` if present.
 
 ```json
-{ "source": { "tissue": 1, "upperMass": 1, "foldCoupling": 1, "foldDamping": 1, "restGap": 1, "foldAsymmetry": 0.03 } }
+{ "source": { "tissue": 1, "upperMass": 1, "foldCoupling": 1, "foldDamping": 1, "restGap": 1, "foldAsymmetry": 0.03, "abdomen": 0.35 } }
 ```
 
 [How the folds move and how to test them](tissue.md)
@@ -163,6 +199,12 @@ that pitch. Files stay in the browser. The search runs in a worker,
 separate from the audio thread. Cancel to stop the search. Close the
 dialog to release the selected files. Singing always uses the physical
 model, including after a fit.
+
+You can include the four **Mechanics** dials in a second pass with Tissue on.
+Fit leaves **Asymmetry** and **Abdomen** as you set them. While the panel
+is open it can reuse the last ordinary search on the same measured vowels
+and starting voice. Trying the extra dials only needs the new simulations.
+Closing the panel discards this result.
 
 The table shows changes to Size, Throat, Thickness, Tube, Fossa, Pressed,
 Breathy and Bright. The RMS gap in dB measures the difference in relative
@@ -203,11 +245,21 @@ vowel equal weight. Two passes try smaller steps along eight controls, with
 at most 33 renders per vowel. Large changes carry a penalty, separate from
 the displayed RMS gap. The current settings win ties.
 
-With **Tissue** on, the usual fit keeps all four Mechanics dials fixed.
-Both fitting modes preserve the manual **Asymmetry** setting. A steady
-vowel recording alone does not identify the relative tension of the folds.
-Select **Fit 4 tissue dials** for up to eight more trials per vowel.
-Try at least three different vowels before judging a change of material.
+With **Tissue** on, the usual fit keeps the four tissue dials and both
+throat shape dials fixed. You can choose one refinement for up to eight
+more trials per vowel. The results show only the dials that changed.
+
+- **Fit throat shape** tries combinations of three larynx heights and
+  three lower pharynx widths centred on the current settings. The steps
+  are 2 reference mm and 8 percentage points on the width dial.
+- **Fit 4 tissue dials** tries small changes of upper mass, coupling,
+  damping and rest gap, one at a time.
+
+**Try again** lets you compare these options with the same clips and
+starting settings. All modes preserve **Asymmetry** and **Abdomen**.
+Try at least three different vowels and check a new word or pitch
+before keeping a result.
+
 The worker checks the measured cycles and radiated power every 20 ms.
 A slow or irregular attack gets a further 500 ms to find a steady
 200 ms interval within 6% of the reference pitch. The worker skips

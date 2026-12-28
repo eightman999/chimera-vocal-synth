@@ -1,15 +1,16 @@
 /**
- * The engine's binary gesture records (layout version 11, crates/chimera-wasm/src/lib.rs): how
+ * The engine's binary gesture records (layout version 13, crates/chimera-wasm/src/lib.rs): how
  * gestures cross into the wasm engine on the audio thread, where JSON and TextEncoder are out of
  * reach. 296 little-endian bytes per gesture; NaN marks an absent value.
  */
 import type { BodyMix, Gesture, HumanArtic, VoiceSource } from "./types.ts";
 
-export const LAYOUT_VERSION = 11;
+export const LAYOUT_VERSION = 13;
+export const VALUE_SLOTS = 40;
 export const GESTURE_RECORD = 296;
 
 /** Source patch slots, in engine_set_source order. */
-export const SOURCE_KEYS = ["f0", "glide", "pressure", "breathiness", "tension", "fry", "roughness", "vibratoDepth", "vibratoRate", "drift", "voiced", "brightness", "lungs", "lungSupport", "vibratoPulse", "natural", "cheeks", "falsetto", "growl", "strain", "raw", "inhale", "onset", "chest", "tissue", "upperMass", "foldCoupling", "foldDamping", "restGap", "foldAsymmetry"];
+export const SOURCE_KEYS = ["f0", "glide", "pressure", "breathiness", "tension", "fry", "roughness", "vibratoDepth", "vibratoRate", "drift", "voiced", "brightness", "lungs", "lungSupport", "vibratoPulse", "natural", "cheeks", "falsetto", "growl", "strain", "raw", "inhale", "onset", "chest", "tissue", "upperMass", "foldCoupling", "foldDamping", "restGap", "foldAsymmetry", "abdomen", "larynxHeight", "pharynxWidth"];
 
 /** Control keys in the engine's order: the 17 articulators, then the source channels. */
 export const CONTROL_KEYS = [
@@ -61,7 +62,7 @@ export function setBody(x: EngineExports, h: number, b: BodyMix): void {
 
 /** Only the first 17 control slots are articulators. NaN leaves a slot alone. */
 export function setArtic(x: EngineExports, h: number, pose: Partial<HumanArtic>, tipFree?: boolean): void {
-  const values = new Float64Array(x.memory.buffer, x.engine_values(h), 32).fill(NaN);
+  const values = new Float64Array(x.memory.buffer, x.engine_values(h), VALUE_SLOTS).fill(NaN);
   for (const [key, value] of Object.entries(pose)) {
     const i = KEY_INDEX[key];
     if (i < 17 && typeof value === "number") values[i] = value;
@@ -70,7 +71,7 @@ export function setArtic(x: EngineExports, h: number, pose: Partial<HumanArtic>,
 }
 
 export function setSource(x: EngineExports, h: number, source: Partial<VoiceSource>): void {
-  const values = new Float64Array(x.memory.buffer, x.engine_values(h), 32).fill(NaN);
+  const values = new Float64Array(x.memory.buffer, x.engine_values(h), VALUE_SLOTS).fill(NaN);
   for (const [key, value] of Object.entries(source)) {
     const i = SOURCE_KEYS.indexOf(key);
     if (i >= 0) values[i] = Number(value);

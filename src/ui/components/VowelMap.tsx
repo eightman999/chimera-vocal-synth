@@ -50,7 +50,7 @@ export function VowelMap() {
     beamPts(ctx, corners.map((p) => [p.x, p.y] as Pt), V.blueDim, 1, { close: true, alpha: 0.9 });
     const tele = engine.latest && sameBody(engine.latest.body, st.body) ? engine.latest : null;
     const a = tele ? VoiceModel.articFromArray(tele.t.artic) : st.artic;
-    const fm = m.transfer(a).formants;
+    const fm = m.transfer(a, tele?.pharynxWidth).formants;
     const live = fm.length >= 2 ? toXY(fm[0], fm[1], w, h) : null;
     const near = fm.length >= 2 ? nearestVowel(m, fm[0], fm[1]) : "";
     for (const v of m.vowels) {

@@ -4,12 +4,12 @@
   "samples": 34000,
   "body": {"female": 0.75, "child": 0.1, "folds": 0.95, "thickness": 1.08, "take": 13},
   "ops": [
-    {"at": 0, "op": "source", "values": {"f0": 220, "natural": 1, "pressure": 8.5, "tissue": 1, "upperMass": 1.12, "foldCoupling": 0.89, "foldDamping": 1.08, "restGap": 0.83}},
+    {"at": 0, "op": "source", "values": {"f0": 220, "natural": 1, "pressure": 8.5, "lungs": 1, "abdomen": 0.14, "larynxHeight": -0.4, "pharynxWidth": 1.25, "tissue": 1, "upperMass": 1.12, "foldCoupling": 0.89, "foldDamping": 1.08, "restGap": 0.83}},
     {"at": 0, "op": "gate", "level": 1},
-    {"at": 7121, "op": "source", "values": {"f0": 349, "pressure": 11, "restGap": 1.15, "foldAsymmetry": 0.08}},
+    {"at": 7121, "op": "source", "values": {"f0": 349, "pressure": 11, "restGap": 1.15, "foldAsymmetry": 0.08, "larynxHeight": 0.3}},
     {"at": 15997, "op": "source", "values": {"tissue": 0}},
     {"at": 19749, "op": "source", "values": {"tissue": 1, "foldDamping": 0.93, "foldAsymmetry": 0.12}},
-    {"at": 25009, "op": "source", "values": {"foldAsymmetry": 0}},
+    {"at": 25009, "op": "source", "values": {"foldAsymmetry": 0, "pharynxWidth": 0.85}},
     {"at": 28182, "op": "gate", "level": 0}
   ]
 }

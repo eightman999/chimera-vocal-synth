@@ -59,7 +59,11 @@ pub const STEP_RECORD: usize = 48;
 /// 9: thickness, tube, fossa and take in `engine_set_body`, onset and chest in the source values.
 /// 10: tissue switch and four fold controls appended to the source values.
 /// 11: foldAsymmetry at source index 29, four motion offsets after the means.
-pub const LAYOUT_VERSION: u32 = 11;
+/// 12: abdomen at source index 30 and separate chest wall telemetry.
+/// 13: larynxHeight and pharynxWidth at indices 31 and 32, with a 40-value scratch area.
+pub const LAYOUT_VERSION: u32 = 13;
+/// Capacity of the shared source and articulation scratch area, in f64 values.
+pub const VALUE_SLOTS: usize = 40;
 /// Largest `engine_render` request (frames).
 pub const MAX_RENDER: usize = 4096;
 
@@ -150,6 +154,7 @@ pub struct Handle {
     tele_labels: Vec<u8>,
     /// Optional offline microscope. Never written on the audio path.
     motion: [f64; 12],
+    breath: [f64; 4],
     /// the creature's telemetry (sized when it is chosen) and its flat block
     ctele: Option<chimera::creatures::voice::CreatureTelemetry>,
     ctele_block: Vec<f64>,
@@ -162,11 +167,12 @@ pub extern "C" fn engine_new(sample_rate: f64) -> *mut Handle {
         out: vec![0.0; MAX_RENDER],
         records: vec![0u8; MAX_SCHEDULE * GESTURE_RECORD],
         gestures: Vec::with_capacity(MAX_SCHEDULE),
-        values: vec![f64::NAN; 32],
+        values: vec![f64::NAN; VALUE_SLOTS],
         tele: VoiceTelemetry::default(),
         tele_block: Vec::with_capacity(TELE_HEADER + 1024),
         tele_labels: vec![0u8; TELE_LABELS],
         motion: [0.0; 12],
+        breath: [0.0; 4],
         ctele: None,
         ctele_block: Vec::new(),
     });
@@ -246,7 +252,7 @@ pub unsafe extern "C" fn engine_refuse(h: *mut Handle, n: usize) {
     handle!(h).engine.refuse(n);
 }
 
-/// A scratch array of 32 f64 for value-carrying calls (artic patches, source patches).
+/// A scratch array of [`VALUE_SLOTS`] f64 for value-carrying calls (artic patches, source patches).
 ///
 /// # Safety
 /// `h` must be a live handle.
@@ -314,10 +320,32 @@ pub unsafe extern "C" fn engine_tissue_motion(h: *mut Handle) -> *const f64 {
     h.motion.as_ptr()
 }
 
+/// Current lateral width of the lower pharynx as a ratio to neutral.
+///
+/// # Safety
+/// `h` must be a live handle.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn engine_pharynx_width(h: *mut Handle) -> f64 {
+    handle!(h).engine.voice().airway.pharynx_width()
+}
+
+/// Signed rib cage and abdomen excursions (fractions of vital capacity),
+/// inspiratory check and pre-mix pressure correction (cm H₂O). Zero when off.
+///
+/// # Safety
+/// `h` must be a live handle. Copy the result before another call or free.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn engine_breath_motion(h: *mut Handle) -> *const f64 {
+    let h = handle!(h);
+    h.breath = h.engine.voice().breath_motion();
+    h.breath.as_ptr()
+}
+
 /// Source values in the value area, in this order (NaN: unchanged): f0, glide, pressure,
 /// breathiness, tension, fry, roughness, vibratoDepth, vibratoRate, drift, voiced (0/1), brightness,
 /// lungs, lungSupport, vibratoPulse, natural, cheeks, falsetto, growl, strain, raw, inhale, onset, chest, tissue (0/1),
-/// upperMass, foldCoupling, foldDamping, restGap (all relative to 1), foldAsymmetry (0..0.12).
+/// upperMass, foldCoupling, foldDamping, restGap (all relative to 1), foldAsymmetry (0..0.12), abdomen (0.14..0.55),
+/// larynxHeight (−0.8..0.8 cm), pharynxWidth (0.75..1.30).
 ///
 /// # Safety
 /// `h` must be a live handle.
@@ -357,6 +385,9 @@ pub unsafe extern "C" fn engine_set_source(h: *mut Handle) {
         fold_damping: opt(v[27]),
         rest_gap: opt(v[28]),
         fold_asymmetry: opt(v[29]),
+        abdomen: opt(v[30]),
+        larynx_height: opt(v[31]),
+        pharynx_width: opt(v[32]),
     };
     h.engine.set_source(&p);
 }
@@ -663,4 +694,25 @@ pub unsafe extern "C" fn engine_creature_telemetry(h: *mut Handle) -> *const f64
 pub unsafe extern "C" fn engine_score_json(h: *mut Handle) -> u32 {
     let h = handle!(h);
     api::set_result(serde_json::to_value(h.engine.score().gestures()).map_err(|e| e.to_string()))
+}
+
+#[test]
+fn lower_tract_slots_match_named_source_patches() {
+    let h = engine_new(48000.0);
+    // A fresh buffer contains only NaNs. Each subsequent call sends a
+    // partial change, like the worklet when only one dial is being moved.
+    unsafe {
+        let mut expected = (*h).engine.voice().source;
+        assert_eq!((expected.larynx_height, expected.pharynx_width), (0.0, 1.0));
+        for (slot, key, value) in [(30, "abdomen", 0.14), (31, "larynxHeight", -0.4), (32, "pharynxWidth", 1.25)] {
+            let patch: SourcePatch = serde_json::from_value(serde_json::json!({(key): value})).unwrap();
+            patch.apply(&mut expected);
+            let values = std::slice::from_raw_parts_mut(engine_values(h), VALUE_SLOTS);
+            values.fill(f64::NAN);
+            values[slot] = value;
+            engine_set_source(h);
+            assert_eq!((*h).engine.voice().source, expected, "{key}");
+        }
+        engine_free(h);
+    }
 }

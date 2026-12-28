@@ -203,6 +203,12 @@ export interface VoiceSource {
   restGap: number;
   /** Tissue only. Opposite tension offsets 0..0.12, with reciprocal mass factors. */
   foldAsymmetry: number;
+  /** Abdominal share of static respiratory compliance, 0.14..0.55 (default 0.35). */
+  abdomen: number;
+  /** Larynx height offset in template cm, −0.8..0.8 (default 0, positive raises it). */
+  larynxHeight: number;
+  /** Relative width of the lower pharynx, 0.75..1.30 (default 1). */
+  pharynxWidth: number;
 }
 
 export interface VoiceTelemetry {

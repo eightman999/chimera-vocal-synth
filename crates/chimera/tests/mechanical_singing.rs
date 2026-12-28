@@ -193,3 +193,103 @@ fn a_sung_tap_touches_the_ridge_but_does_not_hold_it_like_a_stop() {
         assert!(stop > 30, "the stop lost its closure at {pitch}");
     }
 }
+#[test]
+fn voiced_fricatives_between_sung_vowels_keep_the_fold_cycle() {
+    // Abducting the entire edge for a voiced continuant broke up
+    // the phrase. Keep the consonant's air and the following vowel.
+    for (text, voiced) in [("あがあ", true), ("あばあ", true), ("あじあ", true), ("あしあ", false), ("あはあ", false)] {
+        let mut e = sung(text, 60.0, 0.3, 0.3);
+        e.render(&mut vec![0.0; 48 * 470]);
+        let before = e.voice().glottis.params.posterior;
+        let mut behind = before;
+        let mut untracked = 0;
+        let mut opening = 0.0_f64;
+        for _ in 0..200 {
+            e.render(&mut [0.0; 48]);
+            let g = &e.voice().glottis;
+            opening = opening.max(g.params.abduction);
+            behind = behind.max(g.params.posterior);
+            if g.tissue_state().hz == 0.0 {
+                untracked += 1;
+            }
+        }
+        assert!(opening > 0.06, "{text} did not open the glottis");
+        if voiced {
+            assert!(behind > before + 0.015, "{text} lost the back gap");
+            assert!(untracked < 15, "{text} lost {untracked} ms");
+        } else {
+            assert_eq!(behind, before, "{text} acquired a back gap");
+            if text == "あしあ" {
+                assert!(untracked > 50, "{text} lost only {untracked} ms");
+            }
+        }
+    }
+}
+
+#[test]
+fn the_singers_walls_follow_the_net_flow_at_every_block_size() {
+    use chimera::voice::human_voice::LUNG_RECOIL_REST;
+    let run = |n, abdomen, tissue, natural, lungs| {
+        let mut e = sung("あがう", 61.0, 0.12, 0.6);
+        e.set_source(&SourcePatch {
+            abdomen: Some(abdomen), tissue: Some(tissue), natural: Some(natural), lungs: Some(lungs),
+            ..SourcePatch::NONE
+        });
+        let mut audio = vec![0.0; 48000];
+        let mut rib = 0.0_f64;
+        for buf in audio.chunks_mut(n) {
+            e.render(buf);
+            let v = e.voice();
+            let motion = v.breath_motion();
+            if tissue * natural * lungs == 0.0 {
+                assert_eq!(motion, [0.0; 4]);
+            } else {
+                assert!((motion[0] + motion[1] + LUNG_RECOIL_REST - v.lung_volume()).abs() < 1e-12);
+                rib = rib.max(motion[0]);
+            }
+        }
+        assert!(audio.iter().all(|v| v.is_finite()));
+        assert!(audio.iter().any(|v| v.abs() > 0.001));
+        (audio, rib)
+    };
+    let (reference, ribs) = run(128, 0.14, 1.0, 1.0, 1.0);
+    assert!(reference == run(1777, 0.14, 1.0, 1.0, 1.0).0);
+    let (other, less) = run(191, 0.55, 1.0, 1.0, 1.0);
+    assert!(reference != other && ribs > less + 0.10);
+    for (tissue, natural, lungs) in [(0.0, 1.0, 1.0), (1.0, 0.0, 1.0), (1.0, 1.0, 0.0)] {
+        assert!(run(64, 0.14, tissue, natural, lungs) == run(555, 0.55, tissue, natural, lungs));
+    }
+}
+
+#[test]
+fn a_downward_interval_recruits_the_abdominal_side_while_air_is_leaving() {
+    let style = singer_preset("solo");
+    let syllable = lyrics_to_syllables("あ", &EnglishG2P::new()).remove(0);
+    let notes = [60.0, 67.0, 60.0].map(|midi| SungNote { midi, beats: 0.8, syl: syllable.clone() });
+    let plan = plan_song(&notes, &SongOptions {
+        bpm: 60.0, t0: 0.1, style: "solo".into(), natural: style.natural, support: style.support,
+        lungs: 1.0, ..Default::default()
+    });
+    let mut e = Engine::new(48000.0);
+    e.set_source(&SourcePatch {
+        tissue: Some(1.0), pressure: Some(8.0), lungs: Some(1.0), natural: Some(1.0),
+        lung_support: Some(0.9), ..SourcePatch::NONE
+    });
+    e.schedule(&plan.gestures, 0.0, false);
+    let (mut up, mut down, mut counter) = (0.0_f64, 0.0_f64, 0);
+    for i in 0..550 {
+        let v = e.voice().lung_volume();
+        let a = e.voice().breath_motion()[1];
+        e.render(&mut [0.0; 192]);
+        let [_, abdomen, check, ..] = e.voice().breath_motion();
+        if (180..320).contains(&i) {
+            up = up.max(check);
+        } else if (385..495).contains(&i) {
+            down = down.max(check);
+            if check > 0.1 && abdomen > a && e.voice().lung_volume() < v {
+                counter += 1;
+            }
+        }
+    }
+    assert!(up < 0.01 && down > 0.5 && counter >= 3, "{up}, {down}, opposite motions: {counter}");
+}

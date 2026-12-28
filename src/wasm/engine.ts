@@ -414,18 +414,18 @@ export function dropAirwayModel(m: AirwayModel): void {
   call("dropModel", { model: m.model });
 }
 
-export function airwayFrame(m: AirwayModel, artic: HumanArtic): HumanFrame {
-  return call("frame", { model: m.model, artic });
+export function airwayFrame(m: AirwayModel, artic: HumanArtic, pharynxWidth?: number): HumanFrame {
+  return call("frame", { model: m.model, artic, pharynxWidth });
 }
 
 /** The tract's area function (what the worklet's airway would be given) for an articulation. */
-export function airwayAreas(m: AirwayModel, artic: HumanArtic): { phAreas: number[]; orAreas: number[]; phLen: number; orLen: number } {
-  return call("apply", { model: m.model, artic });
+export function airwayAreas(m: AirwayModel, artic: HumanArtic, pharynxWidth?: number): { phAreas: number[]; orAreas: number[]; phLen: number; orLen: number } {
+  return call("apply", { model: m.model, artic, pharynxWidth });
 }
 
 /** Transfer function (dB at 360 log-spaced frequencies 60 Hz–8 kHz) and formants. */
-export function airwayTransfer(m: AirwayModel, artic: HumanArtic): { freqs: number[]; db: number[]; formants: number[] } {
-  return call("transfer", { model: m.model, artic });
+export function airwayTransfer(m: AirwayModel, artic: HumanArtic, pharynxWidth?: number): { freqs: number[]; db: number[]; formants: number[] } {
+  return call("transfer", { model: m.model, artic, pharynxWidth });
 }
 
 // ------------------------------------------------------------------ creatures

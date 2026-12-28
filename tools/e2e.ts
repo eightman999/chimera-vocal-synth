@@ -345,7 +345,7 @@ async function run(viewport: { width: number; height: number }, tag: string) {
 // A local file exercises the real decoder and fitting worker. This simple
 // harmonic test signal has no recording or pre-computed voice parameters.
 {
-  const page = await browser.newPage({ viewport: { width: 375, height: 812 } });
+  const page = await browser.newPage({ viewport: { width: 375, height: 812 }, deviceScaleFactor: 2 });
   page.on("pageerror", (e) => errors.push(`[fit] pageerror: ${e.message}`));
   await page.goto(url, { waitUntil: "networkidle" });
   const mode = (name: string) => page.getByRole("radio", { name, exact: true }).click();
@@ -426,13 +426,52 @@ async function run(viewport: { width: number; height: number }, tag: string) {
   if (await tissue.getAttribute("aria-pressed") !== "true") await tissue.click();
   await press("Mechanics");
   if (await voice.locator(".enc-row input[type=range]").count() !== 4) errors.push("[folds] missing material control");
+  // The two-column phone layout once put this drawing in a zero-width
+  // implicit column. Both dials must stay above the live section view.
+  await press("Shape");
+  const shape = voice.locator(".enc-row input[type=range]");
+  await shape.nth(0).press("Home");
+  await shape.nth(1).press("End");
+  const visible = await voice.locator("canvas.tract-scope").evaluate((el) => {
+    const chart = el.getBoundingClientRect();
+    const dials = el.parentElement!.querySelectorAll(".encoder");
+    return dials.length === 2 && chart.width >= 100 && chart.height >= 70
+      && Array.from(dials).every((d) => d.getBoundingClientRect().bottom <= chart.top);
+  });
+  if (!visible) errors.push("[shape] the phone tract diagram must fit below both controls");
+  // A CSS-sized clear after resetTransform leaves the far side of a
+  // high-density canvas untouched. Plant a pixel and wait for a redraw.
+  const checkClear = async (name: string) => {
+    const cleared = await voice.locator(".enc-row canvas").evaluate(async (canvas: HTMLCanvasElement) => {
+      const frame = () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+      await frame();
+      await frame();
+      const ctx = canvas.getContext("2d")!;
+      const x = canvas.width - 2, y = canvas.height - 2;
+      ctx.save();
+      ctx.resetTransform();
+      ctx.fillStyle = "#fd0266";
+      ctx.fillRect(x, y, 1, 1);
+      ctx.restore();
+      await frame();
+      await frame();
+      return canvas.width >= canvas.getBoundingClientRect().width * 1.9
+        && ctx.getImageData(x, y, 1, 1).data[3] === 0;
+    });
+    if (!cleared) errors.push(`[scope] ${name} left stale pixels on a high-density screen`);
+  };
+  await checkClear("Shape");
+  await press("Ribs");
+  await checkClear("Ribs");
   await press("Balance");
+  await checkClear("Balance");
   const offset = voice.locator(".enc-row input[type=range]");
   await offset.press("Home");
   await offset.press("ArrowRight");
   await press("Fit");
   const asym = JSON.parse(await saveVoice("asymmetric")).source;
   if (asym.tissue !== 1 || asym.foldAsymmetry !== 0.01) errors.push("[folds] lost asymmetry");
+  if (asym.larynxHeight !== -0.8 || asym.pharynxWidth !== 1.3) errors.push("[shape] lost larynx height or pharynx width");
   await press("Close");
   await tissue.click();
   if (await voice.getByRole("button", { name: "Balance", exact: true }).count()) errors.push("[folds] controls still visible");

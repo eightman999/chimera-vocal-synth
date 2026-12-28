@@ -88,7 +88,7 @@ export function SpectrumView(props: { ring?: boolean }) {
 
     // the transfer function of the tract, with its formants
     const a = tele ? VoiceModel.articFromArray(tele.t.artic) : st.artic;
-    const tf = m.transfer(a);
+    const tf = m.transfer(a, tele?.pharynxWidth);
     let mx = -Infinity;
     for (const d of tf.db) mx = Math.max(mx, d);
     const env: Pt[] = [];

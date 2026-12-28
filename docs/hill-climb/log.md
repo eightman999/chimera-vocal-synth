@@ -3821,3 +3821,36 @@ gave 465 kana edits in the isolated vocals and 796 in the original mix,
 compared with 463 and 806 in the first mechanical take. Those sessions
 include changes in posture and articulation. They cannot isolate the
 effect of tension. No official batch or listener score was obtained.
+
+### Moving walls, respiratory support and the lower throat, unscored
+
+The jet carried air across the glottis while a moving fold did work with
+no corresponding boundary flow. The mechanical source now returns that
+flow at the adjacent ports. A local power test checks the sign and the
+factor of two. The effective projected area decreases on stretch, on
+both sides of the exchange. In a 60-case comparison against recorded
+vowels, the mean absolute error in the 4–8 kHz periodic component fell
+from 5.46 to 4.59 dB. Error in the 2–4 kHz to low-band ratio grew by
+0.23 dB, primarily on /o/. The [model notes](../tissue.md) separate the
+work balance from the assumptions about stretch and contact.
+
+At fixed pitch, changing the length and cross-section of the lower
+throat changes the harmonics that escape the lips. We tried eight
+additional shapes after fitting /a i u/ from 16 VocalSet singers.
+The RMS spectral envelope distance, averaged per singer after removing
+level, fell from 8.119 to 8.027 dB on 32 held-out /e o/ vowels and
+from 8.149 to 8.073 dB on 46 /a i u/ vowels at other pitches. Fourteen
+singers improved on the first comparison and ten on the second.
+Eleven chose the same corner of the search. This small exploratory
+result can reflect a shared bias. It does not establish singer identity.
+Shape fitting is optional. The default fit preserves both settings.
+
+Connected Japanese singing releases the voicing constraint differently
+for oral and glottal frication. Relative to the preceding mechanical
+build, lyric-blind kana edits fell from 222 to 173 in 168 short trials
+(852 kana), but rose from 45 to 49 on 64 additional /he ho/ trials.
+In four local sessions (229 phrases), edits rose from 465 to 478 on the
+isolated voices and from 796 to 840 with the original backing. Reducing
+the backing by 4 dB gave 710 edits. The sessions include changes in
+respiratory support, posture and tone. These results describe recognition
+by one system. There is no listener verdict or official judge score.
