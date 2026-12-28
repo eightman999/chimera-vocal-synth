@@ -242,6 +242,21 @@ It stores the last 74 ms of motor activity at 32 equally spaced points. The
 delay and strength are modeling choices. The fold forces have no clocked
 vibrato input. The singer can still ask for a deliberate vibrato.
 
+**Vib pulse** moves the air supply in time with that vibrato. The
+pressure actually delivered to the airway still includes the swing,
+as does effort. For a scored Tissue note, the motor estimate of extra
+stretch divides out just this deliberate pressure ratio. Otherwise
+the same oscillation would act once through the air and again as a
+pitch command, particularly on low notes. Breath support, the gate
+and the smaller variations of effort remain in the estimate. Pressure
+can still pull the folds away from the requested period.
+
+[High-speed tracking during vibrato](https://doi.org/10.1121/10.0041893)
+found upward movement with rising fundamental frequency in sustained
+/iː/ among ten classical singers. The tracking gave relative motion.
+It provides no fixed distance to add to every singer's vocal tract.
+The pressure alignment on this dial is a performance choice.
+
 Above a requested 9 cm H₂O the singer opens lips and jaw further on
 open vowels, making more room in the pharynx and lowering the larynx.
 [Loudness and articulation in sung /a/](https://journals.plos.org/plosone/article?id=10.1371/journal.pone.0153792)

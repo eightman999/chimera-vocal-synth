@@ -1205,7 +1205,8 @@ impl HumanVoice {
         let lungs = if self.source.strain > 0.0 || self.source.raw > 0.0 { Some(lungs.unwrap_or(1.0) * self.living(gate_goal, dt)) } else { self.at_ease(lungs) };
         // the vibrato's pulse: the breath swings with the pitch (in phase), so the effort does too
         let swing = self.glottis.vibrato_swing();
-        let lungs = if swing != 0.0 { Some(lungs.unwrap_or(1.0) * (1.0 + VIB_LUNG * self.glottis.params.vibrato_pulse * swing)) } else { lungs };
+        let pulse = if swing != 0.0 { 1.0 + VIB_LUNG * self.glottis.params.vibrato_pulse * swing } else { 1.0 };
+        let lungs = if swing != 0.0 { Some(lungs.unwrap_or(1.0) * pulse) } else { lungs };
         let lungs = if nat > 0.0 {
             let bd = clamp(self.breath_drift.step(), -2.0, 2.0);
             self.breath_wander += (bd - self.breath_wander) * (1.0 - exp(-dt / NAT_BREATH_TAU));
@@ -1300,7 +1301,12 @@ impl HumanVoice {
         // For the mechanical folds this is the motor target: otherwise
         // tension feedback erases the pitch contour of the breath.
         if nat > 0.0 && self.source.pressure > 0.0 && self.score_f0.is_some() {
-            let change = self.p_lung / CM_H2O - self.source.pressure;
+            // The singer already commanded this oscillation in tension.
+            // The full pressure wave acts on the tissue through the airway.
+            // Counting its deliberate swing again as a new motor target
+            // makes a scored bass note wobble more than the same live pitch.
+            let pressure = if self.source.tissue >= 0.5 && pulse != 1.0 { self.p_lung / pulse } else { self.p_lung };
+            let change = pressure / CM_H2O - self.source.pressure;
             let bound = 0.018 * self.glottis.params.f0;
             let lift = clamp(2.0 * change, -bound, bound);
             let prepared = posture.prepare(&self.score, &mut self.prepared_breath, self.source.pressure, bound);

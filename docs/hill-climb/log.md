@@ -3854,3 +3854,24 @@ isolated voices and from 796 to 840 with the original backing. Reducing
 the backing by 4 dB gave 710 edits. The sessions include changes in
 respiratory support, posture and tone. These results describe recognition
 by one system. There is no listener verdict or official judge score.
+
+### Pressure and vibrato on a held note, unscored
+
+On a scored note with Tissue and Natural, the pressure compensation
+was turning a deliberate breath oscillation into another pitch command.
+A low /a/ at 110 Hz, 16 cm H₂O and 5.5 Hz vibrato exposed the problem.
+With Vib pulse at full depth, the command moved an extra 1.478 Hz.
+Only the estimate used by the motor now removes that multiplier.
+[The pressure wave still reaches the folds](../tissue.md).
+
+We measured pitch from the output of held /a i o/ vowels at 98–587 Hz.
+Each of 36 pairs kept the same pitch, with or without an explicit pitch
+gesture. A sinusoid fitted over 0.35–1.53 s gave a median absolute
+difference in vibrato half-depth of 3.730 cents before and 0.254 after.
+The largest difference fell from 19.228 to 1.175 cents. On the scored
+notes, median absolute error against the selected depth fell from 4.694
+to 3.128 cents. The median offset of the centre pitch rose slightly,
+from 1.722 to 1.727 cents. This comparison measures control of depth.
+It does not measure naturalness. Applying the same change to the pulse
+source raised its median depth error from 2.896 to 3.940 cents, so it
+keeps its original response. No TSP, CSD or listener verdict.

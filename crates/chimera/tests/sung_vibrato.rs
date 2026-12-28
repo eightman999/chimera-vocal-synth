@@ -520,3 +520,45 @@ fn the_pulse_leaves_no_denormals_and_does_not_allocate() {
     }
     assert_eq!(e.denormal_states(), 0);
 }
+
+#[test]
+fn a_scored_bass_note_feels_the_vibrato_pulse_only_through_the_air() {
+    // At 110 Hz and 16 cm H2O, turning the pulse into another pitch
+    // command used to add about 18 cents to the intended vibrato.
+    let bass = |pulse| {
+        let mut v = HumanVoice::new(FS, BODY_MALE, 2);
+        v.set_articulation(&chimera::phonetics::planner::vowel_artic("a", BodyMix::MALE).unwrap(), None);
+        v.set_source(&SourcePatch {
+            f0: Some(110.0),
+            pressure: Some(16.0),
+            natural: Some(1.0),
+            tissue: Some(1.0),
+            vibrato_pulse: Some(pulse),
+            vibrato_rate: Some(5.5),
+            drift: Some(0.0),
+            roughness: Some(0.0),
+            ..SourcePatch::NONE
+        });
+        v.set_gate(1.0);
+        let targets = Targets::default().with(ControlKey::VIBRATO, 40.0).with(ControlKey::F0, 110.0);
+        v.schedule(&[Gesture::new(0.0, 1.56, 0.0, 0.02, 4.0, targets)]);
+        v
+    };
+    let (mut plain, mut pulsed) = (bass(0.0), bass(1.0));
+    let (mut a, mut b) = (VoiceTelemetry::default(), VoiceTelemetry::default());
+    let (mut air, mut motor, mut observed) = (0.0_f64, 0.0_f64, 0.0_f64);
+    for i in 0..(1.5 * FS) as usize / HOP {
+        plain.render(&mut [0.0; HOP]);
+        pulsed.render(&mut [0.0; HOP]);
+        if i * HOP >= (0.35 * FS) as usize {
+            plain.telemetry(&mut a);
+            pulsed.telemetry(&mut b);
+            assert!((96.0..124.0).contains(&a.f0) && (96.0..124.0).contains(&b.f0));
+            air = air.max((a.p_lung - b.p_lung).abs());
+            observed = observed.max((a.f0 - b.f0).abs());
+            motor = motor.max((plain.glottis.params.f0 - pulsed.glottis.params.f0).abs());
+        }
+    }
+    assert!(air > 0.4 && observed > 0.1, "pressure {air} cm H2O, observed {observed} Hz");
+    assert!(motor < 1e-9, "the pressure pulse leaked {motor} Hz into the motor target");
+}
