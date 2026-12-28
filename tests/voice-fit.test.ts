@@ -3,7 +3,7 @@ import { measureVowel } from "../src/song/vowelMeasure.ts";
 import { initEngine, wasmModule } from "./harness.ts";
 import { fitVowels, harmonicLevels, placementSteps, UnclearVowel, voiceDials } from "../src/song/fitVowels.ts";
 import { vowelProbe, PROBE_RATE } from "../src/song/vowelProbe.ts";
-import { fitFiles, type FitRetry, type VoiceBasis, type VowelClip } from "../src/song/voiceFit.ts";
+import { checkFitClips, fitFiles, type FitRetry, type VoiceBasis, type VowelClip } from "../src/song/voiceFit.ts";
 
 await initEngine();
 const { DEFAULT_SOURCE, NEUTRAL, restTip, singerPreset, VOICE_TYPES } = await import("../src/wasm/engine.ts");
@@ -30,6 +30,18 @@ test("a bad clip identifies the vowel, and duplicate labels are not extra eviden
   expect(() => run([])).toThrow();
   expect(() => run([clip, clip])).toThrow("one clip per vowel");
   expect(() => run([clip])).toThrow(UnclearVowel);
+});
+
+test("only the same decoded recording at the same rate conflicts across vowel labels", () => {
+  const a: VowelClip = { vowel: "a", pcm: new Float32Array([0.1, 0.2, 0.3]), rate: 48000 };
+  const i: VowelClip = { vowel: "i", pcm: a.pcm.slice(), rate: a.rate };
+  const u: VowelClip = { vowel: "u", pcm: i.pcm.slice(1), rate: i.rate };
+  expect(() => checkFitClips([a, u, i])).toThrow("I: same recording as A");
+  expect(() => fitVowels({ module: wasmModule, basis: { ...basis, kana: true }, clips: [a, i] }, () => {}))
+    .toThrow("い: same recording as あ");
+  checkFitClips([a, u, { ...i, rate: 44100 }]);
+  i.pcm[2] += 0.00001;
+  checkFitClips([a, u, i]);
 });
 
 test("placement and tissue refinements are exclusive before decoding or starting a worker", async () => {

@@ -3,7 +3,7 @@
 import { FFT, hann } from "../../tools/lib/fft.ts";
 import { measureVowel } from "./vowelMeasure.ts";
 import { PROBE_RATE, vowelProbe } from "./vowelProbe.ts";
-import { checkFitOptions } from "./voiceFit.ts";
+import { checkFitClips, checkFitOptions } from "./voiceFit.ts";
 import type { FitRequest, FitRetry, VoiceBasis, VoiceDials, VoiceFit, Vowel, VowelClip } from "./voiceFit.ts";
 
 /** Energy in each harmonic's neighbourhood, averaged over four windows.
@@ -109,9 +109,7 @@ export function placementSteps({ larynxHeight = 0, pharynxWidth = 1 }: VoiceBasi
 
 export function fitVowels({ module, clips, basis, fitTissue, fitPlacement }: FitRequest, progress: (f: number) => void, retry?: FitRetry): VoiceFit {
   checkFitOptions(fitTissue, fitPlacement);
-  if (!clips.length || clips.length > 5 || new Set(clips.map((c) => c.vowel)).size !== clips.length) {
-    throw new Error("Choose one clip per vowel");
-  }
+  checkFitClips(clips, basis.kana);
   const refs = clips.map(reference);
   // Try again can change just the refinement. Compare the entire starting
   // voice and exact inputs to the loss, in order. The same pitch alone says

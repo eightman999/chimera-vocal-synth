@@ -10,6 +10,26 @@ export interface VowelClip {
   rate: number;
 }
 
+/** A renamed recording of A cannot also be evidence for I. Compare only
+ * the samples used for fitting, never names, estimated pitches or levels. */
+export function checkFitClips(clips: readonly VowelClip[], kana = false): void {
+  if (!clips.length) throw new Error("Choose at least one vowel.");
+  if (clips.length > 5 || new Set(clips.map((c) => c.vowel)).size !== clips.length) {
+    throw new Error("Choose one clip per vowel");
+  }
+  const label = (v: Vowel) => kana ? kanaVowels[v] : v.toUpperCase();
+  for (let i = 1; i < clips.length; i++) {
+    const { vowel, pcm, rate } = clips[i];
+    for (let j = 0; j < i; j++) {
+      const other = clips[j];
+      if (rate !== other.rate || pcm.length !== other.pcm.length) continue;
+      if (pcm.every((x, k) => x === other.pcm[k])) {
+        throw new Error(`${label(vowel)}: same recording as ${label(other.vowel)}. Choose a different take.`);
+      }
+    }
+  }
+}
+
 /** Hold everything else, including range, style and take, fixed. */
 export interface VoiceBasis {
   body: BodyMix;
@@ -143,7 +163,7 @@ export async function fitFiles(module: WebAssembly.Module, createWorker: () => W
     clips.push(await decode(context, vowel, file, signal));
     signal.throwIfAborted();
   }
-  if (!clips.length) throw new Error("Choose at least one vowel.");
+  checkFitClips(clips, basis.kana);
   const worker = createWorker();
   let cancel: () => void;
   try {
