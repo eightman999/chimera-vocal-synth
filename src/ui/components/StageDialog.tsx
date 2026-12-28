@@ -1,10 +1,12 @@
-import { useEffect, useRef, useState, type PointerEvent, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type PointerEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { engine } from "../../audio/AudioEngine.ts";
 import { STAGE_LIMITS, type Stage } from "../../wasm/stage.ts";
 import { useSing } from "../singing.ts";
 import { BODY_DIALS, MAP_SIZE, MIC_DIALS, PER_METRE, micAt, stageReset } from "../stage.ts";
 import { useStore } from "../store.ts";
+import { REFERENCES, throatPose, type Throat } from "../throat.ts";
+import { useModel } from "../useModel.ts";
 import { Chip } from "./Screen.tsx";
 import "./StageDialog.css";
 
@@ -112,7 +114,7 @@ function Microphone() {
 const READINGS = [
   ["Balance forward", 1000, "mm"], ["Rib expansion", 1000, "mm"],
   ["Diaphragm front", 1000, "mm"], ["Diaphragm back", 1000, "mm"],
-  ["Abdominal organs", 1000, "mm"], ["Larynx", 10, "mm"],
+  ["Abdominal organs", 1000, "mm"], ["Larynx shift", 10, "mm"],
   ["Pressure change", 1, "cmH₂O"], ["Big toe force", 1, "N"],
 ] as const;
 
@@ -147,7 +149,8 @@ function Posture() {
   const lungs = useSing(s => s.lungs > 0);
   const coupled = useStore(s => s.stage.motion > 0);
   const mic = useStore(s => s.stage.mic);
-  const active = tissue && natural && lungs && coupled;
+  const pressure = useStore(s => s.source.pressure > 0);
+  const active = tissue && natural && lungs && coupled && pressure;
   return (
     <>
       <div className="stage-row">
@@ -166,6 +169,7 @@ function Posture() {
             {!tissue && <p>Turn Tissue on above.</p>}
             {!natural && <p>In Voice → Style, raise Natural above zero.</p>}
             {!lungs && <p>In Voice → Singer, raise Lungs above zero.</p>}
+            {!pressure && <p>Raise lung pressure above zero.</p>}
             {!coupled && <p>Raise Coupling above zero.</p>}
           </div>
         )}
@@ -174,10 +178,60 @@ function Posture() {
   );
 }
 
+function changeThroat({ larynxHeight, pharynxWidth }: Throat) {
+  // One edit can change both dials, never restore unrelated mechanics.
+  useSing.setState(s => ({ mechanics: { ...s.mechanics, larynxHeight, pharynxWidth } }));
+}
+
+function ThroatComparison() {
+  const model = useModel().current;
+  const poses = useMemo(() => REFERENCES.map(ref => model && throatPose(model, ref)), [model]);
+  const { larynxHeight, pharynxWidth } = useSing(s => s.mechanics);
+  const selected = (pose: Throat) =>
+    Math.abs(pose.larynxHeight - larynxHeight) < 1e-6 && Math.abs(pose.pharynxWidth - pharynxWidth) < 1e-6;
+  const signed = (x: number) => (x > 0 ? "+" : "") + x.toFixed(1);
+  return (
+    <>
+      <h3 className="screen-title">Voice shape</h3>
+      <p>Play a song and switch positions. This edits the two dials in Person → Shape.
+        Use Undo before closing Stage to get your previous shape back.</p>
+      <div className="stage-columns">
+        {REFERENCES.map(({ name, group }, i) => {
+          const pose = poses[i];
+          return (
+            <div key={name} className="stage-meter">
+              <div className="stage-row">
+                <Chip disabled={!pose} on={!!pose && selected(pose.shape)}
+                  onClick={() => pose && changeThroat(pose.shape)}>{name}</Chip>
+                <span>{group}</span>
+              </div>
+              {pose ? <dl>
+                <div><dt>Larynx</dt><dd>{signed(pose.mm)} mm</dd></div>
+                <div><dt>Throat area</dt><dd>{signed(100 * (pose.ratio - 1))}%</dd></div>
+              </dl> : <p>Section unavailable for this build.</p>}
+            </div>
+          );
+        })}
+      </div>
+      <div className="stage-row">
+        <Chip on={selected({ larynxHeight: 0, pharynxWidth: 1 })}
+          onClick={() => changeThroat({ larynxHeight: 0, pharynxWidth: 1 })}>Neutral</Chip>
+        <span>Shape dials {signed(larynxHeight * 10)} mm · {(100 * pharynxWidth).toFixed(1)}%</span>
+      </div>
+      <p>Estimates for this build over five steady vowels, relative to neutral.
+        The area is about 1 cm above the larynx in a reference adult. The width dial adjusts only one dimension.</p>
+      <p>Based on MRI of 13 men in classical singing training (Mainka et al., 2015).
+        Each note and posture can move the larynx further.</p>
+    </>
+  );
+}
+
 /** Share the Song transport, including its recording lockout and cancellation rules. */
 export default function StageDialog({ close, children }: { close: () => void; children: ReactNode }) {
   const dialog = useRef<HTMLDialogElement>(null);
-  const [body, setBody] = useState(false);
+  const [tab, select] = useState<"mic" | "posture" | "throat">("mic");
+  const initialShape = useRef(useSing.getState().mechanics);
+  const body = tab === "posture";
   const setStage = useStore(s => s.setStage);
   const error = useStore(s => s.startError);
   useEffect(() => { dialog.current?.showModal(); }, []);
@@ -190,12 +244,16 @@ export default function StageDialog({ close, children }: { close: () => void; ch
       </div>
       {error && <p role="alert">Audio could not start. {error}</p>}
       <div className="stage-row stage-tabs">
-        <Chip on={!body} onClick={() => setBody(false)}>Mic</Chip>
-        <Chip on={body} onClick={() => setBody(true)}>Posture</Chip>
-        <Chip toggle={false} title={body ? "Reset posture" : "Reset mic placement and turn it off"}
-          onClick={() => setStage(stageReset(body))}>Reset</Chip>
+        <Chip on={tab === "mic"} onClick={() => select("mic")}>Mic</Chip>
+        <Chip on={body} onClick={() => select("posture")}>Posture</Chip>
+        <Chip on={tab === "throat"} onClick={() => select("throat")}>Throat</Chip>
+        {tab === "throat"
+          ? <Chip toggle={false} title="Restore the voice shape from when Stage opened"
+              onClick={() => changeThroat(initialShape.current)}>Undo</Chip>
+          : <Chip toggle={false} title={body ? "Reset posture" : "Reset mic placement and turn it off"}
+              onClick={() => setStage(stageReset(body))}>Reset</Chip>}
       </div>
-      {body ? <Posture /> : <Microphone />}
+      {tab === "throat" ? <ThroatComparison /> : body ? <Posture /> : <Microphone />}
     </dialog>,
     document.body,
   );
