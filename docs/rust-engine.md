@@ -58,7 +58,10 @@ port can be reviewed file against file. `chimera::engine::Engine` is the old pro
   `GestureScore::CAPACITY` (16 384) gestures. A gesture added past that is dropped and counted
   (the TS score had no bound). One `schedule` takes `MAX_SCHEDULE` (4 000) gestures at most,
   what the plugin can afford a note on its audio thread, and no more than the score's room; the
-  rest is counted as dropped at once, without being shifted. The wasm record area holds as many,
+  rest is counted as dropped at once, without being shifted. Each accepted record is decoded
+  and shifted directly into the score. A synchronous body change reuses the score's storage
+  and resets its contents, end time and drop counter. A voice prepared off the audio thread
+  owns a separate score for swapping into the plugin. The wasm record area holds as many,
   so the worklet sends a longer plan in pieces, the first with its message and then one a render
   quantum, all on the first piece's offset (a piece is minutes of speech, so they're in long
   before they play), and stops at the room (`engine_score_room`, `engine_refuse`). Whatever

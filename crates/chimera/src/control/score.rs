@@ -349,6 +349,22 @@ impl GestureScore {
         GestureScore { gestures: Vec::with_capacity(Self::CAPACITY), spans: Vec::with_capacity(Self::CAPACITY.div_ceil(GROUP)), end: 0.0, dropped: 0 }
     }
 
+    /// Move the reserved storage out of a voice about to be discarded.
+    /// Its replacement starts with a fresh score, including the drop count.
+    pub(crate) fn take_storage(&mut self) -> Self {
+        self.clear();
+        self.dropped = 0;
+        // Cloning a short score need not preserve spare capacity.
+        self.gestures.reserve(Self::CAPACITY);
+        self.spans.reserve(Self::CAPACITY.div_ceil(GROUP));
+        Self {
+            gestures: core::mem::take(&mut self.gestures),
+            spans: core::mem::take(&mut self.spans),
+            end: 0.0,
+            dropped: 0,
+        }
+    }
+
     pub fn add(&mut self, g: Gesture) {
         if self.gestures.len() >= Self::CAPACITY {
             self.dropped += 1;

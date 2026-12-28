@@ -39,6 +39,37 @@ fn write_step(rec: &mut [u8], id: &str) {
 }
 
 #[test]
+fn after_a_body_change_the_whole_score_still_fits_without_allocating() {
+    use chimera::control::score::{ControlKey, Gesture, GestureScore, Targets};
+    use chimera::engine::MAX_SCHEDULE;
+
+    let h = engine_new(48000.0);
+    let g = Gesture::new(0.1, 0.2, 0.02, 0.04, 1.0, Targets::default().with(ControlKey::BREATH, 0.5)).label("breath");
+    unsafe {
+        let records = std::slice::from_raw_parts_mut(engine_records(h), MAX_SCHEDULE * GESTURE_RECORD);
+        for slot in records.chunks_exact_mut(GESTURE_RECORD) {
+            write_gesture(&g, slot);
+        }
+        for (female, child) in [(1.0, 0.0), (0.0, 1.0), (0.5, 0.25)] {
+            let x = f64::NAN;
+            engine_set_body(h, female, child, x, x, x, x, x, x, x, x, x, x);
+            let before = allocs();
+            let mut room = GestureScore::CAPACITY;
+            while room > 0 {
+                assert_eq!(engine_score_room(h), room);
+                engine_schedule(h, MAX_SCHEDULE, 0.03, 0);
+                room = room.saturating_sub(MAX_SCHEDULE);
+            }
+            assert_eq!(engine_score_room(h), 0);
+            engine_schedule(h, usize::MAX, 0.03, 1);
+            assert_eq!(engine_score_room(h), GestureScore::CAPACITY - MAX_SCHEDULE);
+            assert_eq!(allocs(), before);
+        }
+        engine_free(h);
+    }
+}
+
+#[test]
 fn the_audio_thread_abi_does_not_allocate() {
     let h = engine_new(48000.0);
     // planned off the audio thread

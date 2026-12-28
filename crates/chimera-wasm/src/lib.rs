@@ -144,7 +144,6 @@ pub struct Handle {
     out: Vec<f32>,
     /// MAX_SCHEDULE gesture records written by JS before `engine_schedule`
     records: Vec<u8>,
-    gestures: Vec<Gesture>,
     /// N_ARTIC values (NaN: absent) for `engine_set_artic`; also source values for `engine_set_source`
     values: Vec<f64>,
     tele: VoiceTelemetry,
@@ -166,7 +165,6 @@ pub extern "C" fn engine_new(sample_rate: f64) -> *mut Handle {
         engine: Engine::new(sample_rate),
         out: vec![0.0; MAX_RENDER],
         records: vec![0u8; MAX_SCHEDULE * GESTURE_RECORD],
-        gestures: Vec::with_capacity(MAX_SCHEDULE),
         values: vec![f64::NAN; VALUE_SLOTS],
         tele: VoiceTelemetry::default(),
         tele_block: Vec::with_capacity(TELE_HEADER + 1024),
@@ -226,11 +224,8 @@ pub unsafe extern "C" fn engine_records(h: *mut Handle) -> *mut u8 {
 pub unsafe extern "C" fn engine_schedule(h: *mut Handle, count: usize, lead: f64, replace: u32) -> f64 {
     let h = handle!(h);
     let count = count.min(MAX_SCHEDULE);
-    h.gestures.clear();
-    for i in 0..count {
-        h.gestures.push(read_gesture(&h.records[i * GESTURE_RECORD..(i + 1) * GESTURE_RECORD]));
-    }
-    h.engine.schedule(&h.gestures, lead, replace != 0)
+    let records = h.records[..count * GESTURE_RECORD].chunks_exact(GESTURE_RECORD);
+    h.engine.schedule_iter(records.map(read_gesture), lead, replace != 0)
 }
 
 /// Gestures the score has room for. JavaScript sends a long plan in pieces and stops here: past

@@ -648,6 +648,10 @@ pub fn oversample_for(fs_out: f64) -> usize {
 impl HumanVoice {
     /// A voice rendering at `fs_out`, simulating at `fs_out · oversample`.
     pub fn new(fs_out: f64, body: HumanBody, oversample: usize) -> Self {
+        Self::with_score(fs_out, body, oversample, GestureScore::new())
+    }
+
+    pub(crate) fn with_score(fs_out: f64, body: HumanBody, oversample: usize, score: GestureScore) -> Self {
         let m = oversample;
         let fs = fs_out * m as f64;
         let airway = HumanAirway::new(fs, body);
@@ -693,7 +697,7 @@ impl HumanVoice {
             out_acc: 0.0,
             out_count: 0,
             sub: 0,
-            score: GestureScore::new(),
+            score,
             clock: 0.0,
             blend: [Blended::default(); N_CONTROL],
             base_abduction: 0.0,

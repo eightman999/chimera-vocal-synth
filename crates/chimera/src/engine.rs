@@ -19,7 +19,7 @@ use crate::voice::human_voice::{HumanVoice, SourcePatch, VoiceTelemetry, oversam
 
 /// Samples per sub-block: the browser's render quantum, kept for every host.
 pub const SUB_BLOCK: usize = 128;
-/// Gestures taken from one schedule command (as the TypeScript worklet did), the scratch's size.
+/// Gestures taken from one schedule command (as the TypeScript worklet did).
 /// Also the wasm record area's size: the worklet sends a longer plan in pieces of this many.
 pub const MAX_SCHEDULE: usize = 4000;
 
@@ -60,6 +60,7 @@ pub struct Engine {
     from: f32,
     ramp_len: usize,
     ramp_left: usize,
+    /// One beatbox hit. Scheduled gestures go straight into the score.
     scratch: Vec<Gesture>,
     beat: BeatPlayer,
     /// a creature playing instead of the human voice (whose clock then stands still)
@@ -70,11 +71,11 @@ impl Engine {
     pub fn new(sample_rate: f64) -> Engine {
         crate::init();
         let body = BodyMix::MALE;
-        Engine { sample_rate, body, voice: Self::make_voice(sample_rate, body), gate_level: 0.0, pos: 0, last: 0.0, from: 0.0, ramp_len: 0, ramp_left: 0, scratch: Vec::with_capacity(MAX_SCHEDULE), beat: BeatPlayer::new(), creature: None }
+        Engine { sample_rate, body, voice: Self::make_voice(sample_rate, body, GestureScore::new()), gate_level: 0.0, pos: 0, last: 0.0, from: 0.0, ramp_len: 0, ramp_left: 0, scratch: Vec::with_capacity(MAX_SOUND_GESTURES), beat: BeatPlayer::new(), creature: None }
     }
 
-    fn make_voice(fs: f64, body: BodyMix) -> HumanVoice {
-        let mut v = HumanVoice::new(fs, body.body(), oversample_for(fs));
+    fn make_voice(fs: f64, body: BodyMix, score: GestureScore) -> HumanVoice {
+        let mut v = HumanVoice::with_score(fs, body.body(), oversample_for(fs), score);
         v.set_source(&SourcePatch::f0(default_f0(body)));
         v
     }
@@ -95,7 +96,9 @@ impl Engine {
     /// new body's default), posture, breath. Allocates (a new airway network).
     pub fn set_body(&mut self, body: impl Into<BodyMix>) -> VoiceInfo {
         let body: BodyMix = body.into();
-        let mut next = Self::make_voice(self.sample_rate, body.clamped());
+        // A synchronous switch discards the old voice. Reuse its large
+        // score allocation here only. Prepared voices own separate scores.
+        let mut next = Self::make_voice(self.sample_rate, body.clamped(), self.voice.score.take_storage());
         self.install_voice(&mut next, body)
     }
 
@@ -104,7 +107,7 @@ impl Engine {
     /// some of its buffers.
     pub fn prepare_voice(sample_rate: f64, body: impl Into<BodyMix>) -> Box<HumanVoice> {
         let body: BodyMix = body.into();
-        let mut voice = Box::new(Self::make_voice(sample_rate, body.clamped()));
+        let mut voice = Box::new(Self::make_voice(sample_rate, body.clamped(), GestureScore::new()));
         voice.render(&mut [0.0; SUB_BLOCK]);
         voice
     }
@@ -231,6 +234,12 @@ impl Engine {
     /// call takes `MAX_SCHEDULE` gestures at most, and no more than the score has room for; the
     /// rest is counted as dropped.
     pub fn schedule(&mut self, gestures: &[Gesture], lead: f64, replace: bool) -> f64 {
+        self.schedule_iter(gestures.iter().copied(), lead, replace)
+    }
+
+    /// As [`Self::schedule`], decoding only the prefix that will fit. The
+    /// worklet can feed the score directly from its fixed record area.
+    pub fn schedule_iter(&mut self, gestures: impl ExactSizeIterator<Item = Gesture>, lead: f64, replace: bool) -> f64 {
         let off = self.voice.clock + lead;
         if replace {
             self.voice.cancel_score();
@@ -238,16 +247,14 @@ impl Engine {
         // the plugin calls this from its audio callback, for a note's Speak line and for a pad, so
         // one call stays a schedule's worth (a score's worth a call, four notes on one sample, took
         // it past a 32-sample buffer). The rest is counted at once, unshifted
-        let n = gestures.len().min(MAX_SCHEDULE).min(self.voice.score.room());
-        self.scratch.clear();
-        for g in &gestures[..n] {
-            let mut g = *g;
+        let len = gestures.len();
+        let n = len.min(MAX_SCHEDULE).min(self.voice.score.room());
+        for mut g in gestures.take(n) {
             g.t0 += off;
             g.t1 += off;
-            self.scratch.push(g);
+            self.voice.score.add(g);
         }
-        self.voice.schedule(&self.scratch);
-        self.voice.score.refuse(gestures.len() - n);
+        self.voice.score.refuse(len - n);
         off
     }
 
@@ -429,6 +436,23 @@ mod tests {
     use super::*;
     use crate::control::score::{ControlKey, Targets};
 
+    #[test]
+    fn a_body_change_keeps_the_score_storage_but_none_of_the_notes() {
+        let mut e = Engine::new(48000.0);
+        let pulse = Gesture::new(0.1, 0.8, 0.02, 0.03, 1.0, Targets::default().with(ControlKey::BREATH, 0.7));
+        let ptr = e.score().gestures().as_ptr();
+        for body in [BodyMix::FEMALE, BodyMix::CHILD, BodyMix::MALE] {
+            e.schedule(&[pulse], 0.02, true);
+            e.refuse(2);
+            assert!(e.score().end > 0.8);
+            e.set_body(body);
+            assert_eq!(e.score().gestures().as_ptr(), ptr);
+            assert_eq!(e.score().room(), GestureScore::CAPACITY);
+            assert_eq!(e.score().end, 0.0);
+            assert_eq!(e.score().dropped, 0);
+        }
+    }
+
     /// Review of #239: one call shifts `MAX_SCHEDULE` gestures at most, the plugin's work a note
     /// on its audio thread. (What lands in the score can't show it all: `GestureScore::add` drops
     /// and counts past its room one by one, the same result for more work.)
@@ -438,16 +462,28 @@ mod tests {
         breath.set(ControlKey::BREATH, 0.5);
         let plan: Vec<Gesture> = (0..3 * GestureScore::CAPACITY).map(|i| Gesture::new(1.0 + i as f64 * 1e-3, 1.5 + i as f64 * 1e-3, 0.04, 0.05, 1.0, breath)).collect();
         let mut e = Engine::new(48000.0);
-        let off = e.schedule(&plan, 0.03, true);
+        let mut decoded = 0;
+        let off = e.schedule_iter(plan.iter().copied().inspect(|_| decoded += 1), 0.03, true);
         // a schedule's worth, ending where it should (a whole score's would end later)
-        assert_eq!(e.scratch.len(), MAX_SCHEDULE);
-        assert_eq!(e.scratch.last().map(|g| g.t0), Some(plan[MAX_SCHEDULE - 1].t0 + off));
+        assert_eq!(decoded, MAX_SCHEDULE);
+        assert_eq!(e.score().size(), MAX_SCHEDULE);
+        assert_eq!(e.score().gestures().last().map(|g| g.t0), Some(plan[MAX_SCHEDULE - 1].t0 + off));
+        assert_eq!(e.score().dropped, (plan.len() - MAX_SCHEDULE) as u64);
         // and no more than the score has room for
         while e.score().room() > 100 {
             let n = MAX_SCHEDULE.min(e.score().room() - 100);
             e.schedule(&plan[..n], 0.03, false);
         }
-        e.schedule(&plan, 0.03, false);
-        assert_eq!(e.scratch.len(), 100);
+        decoded = 0;
+        let dropped = e.score().dropped;
+        e.schedule_iter(plan.iter().copied().inspect(|_| decoded += 1), 0.03, false);
+        assert_eq!(decoded, 100);
+        assert_eq!(e.score().room(), 0);
+        assert_eq!(e.score().dropped - dropped, (plan.len() - 100) as u64);
+        // A full score must not even decode a single extra record.
+        e.schedule_iter(plan.iter().copied().inspect(|_| panic!("decoded past the room")), 0.03, false);
+        assert_eq!(e.score().dropped - dropped, (2 * plan.len() - 100) as u64);
+        e.schedule(&plan, 0.03, true);
+        assert_eq!(e.score().size(), MAX_SCHEDULE);
     }
 }
