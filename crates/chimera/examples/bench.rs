@@ -1,13 +1,19 @@
 //! Real-time factor of the voices (single core): `cargo run --release -p chimera --example bench`.
 //! Keep the same score and compare `-- --natural`, `-- --tissue` or `-- --asymmetric`.
+//! `--breath` also enables supported lungs. Add `--unloaded` to isolate the
+//! body solve's cost, or `--mic` to time the two capsules and their filters.
 use chimera::anatomy::human::BODY_MALE;
 use chimera::control::score::Gesture;
 use chimera::voice::human_voice::{HumanVoice, SourcePatch};
+use chimera::voice::stage::Stage;
 use std::time::Instant;
 
 fn main() {
     let asymmetric = std::env::args().any(|a| a == "--asymmetric");
-    let tissue = asymmetric || std::env::args().any(|a| a == "--tissue");
+    let mic = std::env::args().any(|a| a == "--mic");
+    let unloaded = std::env::args().any(|a| a == "--unloaded");
+    let breath = unloaded || std::env::args().any(|a| a == "--breath");
+    let tissue = breath || asymmetric || std::env::args().any(|a| a == "--tissue");
     let natural = tissue || std::env::args().any(|a| a == "--natural");
     let root = concat!(env!("CARGO_MANIFEST_DIR"));
     let v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(format!("{root}/tests/golden/voice.json")).unwrap()).unwrap();
@@ -22,7 +28,14 @@ fn main() {
             source.tissue = Some(if tissue { 1.0 } else { 0.0 });
             source.fold_asymmetry = Some(if asymmetric { 0.08 } else { 0.0 });
         }
+        if breath {
+            source.lungs = Some(1.0);
+            source.lung_support = Some(0.85);
+        }
         voice.set_source(&source);
+        if mic || unloaded {
+            voice.set_stage(Stage { mic, mic_x: 0.18, motion: if unloaded { 0.0 } else { 1.0 }, ..Stage::default() });
+        }
         let mut g2 = gs.clone();
         for g in g2.iter_mut() {
             g.t0 += 0.03;
@@ -33,11 +46,21 @@ fn main() {
         let secs = 4.0;
         let n = (fs * secs) as usize;
         let mut out = vec![0.0f32; 128];
+        let mut right = [0.0; 128];
         let t0 = Instant::now();
         for _ in 0..n / 128 {
-            voice.render(&mut out);
+            if mic {
+                voice.render_stereo(&mut out, &mut right);
+            } else {
+                voice.render(&mut out);
+            }
         }
         let dt = t0.elapsed().as_secs_f64();
+        if mic { print!("stereo "); }
+        if breath {
+            print!("{} ", if unloaded { "unloaded" } else { "supported" });
+            assert_eq!(voice.stage_motion() != [0.; 8], !unloaded);
+        }
         if natural {
             let state = voice.glottis.tissue_state();
             assert_eq!(state.steps as usize, if tissue { os * n } else { 0 });

@@ -322,7 +322,9 @@ pub struct AirwayNetwork {
     /// the loss resistance it was last stepped with (see [`AirwayNetwork::set_hf_loss`])
     hf_lp: Vec<f64>,
     hf_r_prev: Vec<f64>,
-    sqrt_a: Vec<f64>,
+    /// Wall surface driving volume flow. Only the geometry sweep changes
+    /// this factor. The wall velocity itself still advances on every step.
+    wall_surface: Vec<f64>,
     flow_sum: Vec<f64>,
     /// external volume-velocity injection per node for the next step (cleared after use)
     pub ext_flow: Vec<f64>,
@@ -468,7 +470,7 @@ impl AirwayNetwork {
             half_r: Vec::new(),
             hf_lp: Vec::new(),
             hf_r_prev: Vec::new(),
-            sqrt_a: Vec::new(),
+            wall_surface: Vec::new(),
             flow_sum: Vec::new(),
             ext_flow: Vec::new(),
             fixed: Vec::new(),
@@ -686,7 +688,7 @@ impl AirwayNetwork {
         self.inv_a = zf(n);
         self.half_l = zf(n);
         self.half_r = zf(n);
-        self.sqrt_a = zf(n);
+        self.wall_surface = zf(n);
         self.flow_sum = zf(n);
         self.ext_flow = zf(n);
         self.fixed = vec![false; n];
@@ -1150,7 +1152,7 @@ impl AirwayNetwork {
             // the independent half-section calculations can run in parallel lanes.
             let (wall_perim, visc_f) = (&self.wall_perim[..n], &self.visc_f[..n]);
             let (inv_a, inv_amin) = (&mut self.inv_a[..n], &mut self.inv_amin[..n]);
-            let (sqrt_a, half_l, half_r) = (&mut self.sqrt_a[..n], &mut self.half_l[..n], &mut self.half_r[..n]);
+            let (wall_surface, half_l, half_r) = (&mut self.wall_surface[..n], &mut self.half_l[..n], &mut self.half_r[..n]);
             for k in nodes {
                 let a = area[k];
                 let d = dx[k];
@@ -1158,7 +1160,9 @@ impl AirwayNetwork {
                 inv_a[k] = ia;
                 inv_amin[k] = 1.0 / (if amin[k] > 1e-6 { amin[k] } else { 1e-6 });
                 let sa = sqrt(a);
-                sqrt_a[k] = sa;
+                // Keep the original order: the viscous term below groups d first.
+                let wall_root = if a > min_a { sa } else { sqrt(min_a) };
+                wall_surface[k] = wall_perim[k] * wall_root * d;
                 half_l[k] = d * ia;
                 half_r[k] = wall_perim[k] * d * sa * ia * ia * visc_f[k];
             }
@@ -1381,8 +1385,8 @@ impl AirwayNetwork {
         // 4) walls (velocity at half step from p(n), displacement integrates)
         let has_wall = &self.has_wall[..n];
         let (wall_m, wall_r, wall_k) = (&self.wall_m[..n], &self.wall_r[..n], &self.wall_k[..n]);
-        let (wall_perim, wall_rad) = (&self.wall_perim[..n], &self.wall_rad[..n]);
-        let (area, sqrt_a, dx) = (&self.area[..n], &self.sqrt_a[..n], &self.dx[..n]);
+        let wall_rad = &self.wall_rad[..n];
+        let (area, wall_surface) = (&self.area[..n], &self.wall_surface[..n]);
         let (wall_v, wall_y, wall_u) = (&mut self.wall_v[..n], &mut self.wall_y[..n], &mut self.wall_u[..n]);
         let flow_sum = &mut self.flow_sum[..n];
         let p = &mut self.p[..n];
@@ -1396,8 +1400,7 @@ impl AirwayNetwork {
             let v = ((m * inv_t - 0.5 * r) * wall_v[k] + p[k] - wall_k[k] * wall_y[k]) / (m * inv_t + 0.5 * r);
             wall_v[k] = v;
             wall_y[k] += t * v;
-            let sa = if area[k] > min_a { sqrt_a[k] } else { sqrt(min_a) };
-            let uw = wall_perim[k] * sa * dx[k] * v;
+            let uw = wall_surface[k] * v;
             wall_u[k] = uw;
             flow_sum[k] -= uw;
             wall_rad_sum += uw * wall_rad[k];
