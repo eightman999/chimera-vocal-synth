@@ -3,6 +3,7 @@
 //! *relative* velocities and react on the moving walls. No audio-rate mesh.
 //! See docs/whole-body.md for the reduction, assumptions and equations.
 mod atlas;
+mod distribution;
 mod support;
 
 use super::human_voice::{LUNG_FULL, LUNG_RECOIL_REST as REST, LUNG_VC};
@@ -10,6 +11,7 @@ use super::stage::Stage;
 use crate::airway::network::{is_denormal, tiny};
 use crate::math::{lerp, sqrt};
 use atlas::*;
+use distribution::Distribution;
 use support::Support;
 
 const G: f64 = 9.80665;
@@ -47,8 +49,10 @@ struct Spring {
 }
 
 impl Spring {
-    fn new(load: &Load, size: f64, dt: f64, s: Stage) -> Self {
-        let kg = lerp(load.kg[0], load.kg[1], s.atlas) * size * size * size * s.mass;
+    fn new(load: &Load, masses: [f64; 2], size: f64, dt: f64, s: Stage) -> Self {
+        let reference = lerp(load.kg[0], load.kg[1], s.atlas);
+        let mass = lerp(masses[0], masses[1], s.atlas);
+        let kg = mass * size * size * size * s.mass;
         let height = ((load.up - HIP[1]) / (DOME[1] - HIP[1])).clamp(0., 1.);
         let anterior = ((load.front - DOME[0]) / DOME_DEPTH).clamp(-0.5, 0.5);
         // Transfer and time scales are hypotheses. A low pelvic load
@@ -64,7 +68,10 @@ impl Spring {
             Site::Throat => (0., 0., if load.name == "tongue" { 0.22 } else { 0.85 }, 0.014),
         };
         let stiffness = if matches!(load.site, Site::Abdomen | Site::Pelvis) { 0.65 + 0.70*s.brace } else { 1. };
-        let omega = sqrt(stiffness / (size * s.mass)) / seconds;
+        // Reweight inertia, leaving the attachment and its spring stiffness
+        // alone. A missing reference organ exerts no reaction at this endpoint.
+        let ratio = if mass > 0. { reference / mass } else { 1. };
+        let omega = sqrt(stiffness * ratio / (size * s.mass)) / seconds;
         let kdt = omega * omega * dt;
         let inv = 1. / (1. + dt * (kdt + 1.6 * omega));
         Self { kg, rib, dome, tilt: -dome * anterior, throat, inv, kdt, drag: kg * (1. - inv) / dt }
@@ -156,6 +163,7 @@ pub(super) struct Body {
     size: f64,
     dt: f64,
     stage: Stage,
+    distribution: Distribution,
     pose: Support,
     springs: [Spring; N],
     particles: [Motion; N],
@@ -174,6 +182,7 @@ impl Body {
     pub fn new(size: f64, dt: f64) -> Self {
         let mut b = Self {
             size, dt, stage: Stage::default(), pose: Support::default(),
+            distribution: Distribution::REFERENCE,
             springs: [Spring::default(); N], particles: [Motion::default(); N],
             lift_goal: 0., lift: 0., effort: 0., reference: None, height: 0., tilt: 0.,
             gap: 0., initialized: false, motion: [0.; 8],
@@ -189,10 +198,31 @@ impl Body {
             return;
         }
         self.stage = s;
-        self.pose = Support::pose(s, self.size);
+        self.recalculate();
+    }
+
+    pub fn set_masses(&mut self, changes: impl Iterator<Item = [f64; 11]>) -> Result<(), &'static str> {
+        self.apply(Distribution::from_rows(changes)?);
+        Ok(())
+    }
+
+    pub fn copy_masses(&mut self, from: &Self) {
+        self.apply(from.distribution);
+    }
+
+    fn apply(&mut self, profile: Distribution) {
+        if self.distribution != profile {
+            self.distribution = profile;
+            self.recalculate();
+        }
+    }
+
+    fn recalculate(&mut self) {
+        let s = self.stage;
+        self.pose = Support::with_distribution(s, self.size, &self.distribution);
         let mut abdominal = 0.;
-        for (p, load) in self.springs.iter_mut().zip(&LOADS) {
-            *p = Spring::new(load, self.size, self.dt, s);
+        for (i, (p, load)) in self.springs.iter_mut().zip(&LOADS).enumerate() {
+            *p = Spring::new(load, self.distribution.loads[i], self.size, self.dt, s);
             if load.site == Site::Abdomen {
                 abdominal += p.kg;
             }

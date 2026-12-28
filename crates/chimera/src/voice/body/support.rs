@@ -1,7 +1,7 @@
 //! Sagittal equilibrium of a supported pose, evaluated only on an edit.
 //! Forces on the two sides are combined. +x faces the audience, +z is cranial.
 use super::atlas::*;
-use super::{G, PASCAL, Stage};
+use super::{Distribution, G, PASCAL, Stage};
 use crate::math::{PI, cos, sin, sqrt};
 
 type Point = [f64; 2];
@@ -47,7 +47,13 @@ pub(crate) struct Support {
 }
 
 impl Support {
+    #[cfg(test)]
     pub fn pose(s: Stage, size: f64) -> Self {
+        Self::with_distribution(s, size, &Distribution::REFERENCE)
+    }
+
+    pub(super) fn with_distribution(s: Stage, size: f64, profile: &Distribution) -> Self {
+        let mass = crate::math::lerp(profile.total[0], profile.total[1], s.atlas);
         let lean = RAD * s.lean;
         let chin = RAD * s.neck;
         let knee = RAD * s.knees;
@@ -68,7 +74,7 @@ impl Support {
         let hip = pelvis.at(HIP);
         let waist = spine.at(LUMBAR);
         let (mut first, mut inertia, mut hip_arm, mut waist_arm) = (0., 0., 0., 0.);
-        for (i, (link, pose)) in LINKS.iter().zip(poses).enumerate() {
+        for (i, (link, pose)) in profile.links.iter().zip(poses).enumerate() {
             for ([m, x, z, gyration], fraction) in link.iter().copied().zip([1. - s.atlas, s.atlas]) {
                 let [x, z] = pose.at([x, z]);
                 let m = m * fraction;
@@ -85,10 +91,10 @@ impl Support {
             }
         }
         let kg = size * size * size * s.mass;
-        let weight = G * kg * MASS;
+        let weight = G * kg * mass;
         let vertical = weight * cos(recline).max(0.);
         let back = weight * sin(recline);
-        let centre = first / MASS;
+        let centre = first / mass;
         // A flexor tension acts over a short sesamoid moment arm. Hallux
         // support is limited by strength and by the available normal load.
         let cap = (HALLUX * size * size * s.toes * 0.009 / (TOE - BALL)).min(vertical);
@@ -107,8 +113,8 @@ impl Support {
         let ankle = vertical * (cop - ANKLE[0]) - toe * (TOE - BALL) / 0.009 * 0.022;
         let area = size * size;
         let foot = ankle.abs() / (area * if ankle >= 0. { SOLEUS * 0.045 } else { TIBIALIS * 0.030 });
-        let hip_load = hip_arm.abs() * vertical / MASS / (area * GLUTEUS * 0.050);
-        let torso = waist_arm.abs() * vertical / MASS / (area * ERECTOR * 0.050);
+        let hip_load = hip_arm.abs() * vertical / mass / (area * GLUTEUS * 0.050);
+        let torso = waist_arm.abs() * vertical / mass / (area * ERECTOR * 0.050);
         let demand = sqrt(foot * foot + hip_load * hip_load + torso * torso).min(1.);
         // Small abdominal component of co-contraction. Equal opposing
         // efforts primarily stiffen the trunk, leaving little net pressure.
@@ -123,7 +129,7 @@ impl Support {
             forces: [heel, ball, toe], weight, back, assist, demand, brace: pressure,
             head: extension, unloading: (1. - cos(lean - recline)).clamp(0., 1.),
             // Time scale of a stabilised inverted pendulum about the waist.
-            tau: (0.43 * sqrt(inertia * size / (G * MASS * 0.18))).clamp(0.05, 0.24),
+            tau: (0.43 * sqrt(inertia * size / (G * mass * 0.18))).clamp(0.05, 0.24),
         }
     }
 }

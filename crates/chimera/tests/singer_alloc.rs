@@ -254,9 +254,16 @@ fn a_moving_stereo_pair_and_body_controls_do_not_allocate_or_free() {
     e.set_gate(1.);
     let (mut left, mut right) = ([0.; 128], [0.; 128]);
     e.render_stereo(&mut left, &mut right);
+    let parts = include_str!("../../../tools/anatomy/parts.tsv");
+    let diaphragm = parts.lines().find(|r| r.starts_with("FJ3131\t")).unwrap();
+    let mut values = diaphragm.split('\t').skip(4);
+    let mut row = core::array::from_fn(|i| if i == 2 { 1. } else { values.next().unwrap().parse().unwrap() });
     let before = counts();
     for i in 0..128 {
         let t = i as f64 / 128.;
+        // Reweight the diaphragm, with no heap traffic even during live edits.
+        row[2] = 0.5 + t;
+        e.voice_mut().set_body_masses([row].into_iter()).unwrap();
         e.set_stage(Stage { mic: !(64..80).contains(&i), mic_x: t - 0.5,
             knees: 20. * t, lean: 10. * t, arms: 80. * t, brace: t, ..Stage::default() });
         e.render_stereo(&mut left, &mut right);

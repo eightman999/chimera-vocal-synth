@@ -168,3 +168,77 @@ fn the_reclining_dome_displaces_the_ribs_without_creating_air() {
         }
     }
 }
+
+fn part_rows(scale: f64) -> impl Iterator<Item = [f64; 11]> {
+    include_str!("../../../../../tools/anatomy/parts.tsv").lines().skip(1).map(move |line| {
+        let mut values = line.split('\t').skip(4);
+        core::array::from_fn(|i| if i == 2 { scale } else { values.next().unwrap().parse().unwrap() })
+    })
+}
+
+#[test]
+fn reweighting_all_parts_closes_the_same_mass_moment_and_inertia_budgets() {
+    assert_eq!(part_rows(1.).count(), 2134);
+    for factor in [0.5, 1., 1.5] {
+        let p = Distribution::from_rows(part_rows(factor)).unwrap();
+        let stock = Distribution::REFERENCE;
+        if factor == 1. {
+            assert_eq!(p, stock);
+        }
+        for col in 0..2 {
+            assert!((p.total[col] - MASS * factor).abs() < 1e-8);
+            for (observed, expected) in p.links.iter().zip(&LINKS) {
+                for k in 0..4 {
+                    let value = expected[col][k] * if k == 0 { factor } else { 1. };
+                    assert!((observed[col][k] - value).abs() < 1e-8);
+                }
+            }
+            for (observed, expected) in p.loads.iter().zip(&LOADS) {
+                assert!((observed[col] - expected.kg[col] * factor).abs() < 1e-8);
+            }
+        }
+        // A global mass change and rescaling all the parts represent the
+        // same reference inertia, down to rounded entries in atlas.rs.
+        let mut edited = Body::new(0.94, 0.001);
+        edited.set_masses(part_rows(factor)).unwrap();
+        for atlas in [0., 0.3, 1.] {
+            let s = Stage { atlas, lean: 9., arms: 90., recline: 25., ..Stage::default() };
+            edited.configure(s);
+            let other = Support::pose(Stage { mass: factor, ..s }, 0.94);
+            assert!((edited.pose.weight - other.weight).abs() < 1e-7);
+            assert!((edited.pose.cop - other.cop).abs() < 1e-8);
+            assert!((edited.pose.tau - other.tau).abs() < 1e-8);
+            for (i, load) in LOADS.iter().enumerate() {
+                let reference = Spring::new(load, load.kg, 0.94, 0.001, Stage { mass: factor, ..s });
+                let same = edited.springs[i];
+                assert!((same.kg - reference.kg).abs() < 1e-8);
+                assert!((same.drag - reference.drag).abs() < 1e-7);
+            }
+        }
+    }
+}
+
+#[test]
+fn eccentric_load_changes_inertia_and_bad_rows_do_not_partially_replace_the_body() {
+    let mut b = Body::new(1., 0.001);
+    let row = part_rows(1.3).next().unwrap();
+    let [m, x, z, j] = LINKS[row[0] as usize][0];
+    let dm = 0.3 * row[3];
+    // Second moment about a separate origin, computed without translating
+    // the intermediate result to the new centre of mass.
+    let moment = m * (j + x*x + z*z) + dm * (row[6] + row[4]*row[4] + row[5]*row[5]);
+    b.set_masses([row].into_iter()).unwrap();
+    let applied = b.distribution;
+    let [m2, x2, z2, j2] = applied.links[row[0] as usize][0];
+    assert!((m2 * (j2 + x2*x2 + z2*z2) - moment).abs() < 1e-12);
+    assert_ne!(j2, j);
+    assert_eq!(applied.loads, Distribution::REFERENCE.loads);
+    for (i, invalid) in [(0, 1.5), (0, -1.), (1, 42.), (1, f64::NAN), (2, 2.), (3, -0.5), (4, 8.), (6, -0.1), (10, f64::NAN)] {
+        let mut bad = row;
+        bad[i] = invalid;
+        assert!(b.set_masses([row, bad].into_iter()).is_err());
+        assert_eq!(b.distribution, applied);
+    }
+    b.set_masses(core::iter::empty()).unwrap();
+    assert_eq!(b.distribution, Distribution::REFERENCE);
+}

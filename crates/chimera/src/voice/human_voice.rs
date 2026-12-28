@@ -776,6 +776,21 @@ impl HumanVoice {
         self.stage
     }
 
+    /// Replace the whole set of individual masses, preserving oscillation and pose.
+    /// Use the rows of tools/anatomy/parts.tsv in ID order. Each edit is the link
+    /// index, moving group index (-1 for a rigid part), multiplier (0.5 to 1.5),
+    /// and the two sets of four reference measurements in SI units. Skip unchanged
+    /// parts. An empty iterator restores the reference distribution.
+    pub fn set_body_masses(&mut self, changes: impl Iterator<Item = [f64; 11]>) -> Result<(), &'static str> {
+        self.wall.body.as_mut().ok_or("body unavailable")?.set_masses(changes)
+    }
+
+    pub(crate) fn copy_body_masses(&mut self, from: &Self) {
+        if let (Some(body), Some(previous)) = (&mut self.wall.body, &from.wall.body) {
+            body.copy_masses(previous);
+        }
+    }
+
     /// Retarget the performer and the free-field receiver without rebuilding the airway.
     pub fn set_stage(&mut self, stage: Stage) {
         let s = stage.clamped();

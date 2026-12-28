@@ -126,19 +126,22 @@ def diaphragm_area(vertices):
     return .5e-6 * (x @ np.roll(y, -1) - y @ np.roll(x, -1))
 
 def measurements(path, groups):
-    info, area = {}, {}
+    info, area, names = {}, {}, {}
     with zipfile.ZipFile(path) as meshes:
         files = {Path(p).stem[2:]: p for p in meshes.namelist() if p.endswith(".obj")}
         assert groups.keys() == files.keys()
         for fj in sorted(groups):
             if groups[fj][0] == "-":
                 continue
-            xyz, faces, info[fj] = shape(meshes.read(files[fj]))
+            raw = meshes.read(files[fj])
+            name = next(line for line in raw[:1024].splitlines() if line.startswith(b"# English name :"))
+            names["FJ" + fj] = " ".join(name.split(b":", 1)[1].decode().split())
+            xyz, faces, info[fj] = shape(raw)
             if fj == "3131":
                 area["dome"] = diaphragm_area(xyz)
             if fj == "2810":
                 area["skin"] = list(skin(xyz, faces))
-    return info, area
+    return info, area, names
 
 # Compact supplemental *measurements*. See docs/whole-body.md. Z-Anatomy
 # volumes (mm³), y,z registered to the atlas, sagittal variance (mm²).
@@ -267,7 +270,30 @@ RIGID = {"-", "brain", "cord", "orbit", "face"}
 THROAT = {"hyoid", "larynx", "thyroid", "tongue", "salivary"}
 MEDIASTINUM = {"esophagus", "trachea", "heart", "thymus", "left_lung", "right_lung", "breast"}
 
-def generate(info, area, groups, gait, audit=None):
+def editable_parts(bodies, units, names):
+    """One row per independent mass. Keep this out of the audio module."""
+    rows = {}
+    for col, body in enumerate(bodies):
+        for key, link, unit, *values in body:
+            row = rows.setdefault(key, [link, unit, None, None])
+            assert row[:2] == [link, unit] and row[2+col] is None
+            row[2+col] = values
+    labels = "id name link group link_index group_index kg0 x0 z0 j0 kg1 x1 z1 j1"
+    lines = ["\t".join(labels.split())]
+    for key, (link, unit, a, b) in sorted(rows.items()):
+        # A few original OBJ headers leave the name empty. The reflected
+        # partner has the common (unsided) label. Retain the original ID.
+        label = names.get(key, key.replace("_", " ")) or names[key + "M"]
+        assert label and "\t" not in label
+        group = units.index(unit) if unit in units else -1
+        fields = [key, label, link, unit, str(LINKS.index(link)), str(group)]
+        for column in (a, b):
+            fields.extend(format(x, ".12g") for x in (column or [0.] * 4))
+        lines.append("\t".join(fields))
+    return "\n".join(lines) + "\n"
+
+
+def generate(info, area, names, groups, gait, audit=None):
     segment, forces = gait_constants(gait)
     bodies = [body_records(info, area, groups, i) for i in range(2)]
     for i, rows in enumerate(bodies):
@@ -352,7 +378,7 @@ def generate(info, area, groups, gait, audit=None):
             site = "Pelvis" if region == "pelvis" else "Abdomen"
         kg = vector([x[0] for x in stats])
         lines.append(f'    Load {{ name: "{name}", site: Site::{site}, kg: {kg}, front: {number(p)}, up: {number(z)} }},')
-    return "\n".join(lines + ["];", ""])
+    return "\n".join(lines + ["];", ""]), editable_parts(bodies, units, names)
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
@@ -364,11 +390,13 @@ if __name__ == "__main__":
     check(args.parts, ZIP)
     check(args.gait, GAIT)
     groups = partition()
-    info, area = measurements(args.parts, groups)
-    output = generate(info, area, groups, args.gait, args.audit)
+    info, area, names = measurements(args.parts, groups)
+    output, parts = generate(info, area, names, groups, args.gait, args.audit)
+    table = HERE / "parts.tsv"
     target = HERE.parents[1] / "crates/chimera/src/voice/body/atlas.rs"
     if args.check:
-        if output != target.read_text():
+        if output != target.read_text() or parts != table.read_text():
             raise SystemExit("Body constants are out of date")
     else:
         target.write_text(output)
+        table.write_text(parts)
