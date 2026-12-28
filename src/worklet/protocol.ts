@@ -19,6 +19,7 @@ export type ToWorklet =
   | { type: "body"; body: BodyMix }
   | { type: "artic"; values: Partial<HumanArtic>; tipFree?: boolean }
   | { type: "stage"; values: Stage }
+  | { type: "bodyMass"; rows: Float64Array }
   | { type: "source"; values: Partial<VoiceSource> }
   | { type: "gate"; level: number }
   | { type: "telemetry"; enabled: boolean }

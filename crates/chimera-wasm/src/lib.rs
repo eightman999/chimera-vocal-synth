@@ -389,6 +389,26 @@ pub unsafe extern "C" fn engine_stage_motion(h: *mut Handle) -> *const f64 {
     h.stage_motion.as_ptr()
 }
 
+/// Replace the selected reference masses without changing the gesture layout.
+/// For each edited part the record scratch holds 11 little-endian f64 values
+/// in HumanVoice::set_body_masses order. Empty restores the original body.
+/// No allocation, no score reset. A bad row leaves the previous body intact.
+///
+/// # Safety
+/// `h` must be a live handle with `count` complete rows already written.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn engine_set_body_masses(h: *mut Handle, count: usize) -> u32 {
+    const STRIDE: usize = 11 * 8;
+    let h = handle!(h);
+    if count > MAX_SCHEDULE {
+        return 0;
+    }
+    let rows = h.records[..count * STRIDE].chunks_exact(STRIDE).map(|row| {
+        core::array::from_fn(|i| f64::from_le_bytes(row[8 * i..8 * (i + 1)].try_into().unwrap()))
+    });
+    u32::from(h.engine.voice_mut().set_body_masses(rows).is_ok())
+}
+
 /// Complete independent performance controls in STAGE_KEYS order (stage.ts).
 /// Shares scratch space, not the source, gesture or telemetry layouts.
 ///

@@ -51,7 +51,7 @@ dialog.stage-dialog {
   justify-content: start;
 }
 
-.stage-tabs button:last-child {
+.stage-tabs button:not([aria-pressed]) {
   margin-left: auto;
 }
 
@@ -128,5 +128,79 @@ dialog.stage-dialog {
 
   .stage-map {
     width: 200px;
+  }
+}
+
+.body-mass .stage-columns {
+  align-items: start;
+  margin-block: 8px;
+}
+
+.body-mass .stage-columns > div {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.body-mass input[type="search"] {
+  width: 100%;
+  height: 40px;
+  padding-inline: 8px;
+  background: var(--inset);
+  border: 1px solid var(--line-strong);
+  color: var(--ink);
+  font: 500 16px var(--font);
+}
+
+.body-mass input::placeholder {
+  color: var(--label-quiet);
+}
+
+.body-mass .chip:disabled {
+  color: var(--label-quiet);
+  border-color: var(--frame);
+  cursor: default;
+}
+
+.part-choice {
+  display: block;
+  width: 100%;
+  min-height: 48px;
+  border: 1px solid transparent;
+  border-bottom-color: var(--frame);
+  padding: 6px;
+  background: none;
+  text-align: left;
+  color: var(--label);
+  font: inherit;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+.part-choice:hover,
+.part-choice[aria-pressed="true"] {
+  border-color: var(--blue);
+  color: var(--ink);
+}
+
+.part-choice[aria-pressed="true"] {
+  border-left-width: 4px;
+  padding-left: 3px;
+}
+
+.part-choice span {
+  display: block;
+  color: var(--label-quiet);
+  font-size: 12px;
+}
+
+@media (max-width: 416px) {
+  .stage-tabs .chip,
+  .body-mass .chip {
+    padding-inline: 5px;
+    letter-spacing: 0.02em;
+  }
+
+  .part-editor {
+    padding: 8px;
   }
 }

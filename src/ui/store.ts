@@ -60,6 +60,9 @@ interface State {
   view: ViewOptions;
   /** Performance settings for this Sing session. Kept out of voice files and host parameters. */
   stage: Stage;
+  bodyMass: Readonly<Record<string, number>>;
+  bodyMassRows: Float64Array;
+  setBodyMass: (factors: Readonly<Record<string, number>>, rows: Float64Array) => void;
   setStage: (patch: Partial<Stage>) => void;
   mode: Mode;
   setMode: (m: Mode) => void;
@@ -188,7 +191,10 @@ function sendState(s: State) {
   if (!sameBody(s.body, PRESETS.male)) engine.setBody(s.body);
   engine.setSource(s.source);
   applySingVoice();
-  if (!inPlugin && s.mode === "sing") engine.setStage(s.stage);
+  if (!inPlugin && s.mode === "sing") {
+    engine.setStage(s.stage);
+    if (s.bodyMassRows.length) engine.setBodyMass(s.bodyMassRows);
+  }
   engine.setArtic(s.artic, s.tipFree);
   if (s.mode === "bestiary") engine.setCreature(s.creature, s.cparams[s.creature]);
   if (s.mode === "beatbox") {
@@ -237,6 +243,12 @@ export const useStore = create<State>((set, get) => ({
   heldNotes: [],
   view: { pressure: true, particles: true, grid: false, calipers: true, threeD: false },
   stage: DEFAULT_STAGE,
+  bodyMass: {},
+  bodyMassRows: new Float64Array(0),
+  setBodyMass: (bodyMass, bodyMassRows) => {
+    set({ bodyMass, bodyMassRows });
+    if (!inPlugin && get().mode === "sing") engine.setBodyMass(bodyMassRows);
+  },
   setStage: (patch) => {
     const stage = patchStage(get().stage, patch);
     set({ stage });
@@ -260,7 +272,11 @@ export const useStore = create<State>((set, get) => ({
     // notes held across the switch would keep breathing into the other voice
     set({ mode: m, heldNotes: [] });
     applySingVoice();
-    if (m === "sing" || prev === "sing") engine.setStage(m === "sing" ? get().stage : DEFAULT_STAGE);
+    if (m === "sing" || prev === "sing") {
+      engine.setStage(m === "sing" ? get().stage : DEFAULT_STAGE);
+      const rows = get().bodyMassRows;
+      if (rows.length) engine.setBodyMass(m === "sing" ? rows : new Float64Array(0));
+    }
     if (prev === "play" && !get().source.voiced) {
       whisperInPlay = true;
       get().setSource({ voiced: true });

@@ -496,6 +496,10 @@ export class AudioEngine {
     this.scheduleFlush();
   }
 
+  setBodyMass(rows: Float64Array): void {
+    if (!inPlugin) this.send({ type: "bodyMass", rows });
+  }
+
   setStage(values: Stage): void {
     if (!inPlugin) this.send({ type: "stage", values });
   }

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type PointerEvent, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, type PointerEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { engine } from "../../audio/AudioEngine.ts";
 import { STAGE_LIMITS, type Stage } from "../../wasm/stage.ts";
@@ -9,6 +9,10 @@ import { REFERENCES, throatPose, type Throat } from "../throat.ts";
 import { useModel } from "../useModel.ts";
 import { Chip } from "./Screen.tsx";
 import "./StageDialog.css";
+
+const BodyMassPanel = lazy(() => import("./BodyMassPanel.tsx").catch(() => ({
+  default: () => <p role="alert">Could not load the parts table. Reload the page to retry.</p>,
+})));
 
 function StageDial({ dial }: { dial: (typeof MIC_DIALS)[number] }) {
   const [key, label, unit] = dial;
@@ -229,7 +233,7 @@ function ThroatComparison() {
 /** Share the Song transport, including its recording lockout and cancellation rules. */
 export default function StageDialog({ close, children }: { close: () => void; children: ReactNode }) {
   const dialog = useRef<HTMLDialogElement>(null);
-  const [tab, select] = useState<"mic" | "posture" | "throat">("mic");
+  const [tab, select] = useState<"mic" | "posture" | "throat" | "parts">("mic");
   const initialShape = useRef(useSing.getState().mechanics);
   const body = tab === "posture";
   const setStage = useStore(s => s.setStage);
@@ -247,13 +251,16 @@ export default function StageDialog({ close, children }: { close: () => void; ch
         <Chip on={tab === "mic"} onClick={() => select("mic")}>Mic</Chip>
         <Chip on={body} onClick={() => select("posture")}>Posture</Chip>
         <Chip on={tab === "throat"} onClick={() => select("throat")}>Throat</Chip>
-        {tab === "throat"
+        <Chip on={tab === "parts"} onClick={() => select("parts")}>Parts</Chip>
+        {tab === "parts" ? null : tab === "throat"
           ? <Chip toggle={false} title="Restore the voice shape from when Stage opened"
               onClick={() => changeThroat(initialShape.current)}>Undo</Chip>
           : <Chip toggle={false} title={body ? "Reset posture" : "Reset mic placement and turn it off"}
               onClick={() => setStage(stageReset(body))}>Reset</Chip>}
       </div>
-      {tab === "throat" ? <ThroatComparison /> : body ? <Posture /> : <Microphone />}
+      {tab === "parts" ? (
+        <Suspense fallback={<p role="status">Loading parts…</p>}><BodyMassPanel /></Suspense>
+      ) : tab === "throat" ? <ThroatComparison /> : body ? <Posture /> : <Microphone />}
     </dialog>,
     document.body,
   );

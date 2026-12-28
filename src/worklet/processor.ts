@@ -7,7 +7,7 @@
  * outputs silence from then on and reports once; the main thread may build a new node, which
  * restarts playback state.
  */
-import { schedulePiece, writeSteps, fromUtf8, utf8, setArtic, setBody, setSource, setStage, type EngineExports } from "../wasm/wire.ts";
+import { MAX_SCHEDULE, schedulePiece, writeSteps, fromUtf8, utf8, setArtic, setBody, setSource, setStage, type EngineExports } from "../wasm/wire.ts";
 import { TELE_HEADER, TELE_LABELS, decodeTelemetry, telemetryLength, type TelemetryScratch } from "./telemetry.ts";
 import { FoldMotion, TELEMETRY_BLOCKS } from "./foldMotion.ts";
 import type { ToWorklet, FromWorklet, TelemetryMessage } from "./protocol.ts";
@@ -131,6 +131,16 @@ class ChimeraProcessor extends AudioWorkletProcessor {
       case "stage":
         setStage(x, h, m.values);
         break;
+      case "bodyMass": {
+        // A separate command borrows the record scratch between schedule calls.
+        // No new gesture fields and no parsing of the atlas on the audio thread.
+        const count = m.rows.length / 11;
+        if (!Number.isInteger(count) || count > MAX_SCHEDULE) break;
+        const view = new DataView(this.mem, x.engine_records(h), m.rows.byteLength);
+        for (let i = 0; i < m.rows.length; i++) view.setFloat64(i * 8, m.rows[i], true);
+        x.engine_set_body_masses(h, count);
+        break;
+      }
       case "source":
         setSource(x, h, m.values);
         break;
