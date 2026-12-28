@@ -1424,7 +1424,10 @@ pub fn plan_timed<'a>(input: impl Iterator<Item = TimedSegment<'a>>, o: &PlanOpt
     // sung: a consonant given its note's pitch holds it, so the pitch moves during an onset
     // consonant and has arrived when the vowel starts
     for (i, s) in segs.iter().enumerate() {
-        if sung && s.vowel.is_none() && truthy(s.f0) {
+        // A live key can hold a nasal as its nucleus (Japanese ん).
+        // Leave preceding nasal onsets and the previous note's coda alone.
+        let held_nasal = open_end && i + 1 == segs.len() && s.def.is_some_and(|d| d.manner == Manner::Nasal);
+        if (sung || held_nasal) && s.vowel.is_none() && truthy(s.f0) {
             let Span { t0, t1 } = times[i];
             let r = pitch_ramp(t1 - t0);
             gestures.push(Gesture::new(t0, t1, r, r, 6.0, one(ControlKey::F0, s.f0.unwrap())).label("pitch"));

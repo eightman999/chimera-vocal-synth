@@ -83,6 +83,30 @@ const median = (xs: number[]) => [...xs].sort((a, b) => a - b)[Math.floor(xs.len
 const cents = (f: number, midi: number) => 1200 * Math.log2(f / midiToHz(midi));
 
 describe("Sing mode, live keys", () => {
+  test("a held Japanese nasal follows its key, including a legato coda", () => {
+    const before = useSing.getState();
+    try {
+      for (const [text, first] of [["ん", false], ["あんぱ", true], ["あんた", true], ["あん", true]] as const) {
+        voice = new WasmVoice(FS);
+        useSing.getState().setVibrato(0);
+        useSing.getState().setLyrics(text);
+        if (first) {
+          singNoteOn(48, 96, MALE);
+          run(0.35);
+        }
+        singNoteOn(57, 96, MALE);
+        const hum = run(0.55);
+        expect(Math.abs(cents(median(hum.late(hum.f0)), 57))).toBeLessThan(30);
+        if (first) singNoteOff(48, MALE);
+        singNoteOff(57, MALE);
+        stopSinging();
+      }
+    } finally {
+      stopSinging();
+      useSing.setState(before);
+    }
+  });
+
   test("a vowel held across keys approaches the break in the direction of the glide", () => {
     const before = useSing.getState();
     const glide = (first: number) => {
