@@ -11,7 +11,7 @@ use chimera::creatures::types::ParamRole;
 use chimera::creatures::voice::CreatureVoice;
 use chimera::creatures::{CREATURES, creature_by_id};
 use chimera::engine::default_f0;
-use chimera::math::{js_max, js_min, js_round, log10};
+use chimera::math::{js_max, js_min, js_round, lerp, log10};
 use chimera::phonetics::beatbox::{BEAT_PRESETS, BEAT_SOUNDS, BeatStep, beat_ready, parse_beat};
 use chimera::phonetics::english::EnglishG2P;
 use chimera::phonetics::ipa::{skipped_ipa, tokenize_ipa};
@@ -565,6 +565,64 @@ impl TeleRecorder {
 }
 
 const MOTION_HOP: usize = FS as usize / 50;
+const MIC_HOP: usize = FS as usize / 100;
+
+#[derive(Clone, Copy)]
+struct MicPoint {
+    t: f64,
+    xyz: [f64; 3],
+}
+
+fn mic_path(value: Option<&serde_json::Value>, stage: Stage) -> Result<Vec<MicPoint>, String> {
+    let Some(value) = value else { return Ok(Vec::new()) };
+    if !stage.mic {
+        return Err("micPath requires stage.mic = true".into());
+    }
+    let keys = value.as_array().filter(|v| !v.is_empty()).ok_or("micPath must be a non-empty array")?;
+    let mut path = Vec::with_capacity(keys.len() + 1);
+    let mut previous = -1.;
+    for (i, key) in keys.iter().enumerate() {
+        let number = |field: &str| key.get(field).and_then(|x| x.as_f64()).filter(|x| x.is_finite())
+            .ok_or_else(|| format!("micPath[{i}].{field} must be a finite number"));
+        let t = number("t")?;
+        if t < 0. || t <= previous {
+            return Err(format!("micPath[{i}].t must be nonnegative and strictly increasing"));
+        }
+        let (x, y, z) = (number("x")?, number("y")?, number("z")?);
+        if key.as_object().is_none_or(|fields| fields.len() != 4) {
+            return Err(format!("micPath[{i}] accepts only t, x, y and z"));
+        }
+        Stage { mic_x: x, mic_y: y, mic_z: z, ..stage }.validate()
+            .map_err(|e| format!("micPath[{i}]: {e}"))?;
+        if i == 0 && t > 0. {
+            path.push(MicPoint { t: 0., xyz: [stage.mic_x, stage.mic_y, stage.mic_z] });
+        }
+        path.push(MicPoint { t, xyz: [x, y, z] });
+        previous = t;
+    }
+    Ok(path)
+}
+
+/// Move the cursor past reached keys. Only the coordinates change, with
+/// one control tick every 10 ms regardless of the other recording clocks.
+fn place_mic(v: &mut HumanVoice, path: &mut &[MicPoint], frame: usize) {
+    let t = frame as f64 / FS;
+    while path.len() > 1 && path[1].t <= t {
+        *path = &path[1..];
+    }
+    let a = path[0];
+    let [mic_x, mic_y, mic_z] = if let Some(b) = path.get(1) {
+        let progress = (t - a.t) / (b.t - a.t);
+        std::array::from_fn(|i| lerp(a.xyz[i], b.xyz[i], progress))
+    } else {
+        a.xyz
+    };
+    let stage = v.stage();
+    let target = Stage { mic_x, mic_y, mic_z, ..stage };
+    if target != stage {
+        v.set_stage(target);
+    }
+}
 
 /// The sidecar opens before rendering. Check both existing files and aliases
 /// of as-yet unwritten outputs before truncating anything.
@@ -660,7 +718,12 @@ impl<'a> MotionCsv<'a> {
 /// same either way.
 fn render_tracked(
     v: &mut HumanVoice, out: &mut [f32], mut right: Option<&mut [f32]>, artic: bool, tele: bool, motion: Option<&str>,
+    mut path: &[MicPoint],
 ) -> Result<(Vec<Vec<f64>>, Option<TeleRecorder>), String> {
+    if !path.is_empty() {
+        place_mic(v, &mut path, 0);
+    }
+    let mut next_mic = MIC_HOP;
     let a_hop = FS as usize / ARTIC_RATE;
     let frame = |v: &HumanVoice| ArticKey::ALL.iter().map(|k| js_round(v.artic.x.get(*k) * 1e4) / 1e4).collect();
     let mut frames = if artic { vec![frame(v)] } else { Vec::new() };
@@ -680,6 +743,9 @@ fn render_tracked(
         if motion.is_some() {
             end = end.min(next_m);
         }
+        if path.len() > 1 {
+            end = end.min(next_mic);
+        }
         if let Some(r) = right.as_deref_mut() {
             for (left, right) in out[pos..end].chunks_mut(128).zip(r[pos..end].chunks_mut(128)) {
                 v.render_stereo(left, right);
@@ -688,6 +754,10 @@ fn render_tracked(
             render_blocks(v, &mut out[pos..end]);
         }
         pos = end;
+        if path.len() > 1 && pos == next_mic {
+            place_mic(v, &mut path, pos);
+            next_mic += MIC_HOP;
+        }
         if artic && (pos == next_a || pos == n) {
             frames.push(frame(v));
             next_a += a_hop;
@@ -824,6 +894,10 @@ fn saved_voice(text: &str) -> Result<(BodyMix, SourcePatch), String> {
 /// The score's optional `"stage"` holds posture and recording geometry, independent of `--voice-file`.
 /// `{"mic":true,"micX":0,"micY":0.5,"micZ":0,"micWidth":0.17}` writes stereo, including with `--float`.
 /// Distances in metres from the lips, +X singer's right, +Y forward, +Z up. Width is capsule spacing.
+/// With `stage.mic` enabled, `"micPath":[{"t":0,"x":0,"y":0.5,"z":0},{"t":1.5,"x":0.3,"y":0.6,"z":0.2}]`
+/// sets positions at absolute seconds from WAV start. Targets interpolate linearly at 100 Hz,
+/// starting at the stage position if the first key is later than zero and holding the last one.
+/// The receiver itself smooths a target change over approximately another 10 ms.
 /// `"voice"` starts from a voice type (`voice::types`: "bass", "boysoprano", …): its build, its
 /// source, its vibrato and its preset. `"body"` is a `BodyMix`, a name or `{"female", "child",
 /// "size", "throat", "folds", "sinuses", "thickness", "tube", "fossa", "take", "low", "high"}`
@@ -923,6 +997,7 @@ pub fn notes(ctx: &Ctx, a: &[String]) -> Result<(), String> {
         }
         Some(_) => return Err("stage must be an object".into()),
     };
+    let path = mic_path(j.get("micPath"), stage)?;
     let bpm = j["bpm"].as_f64().ok_or("bpm missing")?;
     let preset = match j.get("preset") {
         None => kind.map_or("", |k| k.style),
@@ -1046,7 +1121,7 @@ pub fn notes(ctx: &Ctx, a: &[String]) -> Result<(), String> {
     let n = js_round(FS * (end + 0.4)) as usize;
     let mut out = vec![0f32; n];
     let mut right = stage.mic.then(|| vec![0f32; n]);
-    let (frames, rec) = render_tracked(&mut v, &mut out, right.as_deref_mut(), artic_out.is_some(), tele_out.is_some(), motion_out)?;
+    let (frames, rec) = render_tracked(&mut v, &mut out, right.as_deref_mut(), artic_out.is_some(), tele_out.is_some(), motion_out, &path)?;
     let level = if let Some(r) = right {
         crate::wav::write_channels(&out_name, [&out, &r], FS as u32, ctx.float).map_err(|e| format!("{out_name}: {e}"))?;
         js_max(peak(&out), peak(&r))
@@ -1451,6 +1526,21 @@ mod spanish_cli_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mic_path_interpolates_all_three_coordinates_from_the_stage_and_holds_the_endpoint() {
+        let stage = Stage { mic: true, mic_x: 1., mic_y: 0.5, mic_z: -1., mic_width: 0.28, lean: 14., neck: -9., ..Stage::default() };
+        let keys = serde_json::json!([{"t":0.5,"x":-1,"y":1.5,"z":1},{"t":1.5,"x":0,"y":0.5,"z":0}]);
+        let points = mic_path(Some(&keys), stage).unwrap();
+        let mut path = points.as_slice();
+        let mut v = HumanVoice::new(FS, body("male").unwrap(), 2);
+        v.set_stage(stage);
+        for (ticks, mic_x, mic_y, mic_z) in [(0, 1., 0.5, -1.), (25, 0., 1., 0.), (50, -1., 1.5, 1.),
+                                           (75, -0.75, 1.25, 0.75), (150, 0., 0.5, 0.), (300, 0., 0.5, 0.)] {
+            place_mic(&mut v, &mut path, ticks * MIC_HOP);
+            assert_eq!(v.stage(), Stage { mic_x, mic_y, mic_z, ..stage });
+        }
+    }
 
     #[test]
     fn mechanical_controls_are_checked_in_scores_and_saved_voices() {

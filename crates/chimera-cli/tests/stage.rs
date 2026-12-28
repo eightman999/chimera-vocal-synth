@@ -177,3 +177,92 @@ fn motion_observes_the_render_without_changing_audio_or_other_tracks() {
     }
     fs::remove_dir(dir).unwrap();
 }
+
+#[test]
+fn mic_path_follows_file_time_and_preserves_the_recording_clocks() {
+    let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("notes-mic-path-{}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    let run = |score: &Value, flags: &[&str]| {
+        fs::write(dir.join("score.json"), score.to_string()).unwrap();
+        Command::new(env!("CARGO_BIN_EXE_chimera"))
+            .current_dir(&dir)
+            .args(["render", "notes", "score.json", "take"])
+            .args(flags)
+            .output()
+            .unwrap()
+    };
+    let render = |score: &Value, flags: &[&str]| {
+        let result = run(score, flags);
+        assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+        let wav = fs::read(dir.join("take.wav")).unwrap();
+        fs::remove_file(dir.join("take.wav")).unwrap();
+        check_wav(&wav, 2, 16);
+        wav
+    };
+    let mut score = json!({
+        "bpm": 100, "t0": 0.30, "lyrics": "あ", "notes": [[60, 1]],
+        "natural":1, "lungs":1, "source":{"tissue":1},
+        "stage":{"mic":true,"micX":0.35,"micY":0.45,"micZ":0.04,"micWidth":0.24,"lean":6,"neck":9}
+    });
+    let fixed = render(&score, &[]);
+    let point = |t: f64, x: f64| json!({"t":t, "x":x, "y":0.45, "z":0.04});
+    score["micPath"] = json!([point(0., 0.35), point(0.437, 0.35), point(0.982, 0.35)]);
+    assert!(render(&score, &[]) == fixed, "a stationary trajectory changed the WAV");
+
+    // An implicit starting point holds the stage coordinates until the first
+    // equal key, then the microphone crosses the midline of the singing face.
+    score["micPath"] = json!([point(0.48, 0.35), point(0.62, -0.35)]);
+    let moving = render(&score, &[]);
+    assert!(moving[..44 + 48000 * 48 / 100 * 4] == fixed[..44 + 48000 * 48 / 100 * 4]);
+    let energy = |lo: usize, hi: usize| {
+        let mut power = [0f64; 2];
+        for (i, c) in moving[44 + lo * 4..44 + hi * 4].chunks_exact(2).enumerate() {
+            let sample = i16::from_le_bytes(c.try_into().unwrap()) as f64;
+            power[i % 2] += sample * sample;
+        }
+        power
+    };
+    let [l0, r0] = energy(48000 * 36 / 100, 48000 * 44 / 100);
+    let [l1, r1] = energy(48000 * 71 / 100, 48000 * 82 / 100);
+    assert!(r0 > l0 && l1 > r1 && l0 > 0. && r1 > 0., "expected a right-to-left crossing");
+    let flags = ["--artic", "face.json", "--tele", "voice.tele", "--motion", "motion.csv"];
+    assert!(moving == render(&score, &flags));
+
+    // An explicit key at t=0 overrides a different stage location before
+    // propagation starts. Reflecting that path swaps the two capsules.
+    score["stage"]["micX"] = json!(-1.);
+    score["micPath"] = json!([point(0., 0.35), point(0.48, 0.35), point(0.62, -0.35)]);
+    assert!(moving == render(&score, &[]));
+    score["micPath"] = json!([point(0., -0.35), point(0.48, -0.35), point(0.62, 0.35)]);
+    let mirror = render(&score, &[]);
+    assert!(moving[44..].chunks_exact(4).zip(mirror[44..].chunks_exact(4)).all(|(a, b)| a[..2] == b[2..] && a[2..] == b[..2]));
+
+    for invalid in [
+        json!(null),
+        json!([]),
+        json!({}),
+        json!([[0, 0, 0, 0]]),
+        json!([{"t":0,"x":0,"y":0}]),
+        json!([{"t":0,"x":0,"y":0,"z":0,"width":0}]),
+        json!([{"t":0,"x":"NaN","y":0,"z":0}]),
+        json!([point(-0.1, 0.)]),
+        json!([point(0.4, 0.), point(0.4, 0.)]),
+        json!([point(0.4, 0.), point(0.3, 0.)]),
+        json!([point(0., 3.01)]),
+        json!([{"t":0,"x":0,"y":-3.01,"z":0}]),
+        json!([{"t":0,"x":0,"y":0,"z":2.01}]),
+    ] {
+        score["micPath"] = invalid;
+        let result = run(&score, &[]);
+        assert!(!result.status.success() && String::from_utf8_lossy(&result.stderr).contains("micPath"));
+        assert!(!dir.join("take.wav").exists());
+    }
+    score["stage"]["mic"] = json!(false);
+    score["micPath"] = json!([point(0., 0.)]);
+    let result = run(&score, &[]);
+    assert!(!result.status.success() && String::from_utf8_lossy(&result.stderr).contains("stage.mic"));
+    for name in ["score.json", "face.json", "voice.tele", "motion.csv"] {
+        fs::remove_file(dir.join(name)).unwrap();
+    }
+    fs::remove_dir(dir).unwrap();
+}
