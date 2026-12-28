@@ -30,7 +30,7 @@ impl Frame {
 }
 
 /// The heel, metatarsal heads and great toes support the vertical load.
-/// A reclined support takes the component normal to the back. Outside
+/// A reclined support takes the component normal to the tilted support plane. Outside
 /// the support polygon a couple must be supplied by an external support.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct Support {

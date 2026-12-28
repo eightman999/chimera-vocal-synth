@@ -109,7 +109,7 @@ fn condensed_step_balances_every_mass_and_all_three_generalized_forces() {
             let rest = 0.006 * 4. * fill * (1. - fill);
             let ku = 0.48 * 1.0e6 * DOME_AREA * DOME_AREA;
             let fu = ku * (rest - b.tilt - 0.042*(b.tilt-u)/dt);
-            let fh = 240. * (0.04*(mean-b.reference) - b.height - 0.056*((b.height-h)/dt-0.04*VC/DOME_AREA*(-0.35*flow+rate)));
+            let fh = 240. * (0.04*(mean-b.reference.unwrap()) - b.height - 0.056*((b.height-h)/dt-0.04*VC/DOME_AREA*(-0.35*flow+rate)));
             worst = worst.max((fu+f[2]).abs()).max((fh+f[3]).abs());
             let pa = (f[1] - 0.04 * fh) / (DOME_AREA * PASCAL) + b.effort;
             worst = worst.max((pr + f[0] / (RIB_AREA * PASCAL)).abs());
@@ -145,5 +145,26 @@ fn moving_the_piston_faster_pulls_the_loads_then_they_settle() {
         body.reset();
         assert_eq!(body.readings(), [0.; 8]);
         assert!(body.loads().all(|p| p.velocity_m_s == 0. && p.displacement_m == 0.));
+    }
+}
+
+#[test]
+fn the_reclining_dome_displaces_the_ribs_without_creating_air() {
+    let dt = 0.001;
+    for s in [0.55, 1., 1.35] {
+        let mut body = Body::new(s, dt);
+        let mut shift = 0.;
+        let mut v = 0.38;
+        for j in 0..2800 {
+            if j == 0 { body.configure(Stage { recline: 90., ..Stage::default() }); }
+            if j == 800 { body.configure(Stage::default()); }
+            let flow = if j < 900 { -0.18 } else { 0. };
+            let (rate, _) = body.step(sample(dt, flow, v, shift, 0.));
+            shift += dt * rate;
+            v += dt * flow;
+            let [_, rib, front, rear, ..] = body.readings();
+            let air = (rib*RIB_AREA - 0.5*(front+rear)*DOME_AREA) * s*s;
+            assert!((air-v*VC*s*s*s).abs() < 1e-14, "volume error {} mL", (air-v*VC*s*s*s)*1e6);
+        }
     }
 }

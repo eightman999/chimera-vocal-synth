@@ -141,7 +141,7 @@ pub struct BodyLoad {
     pub velocity_m_s: f64,
 }
 
-/// Static reactions for the posed body. The back rest is normal to the torso.
+/// Static reactions for the posed body. The support plane follows recline, independent of trunk lean.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Balance {
     pub weight_n: f64,
@@ -162,7 +162,7 @@ pub(super) struct Body {
     lift_goal: f64,
     lift: f64,
     effort: f64,
-    reference: f64,
+    reference: Option<f64>,
     height: f64,
     tilt: f64,
     gap: f64,
@@ -175,7 +175,7 @@ impl Body {
         let mut b = Self {
             size, dt, stage: Stage::default(), pose: Support::default(),
             springs: [Spring::default(); N], particles: [Motion::default(); N],
-            lift_goal: 0., lift: 0., effort: 0., reference: 0., height: 0., tilt: 0.,
+            lift_goal: 0., lift: 0., effort: 0., reference: None, height: 0., tilt: 0.,
             gap: 0., initialized: false, motion: [0.; 8],
         };
         b.configure(Stage::default());
@@ -203,11 +203,16 @@ impl Body {
         let stiffness = DOME_AREA * DOME_AREA * self.size * 1.0e6 * (2.2 + s.brace);
         self.lift_goal = (abdominal * G / stiffness) * self.pose.unloading;
         if s.motion == 0. {
-            self.reset();
+            self.reset_motion();
         }
     }
 
     pub fn reset(&mut self) {
+        self.reference = None;
+        self.reset_motion();
+    }
+
+    fn reset_motion(&mut self) {
         self.initialized = false;
         self.motion = [0.; 8];
         self.particles.fill(Motion::default());
@@ -236,10 +241,6 @@ impl Body {
         self.motion
     }
 
-    pub fn enabled(&self) -> bool {
-        self.stage.motion > 0.
-    }
-
     pub fn denormals(&self) -> usize {
         self.particles.iter().filter(|p| is_denormal(p.z) || is_denormal(p.velocity)).count()
             + self.motion.iter().filter(|x| is_denormal(**x)).count()
@@ -253,8 +254,20 @@ impl Body {
         let gain = self.stage.motion;
         let rib_m = VC * s / RIB_AREA;
         let dome_m = VC * s / DOME_AREA;
+        // Capture before the bypass. An edit may disable coupling while
+        // the singer keeps exhaling, without starting a new breath.
+        let reference = *self.reference.get_or_insert(-dome_m * w.abdomen);
+        if gain == 0. {
+            return (w.drive / w.impedance, 0.);
+        }
         let work = VC * s * s * s * PASCAL;
-        let rib = rib_m * w.rib;
+        // At fixed lung volume a cranial lift of the dome requires
+        // equal swept volume at the ribs. Move both rest surfaces
+        // together, including their velocities in the organ solve.
+        if !self.initialized {
+            self.lift = self.lift_goal;
+        }
+        let rib = rib_m * w.rib + self.lift * (DOME_AREA / RIB_AREA);
         let mut mean = -dome_m * w.abdomen + self.lift;
         let volume = w.rib + w.abdomen;
         // During a sustained expiration the posterior dome tends to move
@@ -264,9 +277,6 @@ impl Body {
         let target = 0.006 * s * 4. * fill * (1. - fill);
         if !self.initialized {
             self.initialized = true;
-            self.lift = self.lift_goal;
-            mean = -dome_m * w.abdomen + self.lift;
-            self.reference = -dome_m * w.abdomen;
             self.tilt = target;
             self.height = self.pose.head;
             self.effort = self.pose.brace;
@@ -279,7 +289,7 @@ impl Body {
         self.effort += dt / (dt + self.pose.tau) * (self.pose.brace - self.effort);
         tiny(&mut self.lift);
         tiny(&mut self.effort);
-        let rib_rate = w.fraction * w.flow * rib_m;
+        let rib_rate = w.fraction * w.flow * rib_m + lift_rate * (DOME_AREA / RIB_AREA);
         let mean_rate = -(1. - w.fraction) * w.flow * dome_m + lift_rate;
         let mut joint = Coupling::default();
         let ku = 0.48 * 1.0e6 * DOME_AREA * DOME_AREA * s;
@@ -290,7 +300,7 @@ impl Body {
         let arm = 0.040;
         let kh = 240. * s;
         let zh = kh * (dt + 0.056);
-        let fh = kh * (self.pose.head + arm * (mean - self.reference) - self.height);
+        let fh = kh * (self.pose.head + arm * (mean - reference) - self.height);
         joint.add(-arm * dome_m, 0., 1., fh + zh * arm * mean_rate, zh);
         joint.x += self.effort * work;
 

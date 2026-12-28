@@ -89,7 +89,7 @@ impl ChestWall {
         let na = 0.043 * ka;
         let drive = difference - (kr + ka) * self.shift + (na * a - nr * r) * flow;
         let impedance = nr + na + dt * (kr + ka);
-        let (rate, extra) = if let Some(body) = &mut self.body && body.enabled() {
+        let (rate, extra) = if let Some(body) = &mut self.body {
             let before = self.volume - REST - flow * dt;
             let rib = r * before + self.shift;
             body.step(Step {
@@ -210,6 +210,40 @@ mod tests {
     use super::super::human_voice::DEFAULT_SOURCE;
     use super::*;
     use crate::math::{TAU, sin};
+
+    #[test]
+    fn switching_coupling_during_an_exhalation_keeps_the_tracheal_reference() {
+        use crate::voice::stage::Stage;
+        // Allow the loads to settle after drawing the same amount of air.
+        // Starting muted or bypassing the middle must not change the final pose.
+        let dt = 0.002;
+        let run = |muted_from: usize| {
+            let mut w = ChestWall::new(1., dt);
+            w.ribs = 0.65;
+            w.volume = REST + 0.5;
+            for j in 0..2200 {
+                if j == muted_from { w.body.as_mut().unwrap().configure(Stage { motion: 0., ..Stage::default() }); }
+                if j == 600 { w.body.as_mut().unwrap().configure(Stage::default()); }
+                let flow = if j < 500 { -0.3 } else { 0. };
+                w.volume += dt * flow;
+                w.advance(flow, dt, 0.);
+                if j >= muted_from && j < 600 { assert_eq!(w.body.as_ref().unwrap().readings(), [0.; 8]); }
+            }
+            let end = w.body.as_ref().unwrap().readings()[5];
+            w.clear();
+            w.ribs = 0.65;
+            w.volume = REST + 0.2;
+            w.advance(0., dt, 0.);
+            assert!(w.body.as_ref().unwrap().readings()[5].abs() < 1e-5);
+            end
+        };
+        let all = run(usize::MAX);
+        assert!(all > 0.05);
+        for start in [0, 250] {
+            let reconnected = run(start);
+            assert!((reconnected - all).abs() < 1e-8, "{reconnected} vs {all} cm");
+        }
+    }
 
     #[test]
     fn both_walls_see_one_pressure_and_account_for_the_work_once() {
