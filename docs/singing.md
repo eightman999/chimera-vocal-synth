@@ -210,9 +210,10 @@ model, including after a fit.
 
 You can include the four **Mechanics** dials in a second pass with Tissue on.
 Fit leaves **Asymmetry** and **Abdomen** as you set them. While the panel
-is open it can reuse the last ordinary search on the same measured vowels
-and starting voice. Trying the extra dials only needs the new simulations.
-Closing the panel discards this result.
+is open, **Try again** measures the selected vowels afresh. If the measurements
+and starting voice match, it reuses the completed trials, including any
+throat or tissue refinement you already tried. It keeps the numbers in
+memory only. Replacing a clip or closing the panel discards them.
 
 The table shows changes to Size, Throat, Thickness, Tube, Fossa, Pressed,
 Breathy and Bright. The RMS gap in dB measures the difference in relative

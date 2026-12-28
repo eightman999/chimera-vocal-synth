@@ -136,7 +136,9 @@ test("a held vowel yields dial suggestions without changing the instrument or ca
   const copy = pcm.slice();
   const progress: number[] = [];
   // A stale opt-in cannot enable the extended search on the pulse source.
-  const result = fitVowels({ module: wasmModule, basis, fitTissue: true, clips: [{ pcm, rate: PROBE_RATE, vowel: "a" }] }, (p) => progress.push(p));
+  const retry: FitRetry = {};
+  const request = { module: wasmModule, basis, fitTissue: true, clips: [{ pcm, rate: PROBE_RATE, vowel: "a" as const }] };
+  const result = fitVowels(request, (p) => progress.push(p), retry);
   expect(progress.length).toBe(33);
   expect(progress.at(-1)).toBe(1);
   expect(progress.every((p, i) => p > (progress[i - 1] ?? 0))).toBe(true);
@@ -149,6 +151,14 @@ test("a held vowel yields dial suggestions without changing the instrument or ca
     (p) => steps.push(p))).toEqual(result);
   expect(steps).toHaveLength(33);
   expect(JSON.stringify(result).length).toBeLessThan(500);
+  const trials = Object.values(retry.plain!.trials!);
+  expect(trials.length).toBeGreaterThan(1);
+  expect(trials.length).toBeLessThanOrEqual(33);
+  expect(trials.every((e) => typeof e === "number" && e >= 0)).toBe(true);
+  const repeated: number[] = [];
+  expect(fitVowels(request, (p) => repeated.push(p), retry)).toEqual(result);
+  expect(repeated).toEqual(progress);
+  expect(result).not.toHaveProperty("trials");
   expect(basis).toEqual(original);
   expect(pcm).toEqual(copy);
   // A different vowel at a different pitch comes solely from a fresh engine.
@@ -210,7 +220,7 @@ test("opt-in tissue refinement adds at most eight trials, keeps the normal fit a
   expect(singer).toEqual(original);
 }, 45000);
 
-test("placement matches an exhaustive fixed grid, and switching refinements reuses only the plain fit", () => {
+test("each refinement starts from the plain fit and reuses only matching trials", () => {
   const singer = { ...basis, tissue: 1, source: { ...basis.source, larynxHeight: -0.23, pharynxWidth: 1.06, restGap: 0.96 } };
   const original = structuredClone(singer);
   const probe = vowelProbe(wasmModule, singer);
@@ -245,10 +255,17 @@ test("placement matches an exhaustive fixed grid, and switching refinements reus
   expect(fresh).toEqual(best);
   expect(fresh.after).toBeLessThan(plain.after);
   expect(fresh.dials.source).not.toHaveProperty("restGap");
+  const shapeErrors = structuredClone(retry.plain!.trials!);
+  expect(Object.keys(shapeErrors)).toHaveLength(8);
   const tissue = run(retry, "tissue", 8);
   expect(tissue.dials.source).not.toHaveProperty("larynxHeight");
   expect(tissue.dials.source).not.toHaveProperty("pharynxWidth");
+  const both = structuredClone(retry.plain!.trials!);
+  expect(Object.keys(both)).toHaveLength(16);
+  expect(both).toMatchObject(shapeErrors);
   expect(run(retry, "placement", 8)).toEqual(fresh);
+  expect(run(retry, "tissue", 8)).toEqual(tissue);
+  expect(retry.plain!.trials).toEqual(both);
   expect(run(retry, "plain", 1)).toEqual(plain);
   // Even a perfect trial cannot beat this checkpoint by the displayed 0.001 dB.
   const nearExact = { ...retry, plain: { ...retry.plain!, error: 0.0005 ** 2 } };

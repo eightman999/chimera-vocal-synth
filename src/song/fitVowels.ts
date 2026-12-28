@@ -116,21 +116,24 @@ export function fitVowels({ module, clips, basis, fitTissue, fitPlacement }: Fit
   // Try again can change just the refinement. Compare the entire starting
   // voice and exact inputs to the loss, in order. The same pitch alone says
   // nothing about the harmonic levels. Never keep a clip or a PCM view.
-  const observations = retry && basis.tissue === 1
+  const observations = retry
     ? JSON.stringify([basis, refs.map(({ vowel, hz, levels }, i) => [vowel, clips[i].rate, hz, ...levels])])
     : undefined;
   const previous = retry?.module === module ? retry.plain : undefined;
-  const plain = previous && previous.observations === observations ? previous : undefined;
-  const probe = vowelProbe(module, basis);
+  const saved = previous && previous.observations === observations ? previous : undefined;
+  const plain = basis.tissue === 1 ? saved : undefined;
+  // A fresh worker still checks the input. Avoid instantiating the engine
+  // when all trials can be replayed from this dialog's scalar errors.
+  let probe: ReturnType<typeof vowelProbe> | undefined;
   const initial = voiceDials(basis);
   const start = { ...initial.body, ...initial.source };
-  const loss = (dials: VoiceDials, penalty = 0, limit = Infinity) => {
+  const evaluate = (dials: VoiceDials, penalty = 0, limit = Infinity) => {
     let sum = 0;
     for (const { vowel, hz, levels } of refs) {
       // All remaining squared errors are nonnegative. Skip the expensive
       // renders once even a perfect match on every remaining vowel loses.
       if (sum / refs.length + penalty >= limit) return Infinity;
-      const pcm = probe(dials, vowel, hz, basis.tissue === 1 ? "fit" : false);
+      const pcm = (probe ??= vowelProbe(module, basis))(dials, vowel, hz, basis.tissue === 1 ? "fit" : false);
       if (!pcm) return Infinity;
       const trial = harmonicLevels(pcm, PROBE_RATE, hz);
       let distance = 0;
@@ -140,6 +143,16 @@ export function fitVowels({ module, clips, basis, fitTissue, fitPlacement }: Fit
     return sum / refs.length;
   };
 
+  // The tissue search already saves its ordinary pass. Remember only
+  // the two optional grids, or the ordinary trials for the pulse source.
+  // Early exits depend on the exact cutoff, so include it in the key.
+  const trials = { ...saved?.trials };
+  const replay = (dials: VoiceDials, penalty = 0, limit = Infinity) => {
+    if (!observations) return evaluate(dials, penalty, limit);
+    const key = JSON.stringify([dials, penalty, limit]);
+    return trials[key] ??= evaluate(dials, penalty, limit);
+  };
+  const loss = basis.tissue === 1 ? evaluate : replay;
   const original = plain?.original ?? loss(initial);
   if (!Number.isFinite(original)) throw new Error("No steady simulated vowel at the reference pitch");
   let best = plain?.dials ?? initial, cost = original, error = plain?.error ?? original;
@@ -177,13 +190,13 @@ export function fitVowels({ module, clips, basis, fitTissue, fitPlacement }: Fit
   }
   // Keep the unrounded error before the optional pass. The two versions
   // must compare the same candidates, even at the 0.001 dB threshold.
-  const checkpoint = observations ? { observations, dials: structuredClone(best), original, error } : undefined;
+  const checkpoint = observations ? { observations, dials: structuredClone(best), original, error, trials } : undefined;
   // Every point in the grid starts from the same plain fit. Apply the
   // display threshold against that fit, not against an earlier grid point.
   const centre = best, plainError = error;
   for (const patch of placement) {
     const candidate = { body: centre.body, source: { ...centre.source, ...patch } };
-    const e = loss(candidate, 0, error);
+    const e = replay(candidate, 0, error);
     if (e < error && Math.sqrt(plainError) - Math.sqrt(e) >= 0.001) {
       best = candidate;
       error = e;
@@ -196,7 +209,7 @@ export function fitVowels({ module, clips, basis, fitTissue, fitPlacement }: Fit
       const value = Math.max(min, Math.min(max, Math.round(100 * (centre + sign * step)) / 100));
       if (value !== centre) {
         const candidate = { body: best.body, source: { ...best.source, [key]: value } };
-        const e = loss(candidate, 0, error);
+        const e = replay(candidate, 0, error);
         // Ignore differences smaller than the displayed precision (0.001 dB).
         if (Math.sqrt(error) - Math.sqrt(e) >= 0.001) {
           best = candidate;

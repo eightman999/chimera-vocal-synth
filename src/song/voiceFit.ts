@@ -48,11 +48,11 @@ export interface VoiceFit {
   pitches: { vowel: Vowel; hz: number }[];
 }
 
-/** One dialog's completed first pass. Never include it in the applied or saved voice.
+/** One dialog's completed first pass and exact trial errors. Never include it in the applied or saved voice.
  * The worker checks the freshly measured vowels before using these squared errors. */
 export interface FitRetry {
   module?: WebAssembly.Module;
-  plain?: { observations: string; dials: VoiceDials; original: number; error: number };
+  plain?: { observations: string; dials: VoiceDials; original: number; error: number; trials?: Record<string, number> };
 }
 
 export interface FitRequest {
