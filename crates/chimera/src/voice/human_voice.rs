@@ -912,12 +912,13 @@ impl HumanVoice {
         g.vibrato_pulse = clamp(s.vibrato_pulse, 0.0, 1.0);
         g.drift = s.drift;
         // A score controls vibrato. Even without a score the gate can be
-        // partly open or releasing. Keep the last breath's effort for the
-        // rest of this control interval: restoring full pressure on a knob
-        // edit would briefly narrow the ventricular slit.
+        // partly open or releasing. Keep the last breath's effort on the
+        // moving folds until the next tick: restoring full pressure on a
+        // knob edit would briefly narrow the ventricular slit. The original
+        // pulse source takes pressure changes immediately.
         if self.score.size() == 0 {
             g.vibrato_depth = s.vibrato_depth;
-            if self.ctrl_counter == 0 {
+            if s.tissue < 0.5 || self.ctrl_counter == 0 {
                 g.effort = effort_at(s.pressure);
             }
         }

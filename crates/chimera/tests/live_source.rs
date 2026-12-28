@@ -7,6 +7,19 @@ use chimera::phonetics::sing::{NoteOnOptions, plan_note_on};
 use chimera::voice::human_voice::{HumanVoice, SourcePatch};
 
 #[test]
+fn the_original_pulse_still_takes_an_explicit_pressure_change_immediately() {
+    let mut voice = HumanVoice::with_defaults(48000.0);
+    let mut initial = voice.clone();
+    let unvoice = SourcePatch { voiced: Some(false), pressure: Some(12.0), ..SourcePatch::NONE };
+    initial.set_source(&unvoice);
+    voice.set_gate(1.0);
+    voice.render(&mut [0.0; 96]);
+    assert_ne!(voice.glottis.params.effort, initial.glottis.params.effort);
+    voice.set_source(&unvoice);
+    assert_eq!(voice.glottis.params.effort, initial.glottis.params.effort);
+}
+
+#[test]
 fn a_live_edit_cannot_restore_full_effort_between_breath_updates() {
     for fs in [16000, 48000] {
         for releasing in [false, true] {
