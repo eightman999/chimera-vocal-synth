@@ -2,7 +2,7 @@
 
 **Sing → Voice → Stage** opens a panel while the song plays. Turn on **Virtual mic** to hear
 the placement. Drag the point from above or type the distances. **Posture** changes the
-performer. **Throat** lets you compare two measured singing adjustments. The transport is
+performer. **Parts** changes individual masses. **Throat** lets you compare two measured singing adjustments. The transport is
 the same one used to start and stop the song. You can also start Record video, then open
 Stage and move the mic during the take.
 
@@ -84,6 +84,51 @@ A live edit takes about 10 ms. Small path-length changes move a delay tap. A jum
 least 4 cm blends two paths to avoid an extreme pitch sweep. The last of several changes
 during a transition waits for that transition to finish. Enabling the mic during playback
 first fills its delay history. A new take starts with a silent past.
+
+## Change one part at a time
+
+Open **Stage → Parts**. Search for `FJ3131` (diaphragm) or `left lung`. Choose a part and
+move the mass slider while singing. **Changed** filters the list to the edits. Use the
+JSON buttons to keep a combination for later. Each file replaces the whole set of edits.
+For example, save this as `parts.json` to change two of the 2,134 parts.
+
+```json
+{ "bodyMass": { "FJ3131": 1.4, "left_lung": 0.85 } }
+```
+
+```sh
+cargo run --release -p chimera-cli -- render notes note.json changed --body-mass parts.json --motion changed.csv
+```
+
+Alternatively put the same `bodyMass` property directly in the note file and omit
+`--body-mass`. Use exact IDs from [parts.tsv](../tools/anatomy/parts.tsv) and factors
+between 0.5 and 1.5 inclusive. Omitted IDs keep their usual mass. An absent part at an
+atlas endpoint stays absent. Use `{"bodyMass":{}}` to restore the reference.
+
+Each edit adds or removes mass at its measured location in both reference bodies.
+The parallel-axis theorem gives the new inertia about the shifted link centre. Total
+body mass changes too. If a part belongs to a moving group, the same edit changes
+the group's inertia relative to its support. Geometry, attachment, response frequency
+and muscle force limits stay fixed. A heavier great toe and pressing harder on that
+toe are separate experiments. The vocalis entries contribute to neck load. The tissue
+solver has its own effective vibrating mass, which cannot be inferred from the weight
+of a whole muscle.
+
+Try the note above with just the indicated parts at 1.2 times their mass. Subtract
+the reference column `pressure_delta_cmH2O` from the corresponding edited column
+at each of the 169 frames and take the largest absolute value.
+
+| Edited parts | Change in the model's body contribution (cm H₂O) |
+|---|---:|
+| Both great toe tips (FJ3182, FJ3192) | 0.00000091 |
+| Both gluteus maximus muscles (FJ1418, FJ1418M) | 0.00062 |
+| Left lung (left_lung) | 0.00218 |
+| Diaphragm (FJ3131) | 0.02032 |
+| Liver (all five entries of the liver group) | 0.02762 |
+
+These are sensitivity checks in one pose. They do not establish the effect of training
+or the audibility of any of the edits. With Coupling at zero, the support readings
+still change but these edits leave the audio unchanged.
 
 ## From posture to pressure
 
@@ -204,13 +249,15 @@ sagittal variance per item and reference column. Keep the large original files o
 python3 tools/anatomy/reduce.py isa_BP3D_4.0_obj_99.zip gait2392_millard2012muscle.osim --check --audit mass.csv
 cargo test -p chimera --lib voice::body
 cargo test -p chimera --test whole_body --test recording_position
-cargo test -p chimera-cli --test stage
+cargo test -p chimera-cli --test stage --test body_mass
 bun run wasm
-bun test tests/throat.test.ts tests/stage-controls.test.ts tests/stage-worklet.test.ts
+bun test tests/throat.test.ts tests/stage-controls.test.ts tests/stage-worklet.test.ts tests/body-mass.test.ts
 ```
 
 The reducer checks the SHA-256 of both archives. Without `--check` it regenerates
-`crates/chimera/src/voice/body/atlas.rs`. The smaller measurements from the additional atlases
+`crates/chimera/src/voice/body/atlas.rs` and `tools/anatomy/parts.tsv`.
+The table contains 2,103 distinct BodyParts3D IDs and 31 supplementary entries.
+The smaller measurements from the additional atlases
 are explicit inputs in the reducer. The check covers the reduction from these values,
 not a fresh registration of those source meshes.
 
@@ -253,7 +300,8 @@ executable, recording, MRI image or source model file ships in the engine.
   Lluís Vinent Juanico, Gauthier Kervyn and contributors,
   [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/).
   Registered and integrated the coccyx and three mirrored pairs of ossicles. These
-  supplemental measurements in `SUBDIVISIONS` are shared under the same terms.
+  supplemental measurements in `SUBDIVISIONS` and the corresponding seven entries
+  in `parts.tsv` are shared under the same terms.
 * [OpenSim Gait2392](https://opensimconfluence.atlassian.net/wiki/spaces/OpenSim/pages/53090607/Musculoskeletal%2BModels),
   S. L. Delp, J. P. Loan, M. G. Hoy, F. E. Zajac, E. L. Topp, J. M. Rosen,
   D. G. Thelen, F. C. Anderson and A. Seth, [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/).
