@@ -30,7 +30,7 @@ use chimera::phonetics::finnish;
 use chimera::phonetics::japanese;
 use chimera::phonetics::turkish;
 use chimera::phonetics::{Intonation, Phrase, Plan, Syllable};
-use chimera::voice::human_voice::{DEFAULT_SOURCE, HumanVoice, SCOPE_POINTS, SourcePatch, VoiceTelemetry};
+use chimera::voice::human_voice::{DEFAULT_SOURCE, HumanVoice, SCOPE_POINTS, SourcePatch, VoiceTelemetry, VowelProfile};
 use chimera::voice::stage::Stage;
 use chimera::voice::types::{voice_type, voice_types};
 use std::io::{BufWriter, Read, Write};
@@ -924,7 +924,7 @@ fn body_masses(value: &serde_json::Value) -> Result<Vec<[f64; 11]>, String> {
     Ok(changes)
 }
 
-/// A melody from a JSON file: `{"bpm", "lyrics", "notes": [[midi, beats], ...], "preset"?, "natural"?, "vibrato"?, "support"?, "gain"?, "openness"?, "style"?, "posture"?, "nasal"?, "meter"?, "upbeat"?, "accent"?, "kobushi"?, "shakuri"?, "fall"?, "vibratoLate"?, "register"?, "pitchAdapt"?, "lungs"?, "catchBreath"?, "vibratoPulse"?, "vibratoShape"?, "softness"?, "voice"?, "body"?, "source"?, "stage"?, "bodyMass"?}`.
+/// A melody from a JSON file: `{"bpm", "lyrics", "notes": [[midi, beats], ...], "preset"?, "natural"?, "vibrato"?, "support"?, "gain"?, "openness"?, "style"?, "posture"?, "nasal"?, "meter"?, "upbeat"?, "accent"?, "kobushi"?, "shakuri"?, "fall"?, "vibratoLate"?, "register"?, "pitchAdapt"?, "lungs"?, "catchBreath"?, "vibratoPulse"?, "vibratoShape"?, "softness"?, "voice"?, "body"?, "source"?, "stage"?, "bodyMass"?, "vowelDynamics"?, "vowelProfile"?}`.
 /// `"bodyMass"` maps part IDs to mass multipliers in 0.5..=1.5. Supply it in the score or a separate file.
 /// The score's optional `"stage"` holds posture and recording geometry, independent of `--voice-file`.
 /// `{"mic":true,"micX":0,"micY":0.5,"micZ":0,"micWidth":0.17}` writes stereo, including with `--float`.
@@ -1052,6 +1052,15 @@ pub fn notes(ctx: &Ctx, a: &[String]) -> Result<(), String> {
         Some(_) => return Err("stage must be an object".into()),
     };
     let path = mic_path(j.get("micPath"), stage)?;
+    let profile = match j.get("vowelProfile") {
+        None => VowelProfile::Mean,
+        Some(value) => serde_json::from_value(value.clone()).map_err(|e| format!("vowelProfile: {e}"))?,
+    };
+    let dynamics = match j.get("vowelDynamics") {
+        None => 0.0,
+        Some(v) => v.as_f64().filter(|x| (0.0..=1.0).contains(x))
+            .ok_or("vowelDynamics must be a number between 0 and 1")?,
+    };
     let bpm = j["bpm"].as_f64().ok_or("bpm missing")?;
     let preset = match j.get("preset") {
         None => kind.map_or("", |k| k.style),
@@ -1118,6 +1127,7 @@ pub fn notes(ctx: &Ctx, a: &[String]) -> Result<(), String> {
     let mut v = HumanVoice::new(FS, mix.body(), 2);
     let first = raw.iter().find(|n| n[0] > 0.0).ok_or("no notes")?;
     v.set_stage(stage);
+    v.set_vowel_dynamics(dynamics, profile);
     if !changes.is_empty() {
         v.set_body_masses(changes.into_iter())?;
     }

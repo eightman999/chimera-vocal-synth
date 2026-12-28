@@ -28,6 +28,8 @@ usage: chimera <command> [args] [--float]
                  (--voice-file uses the person from Sing's Save voice with the score's words, notes and style)
                  (set \"bodyMass\": {\"FJ3131\": 1.1, \"left_lung\": 0.9} in the score or --body-mass file,
                  using part IDs from tools/anatomy/parts.tsv and mass multipliers from 0.5 to 1.5)
+                 (optional \"vowelDynamics\" 0 to 1 blends the sung /a/ response to breath pressure,
+                 \"vowelProfile\" chooses mean, soprano, mezzo, tenor or baritone)
                  (melody file; midi <= 0 is a rest; \"lang\": \"tr\", \"es\" or \"fi\" reads Latin script accordingly;
                  \"dialect\": \"neutro\", \"rioplatense\", or \"castellano\" selects Spanish;
                  --artic also writes the articulators at 100 Hz;
