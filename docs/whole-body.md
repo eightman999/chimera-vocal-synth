@@ -9,7 +9,8 @@ Stage and move the mic during the take.
 Stage and the voice have different lifetimes. The mic starts off. Its position and the body
 controls are for the current session and stay out of a saved voice. Switching out of Sing
 removes them from the audio path. **Throat changes the two existing Person → Shape dials**
-and travels with the voice. Undo restores just those two values from when Stage opened.
+and travels with the voice. Breath also edits the voice. Undo restores shape,
+pressure and the opening response from when Stage opened.
 The plug-in host has no Stage dialog.
 
 ## Try it with one note
@@ -239,6 +240,86 @@ jaw and lip controls stay independent. In the separate dynamic MRI dataset a rea
 of likely note boundaries supports a correlation around 0.633 for the reported group of
 notes. A correlation does not supply a mechanical transmission ratio.
 
+## Respond to a change in loudness
+
+Use **Stage → Throat → Vowel dynamics** with Tissue and Natural on. Choose a
+reference, turn **Opening response** up and sing a held /a/. Compare **Breath**
+at 6.5, 9 and 12 cm H₂O. Changing Breath edits the voice. The choice of reference
+and the response amount last for this session. Changing a reference leaves pitch
+range, body and vocal fold properties alone. The Throat Undo button also restores
+the original pressure and response.
+
+In a notes file, add the two properties below at the top level. The response
+ranges from 0 (the normal movement) to 1. The pressure goes inside `source`.
+
+```json
+{
+  "lyrics": "a", "lang": "es", "notes": [[60, 1]], "bpm": 60,
+  "voice": "mezzo", "preset": "solo", "vibrato": 0,
+  "vowelDynamics": 1, "vowelProfile": "mezzo",
+  "source": { "pressure": 12, "natural": 1, "tissue": 1, "lungs": 1, "lungSupport": 0.85 },
+  "stage": { "recline": 90 }
+}
+```
+
+### From measurements to motion
+
+Echternach et al. recorded /a/ at three loudness levels in 12 classical singers
+lying down. For each pitch and voice class, take the difference of the means
+in Fig. 5. The values below are changes in mm from the middle condition (mf).
+**Positive** means further open for lips and jaw, lower for the larynx.
+The mean weights the 26 pitch and class pairs equally (eight soprano and six
+in each other group). The soft condition can shift in either direction.
+
+| `vowelProfile` | Lips pp | Lips ff | Jaw pp | Jaw ff | Larynx pp | Larynx ff |
+|---|---:|---:|---:|---:|---:|---:|
+| mean (default) | −1.55 | 6.85 | −0.44 | 3.64 | −0.69 | 5.30 |
+| soprano | −1.62 | 6.16 | −0.44 | 4.17 | −0.97 | 3.09 |
+| mezzo | −4.95 | 8.81 | −5.41 | 5.39 | −5.41 | 5.20 |
+| tenor | 0.96 | 4.53 | 1.77 | 2.10 | 3.13 | 8.78 |
+| baritone | −0.55 | 8.14 | 2.32 | 2.72 | 0.58 | 4.88 |
+
+Breath is a command. We assign the three pressure landmarks above to pp, mf
+and ff, interpolate linearly on each side of mf and hold outside. The study
+did not measure those pressures. We use the differences in a reference-size
+head. Jaw opening in the engine is incisor travel, so only changes are
+comparable with a jaw distance measured from a different landmark. The
+existing jaw rotation carries the tongue. A sagittal pharynx width cannot
+supply a change in cross-sectional area or tongue root position by itself.
+
+The response blends into the normal forte adjustment on scored /a/, /a̠/
+and /ɑ/ before the motion of the articulators. It follows the open vowel's
+weight in a blend, yields to consonants and vanishes at lip closure. Natural
+scales the movement. Tissue, pressure, body motion and vocal tract limits
+remain active. The engine never assigns pitch or sample gain from this table.
+
+### Accuracy and limits
+
+Render the single note above at each level and pitch with `--artic`. Use the
+corresponding voice for each class, with the major scale from A4 to A5 for
+soprano, G3 to E4 for mezzo and baritone, and C4 to A4 for tenor. Use
+separate notes with the same 0.3 s start and no vibrato. Average the central
+600 ms of each second and scale the template coordinates to mm. Compare
+ff minus pp at each pitch. The table gives the **mean absolute difference**
+in mm over 26 pairs. The reference curves were built from these same means.
+
+| Response | Lip opening | Jaw opening | Larynx descent |
+|---|---:|---:|---:|
+| Standard | 6.38 | 3.83 | 5.26 |
+| 100%, mean | 3.57 | 3.94 | 2.46 |
+| 100%, corresponding group | 2.24 | 1.48 | 1.74 |
+
+We also checked how well the reference data alone predict another singer.
+Average each sequence in the supplementary table over usable frames (6,918
+frames in 36 sequences). Subtract pp from ff per person. Leave out all
+three sequences of that person. Predict their change with the remaining
+11 people or with the two others in their group. Mean absolute differences
+for lip, jaw and larynx were 3.89, 4.32 and 4.15 mm with all 11, and 4.34,
+2.53 and 5.56 mm within group. The order held after trimming six or twelve
+frames at each end. The sequences are time-weighted and the group sizes
+are small. The reference choice stays manual. Neither check measures how
+human the result sounds.
+
 ## How the body is reduced
 
 From the repository root, with Python 3.11 or later and NumPy, use the two source files
@@ -249,7 +330,7 @@ sagittal variance per item and reference column. Keep the large original files o
 python3 tools/anatomy/reduce.py isa_BP3D_4.0_obj_99.zip gait2392_millard2012muscle.osim --check --audit mass.csv
 cargo test -p chimera --lib voice::body
 cargo test -p chimera --test whole_body --test recording_position
-cargo test -p chimera-cli --test stage --test body_mass
+cargo test -p chimera-cli --test stage --test body_mass --test vowel_dynamics
 bun run wasm
 bun test tests/throat.test.ts tests/stage-controls.test.ts tests/stage-worklet.test.ts tests/body-mass.test.ts
 ```
@@ -326,7 +407,11 @@ executable, recording, MRI image or source model file ships in the engine.
 * [Mainka et al. (2015), supporting table S1 and Fig. 2](https://journals.plos.org/plosone/article?id=10.1371/journal.pone.0132241),
   [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Recomputed paired differences
   and ratios and fitted the two static controls. [Echternach et al. (2016)](https://journals.plos.org/plosone/article?id=10.1371/journal.pone.0153792)
-  is the separate dynamic MRI study of articulation and loudness.
+  is the separate dynamic MRI study of articulation and loudness. We digitized
+  [Fig. 5](https://journals.plos.org/plosone/article?id=10.1371/journal.pone.0153792#pone-0153792-g005),
+  computed within-pitch contrasts, averaged by group and checked transfer across
+  singers with [S1 Table](https://doi.org/10.1371/journal.pone.0153792.s003),
+  [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
 * [Zhang (2016)](https://doi.org/10.1016/j.jvoice.2015.09.015) for the compliance scale.
   The 35% relaxed lung level instead uses the speech reference discussed by
   [Desjardins et al.](https://doi.org/10.1121/10.0005063).
