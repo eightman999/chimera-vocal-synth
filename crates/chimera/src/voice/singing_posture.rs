@@ -284,6 +284,35 @@ impl Handoff {
     }
 }
 
+/// A stop may still be closing when the next consonant starts.
+#[derive(Clone, Copy)]
+struct StopReturn {
+    weight: f64,
+    target: f64,
+    progress: f64,
+}
+
+impl StopReturn {
+    fn adduct(self, air: &mut Blended, drive: f64) {
+        let other = air.weight - self.weight;
+        // A second opening takes over once it can drive abduction
+        // alone (weight 2), or carries as much weight as this stop.
+        let limit = js_min(2.0, self.weight);
+        if other >= limit || air.weight <= 0.0 {
+            return;
+        }
+        let keep = smoothstep(0.5 * drive, drive, 1.0 - self.progress);
+        if other <= 0.0 {
+            air.value *= keep;
+        } else {
+            // Fade just the stop's share of the weighted sum. Switching
+            // on the first nonzero weight can reopen it in a single tick.
+            let share = self.weight / air.weight * smoothstep(limit, 0.0, other);
+            air.value -= share * self.target * (1.0 - keep);
+        }
+    }
+}
+
 #[derive(Default)]
 pub(super) struct SingingPosture {
     pub(super) scored_pitch: bool,
@@ -298,8 +327,7 @@ pub(super) struct SingingPosture {
     palatal: f64,
     release: f64,
     other_opening: f64,
-    /// Active weight and fraction of the return ramp after a held aspiration.
-    stop_return: Option<(f64, f64)>,
+    stop_return: Option<StopReturn>,
     // Fractions of the breath taken up by the working folds this tick.
     pickup: f64,
     settled: f64,
@@ -401,7 +429,11 @@ impl SingingPosture {
                 if t > g.t1 && g.ramp_out == 0.045 && g.strength == 6.0
                     && g.tag.is_none() && g.label_str() == "aspiration"
                 {
-                    self.stop_return = Some((g.strength * activation, (t - g.t1) / g.ramp_out));
+                    // Only the strongest return can outweigh all other openings.
+                    let weight = g.strength * activation;
+                    if self.stop_return.is_none_or(|prev| prev.weight < weight) {
+                        self.stop_return = Some(StopReturn { weight, target: air, progress: (t - g.t1) / g.ramp_out });
+                    }
                 }
             }
         }
@@ -575,10 +607,8 @@ impl SingingPosture {
             // most of the closing ramp. At low pressure the folds then
             // take several more cycles to start. Begin adducting during
             // the ramp, after the requested hold, only for this stop.
-            let air = &mut b[ControlKey::ABDUCTION.index()];
-            if let Some((weight, u)) = self.stop_return && weight == air.weight && carry > 0.0 {
-                let drive = carry * clamp(s.natural, 0.0, 1.0);
-                air.value *= smoothstep(0.5 * drive, drive, 1.0 - u);
+            if let Some(stop) = self.stop_return && carry > 0.0 {
+                stop.adduct(&mut b[ControlKey::ABDUCTION.index()], carry * clamp(s.natural, 0.0, 1.0));
             }
             return;
         }
@@ -796,22 +826,29 @@ mod tests {
         Gesture::new(at, at, rise, fall, 6.0, target).label("intonation")
     }
 
-    #[test]
-    fn a_returning_stop_needs_the_opening_to_itself() {
+    fn stop_opening(t: f64, gestures: &[Gesture]) -> (f64, f64) {
         let source = VoiceSource { pressure: 6.5, ..supported() };
+        let mut score = GestureScore::new();
+        let f0 = Targets::default().with(ControlKey::F0, 440.0);
+        score.add(Gesture::new(0.0, 0.2, 0.03, 0.03, 6.0, f0).label("pitch"));
+        score.add_all(gestures);
+        let mut b = [Blended::default(); N_CONTROL];
+        let mut p = SingingPosture::default();
+        score.blend_with(t, &mut b, 0.0, |g, a| p.add(g, a, 1.0, t));
+        b[ControlKey::BREATH.index()] = Blended { weight: 2.0, value: 1.0, ..Default::default() };
+        let area = |air: Blended| air.value * js_min(1.0, 0.5 * air.weight);
+        let before = area(b[ControlKey::ABDUCTION.index()]);
+        p.connect(&mut b, &source, 0.0, true);
+        (before, area(b[ControlKey::ABDUCTION.index()]))
+    }
+
+    #[test]
+    fn a_returning_stop_respects_the_hold_and_other_full_openings() {
         let spread = Targets::default().with(ControlKey::ABDUCTION, 0.36);
         let stop = |fall| Gesture::new(0.0, 0.05, 0.035, fall, 6.0, spread).label("aspiration");
         let at = |t, gestures: &[Gesture]| {
-            let mut score = GestureScore::new();
-            score.add(pitch(0.2));
-            for &g in gestures { score.add(g); }
-            let mut b = [Blended::default(); N_CONTROL];
-            let mut p = SingingPosture::default();
-            score.blend_with(t, &mut b, 0.0, |g, a| p.add(g, a, 1.0, t));
-            b[ControlKey::BREATH.index()] = Blended { weight: 2.0, value: 1.0, ..Default::default() };
-            let before = b[ControlKey::ABDUCTION.index()].value;
-            p.connect(&mut b, &source, 0.0, true);
-            b[ControlKey::ABDUCTION.index()].value - before
+            let (before, after) = stop_opening(t, gestures);
+            after - before
         };
         let full = stop(0.045);
         assert_eq!(at(0.05, &[full]), 0.0);
@@ -819,6 +856,31 @@ mod tests {
         assert_eq!(at(0.07, &[full.tag(2.0)]), 0.0);
         assert_eq!(at(0.07, &[full, full.label("h")]), 0.0);
         assert_eq!(at(0.06, &[stop(0.02)]), 0.0);
+    }
+
+    #[test]
+    fn a_faint_next_consonant_cannot_reopen_a_returning_stop_in_one_tick() {
+        let spread = |amount| Targets::default().with(ControlKey::ABDUCTION, amount);
+        let stop = Gesture::new(0.0, 0.05, 0.035, 0.045, 6.0, spread(0.36)).label("aspiration");
+        let h = Gesture::new(0.1001, 0.15, 0.03, 0.035, 5.0, spread(0.33)).label("h");
+        let at = |t, pair: [Gesture; 2]| stop_opening(t, &pair).1;
+        // The second command begins between control ticks. Releasing
+        // the entire correction here used to jump straight back to 0.36.
+        let before = at(52.0 / 750.0, [stop, h]);
+        let after = at(53.0 / 750.0, [stop, h]);
+        eprintln!("stop into h {before:.6} -> {after:.6}");
+        assert!(before < 0.03 && (after - before).abs() < 0.02);
+        assert!((at(0.110, [stop, h]) - 0.33).abs() < 1e-12);
+        // The next opening retains its own area even while small.
+        let closed = Gesture::new(0.1001, 0.15, 0.03, 0.035, 5.0, spread(0.0)).label("h");
+        let t = 0.076;
+        let a = activation(&stop, t) * stop.strength;
+        let b = activation(&h, t) * h.strength;
+        let change = at(t, [stop, h]) - at(t, [stop, closed]);
+        assert!((change - 0.33 * b / (a + b)).abs() < 1e-12);
+        assert_eq!(at(t, [stop, h]), at(t, [h, stop]));
+        let later = Gesture { t1: 0.066, ..stop };
+        assert_eq!(at(0.086, [stop, later]), at(0.086, [later, stop]));
     }
 
     #[test]
