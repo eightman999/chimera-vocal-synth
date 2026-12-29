@@ -1759,7 +1759,7 @@ impl HumanVoice {
             // The gate can lag a quiet release by more than the lung
             // reaction time. Once vibration has stopped, prepare the
             // next onset before drawing the intake depth from the same RNG.
-            if self.glottis.voicing <= 0.5 && SingingPosture::can_lighten(&self.source) {
+            if self.glottis.voicing <= 0.5 && (self.source.raw > 0.0 || self.source.strain > 0.0) {
                 l.finish_voicing();
             }
             l.drawn = true;
@@ -1962,25 +1962,33 @@ mod attack_tests {
     fn a_quiet_release_cannot_swap_intake_depth_with_the_next_attack() {
         // The sung vowel is already silent. Its gate can take a few ms
         // longer than the lung reaction time to fall through LUNG_OFF.
-        let pair = |gate: f64| {
+        let pair = |gate: f64, pressure: f64, next: f64| {
             let mut v = HumanVoice::new(48000.0, BODY_FEMALE, 2);
             v.set_source(&SourcePatch {
-                pressure: Some(6.5), natural: Some(1.0), lungs: Some(1.0), lung_support: Some(0.45),
+                pressure: Some(pressure), natural: Some(1.0), lungs: Some(1.0), lung_support: Some(0.45),
                 tissue: Some(1.0), inhale: Some(1.0), raw: Some(0.3), ..SourcePatch::NONE
             });
             let air = Targets::default().with(ControlKey::BREATH, 1.0);
-            v.schedule(&[Gesture::new(0.2, 0.5, 0.02, 0.03, 2.0, air).label("breath")]);
+            v.schedule(&[Gesture::new(next, 0.5, 0.02, 0.03, 2.0, air).label("breath")]);
             v.live.voiced = 0.19;
             v.gate = gate;
             v.living(0.0, 0.001);
             v.lung_off = LUNG_REACTION + 0.001;
             v.plan_breath(0.001);
-            assert!(v.live.drawn && v.live.left > 0.0);
+            assert!(v.live.drawn);
+            assert_eq!(v.live.left > 0.0, next == 0.2);
             v.gate = 0.0;
             v.living(0.0, 0.001);
             (v.live.start, v.live.depth)
         };
-        assert_eq!(pair(0.014), pair(0.024));
+        // Even a short rest that needs no audible breath consumes
+        // the depth draw. The pressure band must not reorder the pair.
+        for next in [0.2, 0.1] {
+            let expected = pair(0.014, 6.5, next);
+            for pressure in [4.5, 4.500001, 6.5, 8.999999, 9.0, 12.0] {
+                assert_eq!(pair(0.024, pressure, next), expected, "{pressure} at {next}");
+            }
+        }
     }
 
     #[test]
