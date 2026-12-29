@@ -508,6 +508,13 @@ struct Living {
 }
 
 impl Living {
+    fn finish_voicing(&mut self) {
+        if self.voiced > 0.0 {
+            self.voiced = 0.0;
+            self.start = self.rng.next();
+        }
+    }
+
     // A source patch between control ticks changes the base, keeping the current performance.
     fn extra_gap(&self, k2: f64) -> f64 {
         (HOARSE_GAP * self.hoarse + LAX_GAP * self.down) * k2
@@ -1682,9 +1689,8 @@ impl HumanVoice {
         // (the pitch glides, so these do)
         (l.up, l.down) = (up, down);
         // a phrase starts when the breath comes back: how rough, chance decides
-        if self.gate < 0.02 && l.voiced > 0.0 {
-            l.voiced = 0.0;
-            l.start = l.rng.next();
+        if self.gate < LUNG_OFF && l.voiced > 0.0 {
+            l.finish_voicing();
         } else if self.glottis.voicing > 0.5 {
             l.voiced = js_min(10.0, l.voiced + dt);
         }
@@ -1749,6 +1755,12 @@ impl HumanVoice {
         if self.lung_off <= LUNG_REACTION || room > time {
             l.waiting = true;
         } else {
+            // The gate can lag a quiet release by more than the lung
+            // reaction time. Once vibration has stopped, prepare the
+            // next onset before drawing the intake depth from the same RNG.
+            if self.glottis.voicing <= 0.5 && SingingPosture::can_lighten(&self.source) {
+                l.finish_voicing();
+            }
             l.drawn = true;
             l.left = if room < INHALE_LEAST && need < INHALE_NEED { 0.0 } else { js_max(0.0, room) };
             l.depth = 0.75 + 0.5 * smoothstep(0.0, 0.4, need) + 0.25 * (l.rng.next() - 0.5);
@@ -1944,6 +1956,31 @@ mod attack_tests {
     use super::*;
     use crate::control::score::Targets;
     use crate::phonetics::sing::ENTRY_INTONATION;
+
+    #[test]
+    fn a_quiet_release_cannot_swap_intake_depth_with_the_next_attack() {
+        // The sung vowel is already silent. Its gate can take a few ms
+        // longer than the lung reaction time to fall through LUNG_OFF.
+        let pair = |gate: f64| {
+            let mut v = HumanVoice::new(48000.0, BODY_FEMALE, 2);
+            v.set_source(&SourcePatch {
+                pressure: Some(6.5), natural: Some(1.0), lungs: Some(1.0), lung_support: Some(0.45),
+                tissue: Some(1.0), inhale: Some(1.0), raw: Some(0.3), ..SourcePatch::NONE
+            });
+            let air = Targets::default().with(ControlKey::BREATH, 1.0);
+            v.schedule(&[Gesture::new(0.2, 0.5, 0.02, 0.03, 2.0, air).label("breath")]);
+            v.live.voiced = 0.19;
+            v.gate = gate;
+            v.living(0.0, 0.001);
+            v.lung_off = LUNG_REACTION + 0.001;
+            v.plan_breath(0.001);
+            assert!(v.live.drawn && v.live.left > 0.0);
+            v.gate = 0.0;
+            v.living(0.0, 0.001);
+            (v.live.start, v.live.depth)
+        };
+        assert_eq!(pair(0.014), pair(0.024));
+    }
 
     #[test]
     fn changing_the_material_keeps_recruitment_but_bypassing_the_singer_clears_it() {
