@@ -1,6 +1,7 @@
 //! The opening vowel of a supported line. Observe the radiated sound and
 //! the wall motion, without giving the folds a synthetic starting pulse.
 use chimera::anatomy::human::BodyMix;
+use chimera::phonetics::Plan;
 use chimera::phonetics::japanese::word_syllables;
 use chimera::phonetics::sing::{SongOptions, SungNote, plan_song, singer_preset};
 use chimera::voice::human_voice::{HumanVoice, SourcePatch, oversample_for};
@@ -58,14 +59,11 @@ fn the_entry_and_the_first_working_cycles_ignore_audio_block_boundaries() {
     assert!(many.glottis.tissue_state().cycles > 32);
 }
 
-/// Two scores are submitted separately by importers at a written rest.
-/// Do not let the first vowel's release hold the folds apart on the second.
-#[test]
-fn the_next_short_note_can_ring_across_a_score_boundary() {
+fn solo(rate: f64) -> (HumanVoice, impl Fn(f64, f64, &str) -> Plan) {
     let p = singer_preset("solo");
     let mut body = BodyMix::MALE;
     body.traits.take = 5.;
-    let line = |start, beats, kana| {
+    let line = move |start, beats, kana: &str| {
         let o = SongOptions {
             body, t0: start, bpm: 60., natural: 1., vibrato: 0.,
             style: "solo".into(), support: p.support, accent: p.accent, meter: 4.,
@@ -74,17 +72,25 @@ fn the_next_short_note_can_ring_across_a_score_boundary() {
         };
         plan_song(&[SungNote { syl: word_syllables(kana).remove(0), midi: 55., beats }], &o)
     };
+    let mut v = HumanVoice::new(rate, body.body(), oversample_for(rate));
+    v.set_source(&SourcePatch {
+        f0: Some(196.), natural: Some(1.), tissue: Some(1.), pressure: Some(9.), roughness: Some(0.),
+        drift: Some(0.), lungs: Some(p.lungs), lung_support: Some(p.support),
+        strain: Some(p.strain), raw: Some(p.raw), vibrato_pulse: Some(p.vibrato_pulse),
+        ..SourcePatch::NONE
+    });
+    (v, line)
+}
+
+/// Two scores are submitted separately by importers at a written rest.
+/// Do not let the first vowel's release hold the folds apart on the second.
+#[test]
+fn the_next_short_note_can_ring_across_a_score_boundary() {
     for (rate, dur, kana) in [(48000., 0.20, "あ"), (16000., 0.20, "あ"), (48000., 0.10, "さ")] {
         let beat = 0.30 + dur + 0.02;
+        let (mut v, line) = solo(rate);
         let first = line(0.30, dur, "あ");
         let second = line(beat, 0.10, kana);
-        let mut v = HumanVoice::new(rate, body.body(), oversample_for(rate));
-        v.set_source(&SourcePatch {
-            f0: Some(196.), natural: Some(1.), tissue: Some(1.), pressure: Some(9.), roughness: Some(0.),
-            drift: Some(0.), lungs: Some(p.lungs), lung_support: Some(p.support),
-            strain: Some(p.strain), raw: Some(p.raw), vibrato_pulse: Some(p.vibrato_pulse),
-            ..SourcePatch::NONE
-        });
         // The abduction and pitch can arrive in different buffers.
         for g in first.gestures.iter().chain(&second.gestures) {
             v.schedule(std::slice::from_ref(g));
@@ -99,4 +105,38 @@ fn the_next_short_note_can_ring_across_a_score_boundary() {
         // audible output so a click or a few silent cycles cannot pass.
         assert!(cycles >= 10 && energy > 1e-4, "{kana} at {rate} Hz, {cycles} cycles, mean square {energy}");
     }
+}
+
+#[test]
+fn replacing_a_rest_in_place_moves_the_release_even_at_the_same_score_size() {
+    let play = |direct: bool| {
+        let (mut v, line) = solo(48000.);
+        let first = line(0.30, 0.20, "あ");
+        v.schedule(&first.gestures);
+        v.schedule(&line(0.90, 0.10, "あ").gestures);
+        // The first release starts at 465 ms. At 480 ms its lookahead
+        // has already been read. Move the next beat from 900 to 520 ms.
+        v.render(&mut vec![0.; 23040]);
+        let n = v.score.size();
+        let earlier = line(0.52, 0.10, "あ");
+        v.score.clear();
+        if direct {
+            v.score.add_all(&first.gestures);
+            v.score.add_all(&earlier.gestures);
+        } else {
+            v.schedule(&first.gestures);
+            v.schedule(&earlier.gestures);
+        }
+        assert_eq!(v.score.size(), n);
+        v.render(&mut [0.; 1920]);
+        let before = v.glottis.tissue_state().cycles;
+        let mut pcm = vec![0.; 4800];
+        v.render(&mut pcm);
+        (v.glottis.tissue_state().cycles - before, pcm)
+    };
+    let (expected, reference) = play(false);
+    let (cycles, actual) = play(true);
+    assert!(expected >= 10);
+    assert_eq!(cycles, expected);
+    assert!(actual == reference);
 }

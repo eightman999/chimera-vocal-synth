@@ -881,7 +881,7 @@ impl HumanVoice {
             self.prepared_breath = None;
         }
         self.release.invalidate();
-        self.score.add(g);
+        self.score.push_scheduled(g);
     }
 
     /// End the open-ended gestures with this tag now (a sung note's key was released).
@@ -1207,6 +1207,10 @@ impl HumanVoice {
             self.stage_motion()[5] * nat * self.source.lungs.min(1.)
         } else { 0. };
         let height = clamp(self.source.larynx_height + traction, -0.8, 0.8);
+        if self.score.take_edit() {
+            self.release.invalidate();
+            self.prepared_breath = None;
+        }
         if self.score.size() > 0 {
             let ring = clamp(self.artic.target.epilarynx, 0.0, 1.0);
             let motion = if self.source.tissue >= 0.5 { nat } else { 0.0 };
@@ -1945,9 +1949,15 @@ mod attack_tests {
         assert!(v.prepared_breath.is_some());
         v.schedule(&[Gesture::new(1.0, 1.1, 0.01, 0.01, 1.0, air(1.2)).label("breath")]);
         assert!(v.prepared_breath.is_some());
-        v.schedule(&[Gesture::new(0.6, 0.8, 0.01, 0.01, 2.0, air(1.2)).label("breath")]);
+        let mut direct = v.clone();
+        let late = Gesture::new(0.6, 0.8, 0.01, 0.01, 2.0, air(1.2)).label("breath");
+        direct.score.add(late);
+        v.schedule(&[late]);
         assert!(v.prepared_breath.is_none());
-        v.render(&mut [0.0; 1600]);
+        let (mut a, mut b) = ([0.0; 1600], [0.0; 1600]);
+        v.render(&mut a);
+        direct.render(&mut b);
+        assert!(a == b);
         assert!(v.prepared_breath.is_some());
         v.cancel_score();
         assert!(v.prepared_breath.is_none());

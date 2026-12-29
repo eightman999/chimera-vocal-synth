@@ -337,6 +337,9 @@ impl Span {
 pub struct GestureScore {
     gestures: Vec<Gesture>,
     spans: Vec<Span>,
+    // The public score can be populated without going through a voice.
+    // A replacement can have the same number of gestures and the same end.
+    edited: bool,
     /// end time of the latest gesture (s)
     pub end: f64,
     /// gestures refused: the score was full, or they were past what one schedule takes
@@ -354,7 +357,7 @@ impl GestureScore {
     pub const CAPACITY: usize = 16384;
 
     pub fn new() -> Self {
-        GestureScore { gestures: Vec::with_capacity(Self::CAPACITY), spans: Vec::with_capacity(Self::CAPACITY.div_ceil(GROUP)), end: 0.0, dropped: 0 }
+        GestureScore { gestures: Vec::with_capacity(Self::CAPACITY), spans: Vec::with_capacity(Self::CAPACITY.div_ceil(GROUP)), edited: true, end: 0.0, dropped: 0 }
     }
 
     /// Move the reserved storage out of a voice about to be discarded.
@@ -368,12 +371,14 @@ impl GestureScore {
         Self {
             gestures: core::mem::take(&mut self.gestures),
             spans: core::mem::take(&mut self.spans),
+            edited: true,
             end: 0.0,
             dropped: 0,
         }
     }
 
-    pub fn add(&mut self, g: Gesture) {
+    /// The voice already checked this addition against its cached lookahead.
+    pub(crate) fn push_scheduled(&mut self, g: Gesture) {
         if self.gestures.len() >= Self::CAPACITY {
             self.dropped += 1;
             return;
@@ -381,6 +386,19 @@ impl GestureScore {
         Span::include(&mut self.spans, self.gestures.len(), &g);
         self.gestures.push(g);
         self.end = js_max(self.end, g.end());
+    }
+
+    pub fn add(&mut self, g: Gesture) {
+        if self.room() != 0 {
+            self.edited = true;
+        }
+        self.push_scheduled(g);
+    }
+
+    /// Consume edits made outside the voice. Pruning a finished gesture
+    /// must not forget a breath that was prepared from it.
+    pub(crate) fn take_edit(&mut self) -> bool {
+        core::mem::take(&mut self.edited)
     }
 
     pub fn add_all(&mut self, gs: &[Gesture]) {
@@ -401,6 +419,7 @@ impl GestureScore {
     }
 
     pub fn clear(&mut self) {
+        self.edited = true;
         self.gestures.clear();
         self.spans.clear();
         self.end = 0.0;

@@ -59,6 +59,14 @@ stop release can have the same ramp as an ordinary vowel release. Check the
 endpoint of the breath before treating that stop as the next phrase. A later
 call cannot change samples already played.
 
+In Rust, append a chunk with `HumanVoice::schedule`. This keeps a breath
+the voice prepared from an earlier, already pruned gesture unless the new
+chunk changes that breath. If you replace a passage via `voice.score.clear()`
+and `voice.score.add_all(...)`, the next control tick reads the new release
+and breath even if the gesture count stayed the same. To start a new
+performance, use `cancel_score()` before scheduling it. The moving folds
+and the breath in progress belong to the voice.
+
 To give the first pickup room, pass the **start of the previous note** in
 seconds on the `t0` clock. Use `previousBeat` with `planSong`, or
 `plan_song_after(notes, options, Some(previous_beat))` in Rust. The notes CLI
