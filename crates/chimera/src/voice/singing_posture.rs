@@ -4,9 +4,69 @@ use super::human_voice::VoiceSource;
 use crate::anatomy::human::{ArticKey, JAW_MAX, tongue_body_in_head, tongue_body_in_jaw};
 use crate::control::score::{Blended, ControlKey, Gesture, GestureScore, N_CONTROL, activation};
 use crate::math::{clamp, exp, js_max, js_min, pow, smoothstep, sqrt};
-use crate::phonetics::sing::ENTRY_INTONATION;
+use crate::phonetics::sing::{ENTRY_INTONATION, fit_exhale};
 use crate::sources::tissue::TissueState;
-use crate::phonetics::planner::{EXHALE_LABEL, LIGHT_TAP_SPEED, VOICED_FRICATION_LABEL};
+use crate::phonetics::planner::{EXHALE_LABEL, LIGHT_TAP_SPEED, VOICED_FRICATION_LABEL, exhale_end};
+
+fn sung_pitch(g: &Gesture) -> bool {
+    g.strength >= 6.0 && g.tag.is_none() && g.targets.has(ControlKey::F0) && g.label_str() == "pitch"
+}
+
+/// A short rest can split a song into two calls to the planner. The first
+/// call then cannot see the next onset. Keep the submitted score intact:
+/// gesture chunks can arrive in any order, even after the release begins.
+#[derive(Clone, Debug, Default)]
+pub(super) struct PhraseRelease {
+    boundary: Option<(f64, usize, f64)>,
+}
+
+impl PhraseRelease {
+    pub fn invalidate(&mut self) {
+        self.boundary = None;
+    }
+
+    fn next(score: &GestureScore, g: &Gesture, end: f64) -> f64 {
+        // Every pitched segment of a song has its own interval, including
+        // unvoiced consonants. A consonant may even start before the
+        // preceding short vowel. Look past its end, not for a later beat.
+        let mut found = false;
+        let mut until = g.end();
+        for p in score.candidates(end, until).filter(|p| sung_pitch(p)) {
+            if (p.t1 - end).abs() < 1e-6 {
+                found = true;
+            } else if p.t1 > end && p.t0 < until {
+                until = p.t0;
+            }
+        }
+        if found { until } else { g.end() }
+    }
+
+    /// Use the same shortened release for pressure and glottal opening.
+    /// Only the latter is blended by gesture strength.
+    pub fn weight(&mut self, score: &GestureScore, posture: &mut SingingPosture, g: &Gesture, a: f64, natural: f64, t: f64) -> f64 {
+        let adjust = |p: &mut SingingPosture, g: &Gesture, a| {
+            if natural > 0.0 { p.add(g, a, natural, t) } else { a }
+        };
+        if g.targets.has(ControlKey::ABDUCTION) && let Some(end) = exhale_end(g) {
+            let until = match self.boundary {
+                Some((last, n, until)) if last == g.t1 && n == score.size() => until,
+                _ => {
+                    let at = Self::next(score, g, end);
+                    self.boundary = Some((g.t1, score.size(), at));
+                    at
+                }
+            };
+            if until < g.end() {
+                let mut short = *g;
+                if !fit_exhale(&mut short, until) || t >= until {
+                    return 0.0;
+                }
+                return adjust(posture, &short, activation(&short, t)) * (short.strength / g.strength);
+            }
+        }
+        adjust(posture, g, a)
+    }
+}
 
 /// The breath the singer prepared for this vowel. Sample its planned
 /// strength once, before it peaks. A knot may leave the score while
@@ -206,7 +266,7 @@ impl SingingPosture {
     }
 
     pub fn add(&mut self, g: &Gesture, activation: f64, natural: f64, t: f64) -> f64 {
-        let note = g.strength >= 6.0 && g.tag.is_none() && g.targets.has(ControlKey::F0) && g.label_str() == "pitch";
+        let note = sung_pitch(g);
         self.scored_pitch |= note;
         // A legato overshoot also has label "intonation" and may be
         // only 6 ms from a pitch change. Recognise the opening ramp.
@@ -462,6 +522,41 @@ mod tests {
     fn pitch(duration: f64) -> Gesture {
         let f0 = Targets::default().with(ControlKey::F0, 220.0);
         Gesture::new(0.0, duration, 0.03, 0.03, 6.0, f0).label("pitch")
+    }
+
+    #[test]
+    fn only_another_sung_segment_can_cut_a_planned_release_short() {
+        let mut score = GestureScore::new();
+        let air = Targets::default().with(ControlKey::ABDUCTION, 0.22);
+        let g = Gesture::new(1.06, 1.10, 0.15, 0.06, 2.0, air).label(EXHALE_LABEL);
+        let t = 1.07;
+        let at = |s: &GestureScore, g: &Gesture| {
+            let mut p = SingingPosture::default();
+            let a = PhraseRelease::default().weight(s, &mut p, g, activation(g, t), 1., t);
+            (a * g.strength, p.release)
+        };
+        let mut later = pitch(1.5);
+        later.t0 = 1.14;
+        let mut speech = pitch(1.8);
+        speech.t0 = 1.01;
+        speech.strength = 1.;
+        score.add_all(&[later.tag(1.), speech, pitch(1.0)]);
+        assert_eq!(at(&score, &g), (2., 1.));
+        // The nearest new onset wins, even when it arrives last.
+        let mut closer = later;
+        closer.t0 = 1.09;
+        score.add_all(&[later, closer]);
+        let mut fitted = g;
+        assert!(fit_exhale(&mut fitted, closer.t0));
+        let a = activation(&fitted, t);
+        assert_eq!(at(&score, &g), (a * fitted.strength, a));
+        assert_eq!(at(&score, &g.tag(2.)), (2., 1.));
+        // A planner-shortened hold can have a full 60 ms closing
+        // ramp. Don't mistake the end of an earlier segment for its own.
+        let mut inside = g;
+        assert!(fit_exhale(&mut inside, 1.14));
+        score.add(pitch(0.98));
+        assert_eq!(at(&score, &inside), (2., 1.));
     }
 
     fn supported() -> VoiceSource {

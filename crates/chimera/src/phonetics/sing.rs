@@ -949,6 +949,25 @@ fn link_onsets(notes: &mut [SungNote], body: BodyMix, natural: f64) {
     }
 }
 
+/// The folds must be free for the next consonant, possibly before its
+/// beat. Share this rule between the planner and separately queued songs.
+pub(crate) fn fit_exhale(g: &mut Gesture, at: f64) -> bool {
+    if g.end() <= at {
+        return true;
+    }
+    if g.t0 >= at {
+        return false;
+    }
+    // With less than a full closing ramp, part the folds less as well.
+    // A full-strength opening that shuts in a fraction of a millisecond
+    // would still cut a hole in the preceding vowel.
+    let close = js_min(g.ramp_out, at - g.t0);
+    g.strength *= close / g.ramp_out;
+    g.t1 = at - close;
+    g.ramp_out = close;
+    true
+}
+
 /// Plan a whole melody: one utterance per phrase, so each phrase gets its own breath.
 pub fn plan_song(notes: &[SungNote], o: &SongOptions) -> Plan {
     // with catch breaths, a long run without a phrase end breathes where a singer would
@@ -1194,22 +1213,7 @@ pub fn plan_song(notes: &[SungNote], o: &SongOptions) -> Plan {
             if let Some(at) = next_onset {
                 // Let the folds part only when they can open and close before the next sound.
                 // The next phrase's first consonant or medial glide can start before its beat.
-                plan.gestures.retain_mut(|g| {
-                    if g.label_str() != EXHALE_LABEL || g.end() <= at {
-                        return true;
-                    }
-                    if g.t0 >= at {
-                        return false;
-                    }
-                    // With less than a full closing ramp, part the folds less as well.
-                    // A full-strength opening that shuts in a fraction of a millisecond
-                    // would still cut a hole in the preceding vowel.
-                    let close = js_min(g.ramp_out, at - g.t0);
-                    g.strength *= close / g.ramp_out;
-                    g.t1 = at - close;
-                    g.ramp_out = close;
-                    true
-                });
+                plan.gestures.retain_mut(|g| g.label_str() != EXHALE_LABEL || fit_exhale(g, at));
             }
             if short_catch > 0.0 && let Some(b) = plan.gestures.iter_mut().find(|g| g.label_str() == "breath") {
                 // A quick catch before /k/ can be too short even for the

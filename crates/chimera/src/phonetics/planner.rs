@@ -20,6 +20,12 @@ use std::sync::OnceLock;
 
 /// label of the end-of-breath-group abduction (a live note can drop it when the next one starts)
 pub const EXHALE_LABEL: &str = "exhale";
+/// A complete phrase release stays open this long after the last
+/// segment before the closing ramp. Shared with the score reader.
+const EXHALE_HOLD: f64 = 0.100;
+const EXHALE_CLOSE: f64 = 0.060;
+const QUICK_VOICED: f64 = 0.045;
+const QUICK_UNVOICED: f64 = 0.015;
 /// Oral constriction and partial abduction that still permit voicing.
 pub(crate) const VOICED_FRICATION_LABEL: &str = "voiced frication";
 /// The light, short-ramp strike used for sung Japanese /ɾ/.
@@ -40,6 +46,21 @@ const LET_GO_STRENGTH: f64 = 2.0;
 /// the phrase's end; on a shorter note it would start before the note has sounded and the whole
 /// note comes out quiet and breathy. Under twice that lead the phrase ends as it did before.
 const LET_GO_ROOM: f64 = 2.0 * (LET_GO_OPENING - LET_GO_OPEN_AT);
+
+/// Only recognize a complete release at the end of a separately
+/// planned phrase. An internal one may already have a shorter hold but
+/// still have its full closing ramp.
+pub(crate) fn exhale_end(g: &Gesture) -> Option<f64> {
+    if g.ramp_out != EXHALE_CLOSE || g.tag.is_some() || g.strength <= 0.0
+        || g.release_hold.is_some() || g.label_str() != EXHALE_LABEL
+    {
+        return None;
+    }
+    let end = g.t1 - EXHALE_HOLD;
+    let matches = |offset: f64| (g.t0 - end - offset).abs() < 1e-6;
+    let intact = if g.ramp_in > 0.08 { matches(LET_GO_OPEN_AT) } else { matches(QUICK_VOICED) || matches(QUICK_UNVOICED) };
+    intact.then_some(end)
+}
 
 /// The breath gesture's ramps (s): in before its start, out after its end (an utterance that is not
 /// `open_end`).
@@ -1360,10 +1381,10 @@ pub fn plan_timed<'a>(input: impl Iterator<Item = TimedSegment<'a>>, o: &PlanOpt
     if !open_end {
         if let_go {
             let at = end + LET_GO_OPEN_AT;
-            gestures.push(Gesture::new(at, end + 0.1, LET_GO_OPENING, 0.06, LET_GO_STRENGTH, one(ControlKey::ABDUCTION, 0.22)).label(EXHALE_LABEL));
+            gestures.push(Gesture::new(at, end + EXHALE_HOLD, LET_GO_OPENING, EXHALE_CLOSE, LET_GO_STRENGTH, one(ControlKey::ABDUCTION, 0.22)).label(EXHALE_LABEL));
         } else {
-            let at = end + if sonorant { 0.045 } else { 0.015 };
-            gestures.push(Gesture::new(at, end + 0.1, 0.03, 0.06, 6.0, one(ControlKey::ABDUCTION, 0.22)).label(EXHALE_LABEL));
+            let at = end + if sonorant { QUICK_VOICED } else { QUICK_UNVOICED };
+            gestures.push(Gesture::new(at, end + EXHALE_HOLD, 0.03, EXHALE_CLOSE, 6.0, one(ControlKey::ABDUCTION, 0.22)).label(EXHALE_LABEL));
         }
     }
     // ---- intonation: pitch targets on vowels

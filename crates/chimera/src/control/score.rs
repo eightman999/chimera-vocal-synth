@@ -464,15 +464,17 @@ impl GestureScore {
         &self.gestures
     }
 
+    /// Groups whose spans intersect this window. Callers still check
+    /// the individual gestures, which need not be in time order.
     #[inline]
-    fn candidates(&self, t: f64) -> impl Iterator<Item = &Gesture> + '_ {
+    pub(crate) fn candidates(&self, from: f64, to: f64) -> impl Iterator<Item = &Gesture> + '_ {
         let groups = self.spans.iter().zip(self.gestures.chunks(GROUP));
-        groups.filter(move |(span, _)| !(t < span.start || t > span.end)).flat_map(|(_, gs)| gs)
+        groups.filter(move |(span, _)| !(to < span.start || from > span.end)).flat_map(|(_, gs)| gs)
     }
 
     /// Active gestures at time t (for visualisation), in score order.
     pub fn active_at(&self, t: f64) -> impl Iterator<Item = &Gesture> + '_ {
-        self.candidates(t).filter(move |g| activation(g, t) > 0.0)
+        self.candidates(t, t).filter(move |g| activation(g, t) > 0.0)
     }
 
     /// When the breath next comes on, after t: the start of the first gesture still to come that asks for any.
@@ -530,7 +532,7 @@ impl GestureScore {
         let mut wsum = [0.0f64; N_CONTROL];
         let mut vsum = [0.0f64; N_CONTROL];
         let mut speed = [1.0f64; N_CONTROL];
-        for g in self.candidates(t) {
+        for g in self.candidates(t, t) {
             // quick reject: entirely outside its window (activation 0, speed window closed)
             let lo = g.t0 - g.ramp_in;
             let in_speed = g.speed.is_some_and(|s| s != 0.0) && t >= lo && t <= g.end();

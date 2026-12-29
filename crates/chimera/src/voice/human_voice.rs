@@ -7,7 +7,7 @@ use super::microphone::Microphone;
 use super::stage::Stage;
 use super::respiration::{ABDOMEN, ChestWall};
 pub use super::singing_posture::VowelProfile;
-use super::singing_posture::{FoldPreparation, PreparedBreath, SingingPosture, VowelDynamics, shape_swell};
+use super::singing_posture::{FoldPreparation, PhraseRelease, PreparedBreath, SingingPosture, VowelDynamics, shape_swell};
 use crate::airway::decimator::Decimator;
 use crate::airway::network::HF_CORNER_HZ;
 use crate::anatomy::geom::Vec2;
@@ -444,6 +444,7 @@ pub struct HumanVoice {
     register: f64,
     score_f0: Option<f64>,
     prepared_breath: Option<PreparedBreath>,
+    release: PhraseRelease,
     fold_preparation: FoldPreparation,
     /// Last control tick's rate multiplier, including when the base rate itself is zero.
     vibrato_rate_scale: f64,
@@ -723,6 +724,7 @@ impl HumanVoice {
             register: 0.0,
             score_f0: None,
             prepared_breath: None,
+            release: PhraseRelease::default(),
             fold_preparation: FoldPreparation::default(),
             vibrato_rate_scale: 1.0,
             lim_env: 0.0,
@@ -869,6 +871,7 @@ impl HumanVoice {
         if self.score.room() != 0 && self.prepared_breath.is_some_and(|b| b.affected(&g)) {
             self.prepared_breath = None;
         }
+        self.release.invalidate();
         self.score.add(g);
     }
 
@@ -880,6 +883,7 @@ impl HumanVoice {
     /// Cancel scheduled gestures (speech stops; the voice returns to the performer's posture).
     pub fn cancel_score(&mut self) {
         self.score.clear();
+        self.release.invalidate();
         self.prepared_breath = None;
         self.fold_preparation = FoldPreparation::default();
     }
@@ -1195,12 +1199,13 @@ impl HumanVoice {
         let height = clamp(self.source.larynx_height + traction, -0.8, 0.8);
         if self.score.size() > 0 {
             let ring = clamp(self.artic.target.epilarynx, 0.0, 1.0);
-            if self.source.tissue >= 0.5 && nat > 0.0 {
-                self.score.blend_with(t, &mut self.blend, ring, |g, a| posture.add(g, a, nat, t));
+            let motion = if self.source.tissue >= 0.5 { nat } else { 0.0 };
+            self.score.blend_with(t, &mut self.blend, ring, |g, a| {
+                self.release.weight(&self.score, &mut posture, g, a, motion, t)
+            });
+            if motion > 0.0 {
                 posture.shape(&mut self.blend, self.airway.body.scale, nat);
                 posture.forte(&mut self.blend, self.source.pressure, nat, self.vowel_dynamics);
-            } else {
-                self.score.blend_with(t, &mut self.blend, ring, |_, a| a);
             }
             if nat > 0.0 {
                 shape_swell(&mut self.blend, nat);
