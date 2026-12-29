@@ -190,11 +190,17 @@ still need work.
 
 ## A soft high note
 
-Try **Solo** with the mechanical folds, normal movement, lungs, support
-0.85, pressure 6.5 cmH₂O and no vibrato. Compare a held /e/ at 530 Hz on
-the shorter folds with a short /a e/ rising from 240 to 445 Hz on the
-longer folds. Listen for the start, the change of pitch and the last few
-cycles separately. The microphone can move during the exercise.
+In the web app, choose a voice type and the **Solo** style in **Sing**.
+Open **Stage → Posture** and switch **Tissue** on. Under **Throat**,
+set **Breath** to 6.5 cmH₂O and **Opening response** to 0%. Close
+**Stage**. In **Voice**, set **Singer → Support** to 85% and
+**Song → Vibrato** to zero. Leave **Natural** and **Lungs** on.
+Use a score so the singer controls the breath.
+
+Compare a held /e/ at 530 Hz on the shorter folds with a short /a e/
+rising from 240 to 445 Hz on the longer folds. Listen for the start,
+the change of pitch and the last few cycles separately. Keep the mic in
+the same place when comparing singers.
 
 ### Where the controls act
 
@@ -272,3 +278,31 @@ starts. In a separate check of ten soft attacks from seven singers, six
 had a smaller paired level error, while the two group medians went from
 1.80 to 1.83 dB. These tests measure acoustics and timing. They cannot
 tell us which voice a listener will prefer.
+
+### Which vowels still lose brightness?
+
+On the 500–700 Hz subset the errors in the band ratio grew for all
+nine /i/ singers and eight of nine /e/ singers. These are the isolated
+IPA vowels. The Japanese planner uses different articulatory targets
+for い and え. The second harmonic crosses the boundary between bands
+at 500 Hz, so comparisons close to it are particularly sensitive.
+
+To separate the changes, we held seven vowels at six pitches on the
+shorter folds, with pressure settings of 6.5 and 12. We disabled only
+the upper mass change in a diagnostic build. With it enabled, at
+530, 570, 595 and 640 Hz the mean 1–5 kHz level relative to 0.1–1 kHz
+fell by 2.12 dB for /i/ and 1.48 dB for /e/ at 6.5. The first two
+resonances of the linearised tract moved by less than 0.01 Hz between
+those builds. The two margins still interact with airflow and pressure.
+The held sound alone cannot separate the forces on them.
+
+A second check used weak and loud 200 ms windows from **one sustained
+vowel by the same singer** in VocalSet's messa di voce recordings.
+We required at least 6 dB of contrast and at most 35 cents of pitch
+difference, and checked H1 and H2 in both windows. Of 22 reference
+pairs, 12 synthetic pairs passed before and 18 after. The 12 in common
+cover six singers and only /a u o/. On those pairs the mean absolute
+error in how the three harmonic ratios changed fell from 8.63 to
+7.22 dB. The error in the level change rose from 5.14 to 5.28 dB.
+We used pressure settings 6.5 and 12 as proxies. We do not know the
+singers' actual pressures.
