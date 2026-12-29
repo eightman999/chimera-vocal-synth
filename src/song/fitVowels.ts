@@ -2,7 +2,7 @@
  * Prefer small edits to the chosen voice and never infer identity or range. */
 import { FFT, hann } from "../../tools/lib/fft.ts";
 import { measureVowel } from "./vowelMeasure.ts";
-import { PROBE_RATE, vowelProbe } from "./vowelProbe.ts";
+import { PROBE_RATE, fitProbe } from "./vowelProbe.ts";
 import { checkFitClips, checkFitOptions } from "./voiceFit.ts";
 import type { FitRequest, FitRetry, VoiceBasis, VoiceDials, VoiceFit, Vowel, VowelClip } from "./voiceFit.ts";
 
@@ -131,7 +131,7 @@ export function fitVowels({ module, clips, basis, fitTissue, fitPlacement }: Fit
   const plain = basis.tissue === 1 ? saved : undefined;
   // A fresh worker still checks the input. Avoid instantiating the engine
   // when all trials can be replayed from this dialog's scalar errors.
-  let probe: ReturnType<typeof vowelProbe> | undefined;
+  let probe: ReturnType<typeof fitProbe> | undefined;
   // All synthesized trials share one rate. Keep their FFT scratch local to
   // this search, separate from recordings and the dialog's retry state.
   let buffers: ReturnType<typeof spectrumBuffers> | undefined;
@@ -143,7 +143,7 @@ export function fitVowels({ module, clips, basis, fitTissue, fitPlacement }: Fit
       // All remaining squared errors are nonnegative. Skip the expensive
       // renders once even a perfect match on every remaining vowel loses.
       if (sum / refs.length + penalty >= limit) return Infinity;
-      const pcm = (probe ??= vowelProbe(module, basis))(dials, vowel, hz, basis.tissue === 1 ? "fit" : false);
+      const pcm = (probe ??= fitProbe(module, basis))(dials, vowel, hz);
       if (!pcm) return Infinity;
       const trial = harmonics(pcm, hz, buffers ??= spectrumBuffers(PROBE_RATE));
       let distance = 0;

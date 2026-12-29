@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { measureVowel } from "../src/song/vowelMeasure.ts";
 import { initEngine, wasmModule } from "./harness.ts";
 import { fitVowels, harmonicLevels, placementSteps, UnclearVowel, voiceDials } from "../src/song/fitVowels.ts";
-import { vowelProbe, PROBE_RATE } from "../src/song/vowelProbe.ts";
+import { fitProbe, vowelProbe, PROBE_RATE } from "../src/song/vowelProbe.ts";
 import { checkFitClips, fitFiles, type FitRetry, type VoiceBasis, type VowelClip } from "../src/song/voiceFit.ts";
 
 await initEngine();
@@ -302,6 +302,41 @@ test("tissue Fit keeps a stable onset and can recover a slow or irregular vowel 
     padded.set(steady!, 7680);
     expect(Math.abs(measureVowel(padded, PROBE_RATE).hz / hz - 1)).toBeLessThanOrEqual(0.06);
   }
+}, 15000);
+
+test("pulse Fit reuses only its own trial buffer", () => {
+  const own = vowelProbe(wasmModule, basis);
+  const score = fitProbe(wasmModule, basis);
+  const dials = voiceDials(basis);
+  const first = own(dials, "a", 196);
+  const saved = first.slice();
+  const trial = score(dials, "a", 196)!;
+  expect(trial).toEqual(first);
+  const next = score(dials, "e", 247)!;
+  expect(next.buffer).toBe(trial.buffer);
+  expect(next).toEqual(own(dials, "e", 247));
+  expect(first).toEqual(saved);
+});
+
+test("Fit does not hear the tail of a slow trial in the next vowel", () => {
+  const type = VOICE_TYPES.find((v) => v.id === "intimate")!;
+  const s = { ...basis, ...singerPreset(type.style), body: { ...type.body, take: 1 },
+    source: { ...DEFAULT_SOURCE, ...type.source }, kana: true, tissue: 1 };
+  const dials = voiceDials(s);
+  const own = vowelProbe(wasmModule, s);
+  const score = fitProbe(wasmModule, s);
+  const u = own(dials, "u", 196, "fit")!;
+  const saved = u.slice();
+  expect(u).not.toEqual(own(dials, "u", 196)); // Requires the extended half second.
+  const previous = score(dials, "u", 196)!;
+  expect(previous).toEqual(saved);
+  const a = own(dials, "a", 220);
+  const current = score(dials, "a", 220)!;
+  expect(current.buffer).toBe(previous.buffer);
+  expect(current).toEqual(a); // The first 200 ms are already stable.
+  expect(new Float32Array(current.buffer).subarray(9600).every((v) => v === 0)).toBe(true);
+  expect(own(dials, "a", 220, "fit")).toEqual(a);
+  expect(u).toEqual(saved); // Public probe results remain independent.
 }, 15000);
 
 test("both fits stop before scoring candidates when the current tissue voice cannot sustain the vowel", () => {

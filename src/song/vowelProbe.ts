@@ -1,14 +1,29 @@
-/** The same planner, source patch and human airway as Sing, offline. Each
- * trial starts a fresh singer at a fixed pitch, with no vibrato or effects. */
 import { jsonCall, type ChimeraExports } from "../wasm/jsonCall.ts";
 import type { Plan, Syllable } from "../wasm/types.ts";
 import { GESTURE_RECORD, LAYOUT_VERSION, scheduleRecords, setArtic, setBody, setSource, type EngineExports } from "../wasm/wire.ts";
-import { measureVowel } from "./vowelMeasure.ts";
+import { measureVowel, vowelMeter } from "./vowelMeasure.ts";
 import { kanaVowels, type VoiceBasis, type VoiceDials, type Vowel } from "./voiceFit.ts";
 
 export const PROBE_RATE = 48000;
+const WINDOW = 9600; // 200 ms
+const EXTENDED = 24000; // 500 ms
 
+/** Independent snapshots, including when a caller holds on to several trials. */
 export function vowelProbe(module: WebAssembly.Module, basis: VoiceBasis) {
+  return makeProbe(module, basis);
+}
+
+/** For Fit's synchronous scoring only. The next trial can overwrite this view. */
+export function fitProbe(module: WebAssembly.Module, basis: VoiceBasis) {
+  const mode = basis.tissue === 1 ? "fit" : false;
+  const render = makeProbe(module, basis, new Float32Array(mode ? EXTENDED : WINDOW));
+  return (dials: VoiceDials, vowel: Vowel, hz: number) => render(dials, vowel, hz, mode);
+}
+
+/** The same planner, source patch and human airway as Sing, offline. Each
+ * trial starts a fresh singer at a fixed pitch, with no vibrato or effects. */
+function makeProbe(module: WebAssembly.Module, basis: VoiceBasis, scratch?: Float32Array) {
+  let meter: ReturnType<typeof vowelMeter> | undefined;
   const x = new WebAssembly.Instance(module, {}).exports as unknown as EngineExports & ChimeraExports;
   if (x.chimera_layout_version() !== LAYOUT_VERSION || x.chimera_gesture_record_size() !== GESTURE_RECORD) {
     throw new Error("Incompatible voice engine");
@@ -49,7 +64,7 @@ export function vowelProbe(module: WebAssembly.Module, basis: VoiceBasis) {
       // accepts at most 4096 samples per call. Copy out before rendering again.
       for (let i = 0; i < 3; i++) x.engine_render(h, 4000);
       if (!checkTissue) {
-        const pcm = new Float32Array(9600);
+        const pcm = scratch ?? new Float32Array(WINDOW);
         for (let i = 0; i < pcm.length; i += 3200) {
           const p = x.engine_render(h, 3200);
           pcm.set(new Float32Array(x.memory.buffer, p, 3200), i);
@@ -85,17 +100,19 @@ export function vowelProbe(module: WebAssembly.Module, basis: VoiceBasis) {
         return invalid === 0;
       };
       if (checkTissue === true) {
-        const pcm = new Float32Array(9600);
+        const pcm = new Float32Array(WINDOW);
         return collect(pcm, pcm.length) ? pcm : null;
       }
 
       // Never select a window by its fit score. Keep the first 200 ms if
       // steady. Only a late or irregular onset gets another 500 ms of the
       // same sustained trial. The original reference and pitch stay fixed.
-      const pcm = new Float32Array(24000);
+      const pcm = scratch ?? new Float32Array(EXTENDED);
       const steady = () => {
         try {
-          const m = measureVowel(pcm, PROBE_RATE);
+          const m = scratch
+            ? (meter ??= vowelMeter(EXTENDED, PROBE_RATE))(pcm)
+            : measureVowel(pcm, PROBE_RATE);
           for (let i = m.start; i < m.end; i += block) {
             if (invalid & (1 << (i / block))) return null;
           }
@@ -104,7 +121,10 @@ export function vowelProbe(module: WebAssembly.Module, basis: VoiceBasis) {
           return null;
         }
       };
-      if (collect(pcm, 9600)) {
+      if (collect(pcm, WINDOW)) {
+        // The first window was always measured with a silent tail. A
+        // previous trial may have needed the full half second.
+        if (scratch) pcm.fill(0, WINDOW);
         const first = steady();
         if (first) return first;
       }

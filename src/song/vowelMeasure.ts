@@ -1,7 +1,6 @@
 // Estimate periodicity on a low-passed copy near 16 kHz. Keep the original
 // buffer (and its high formants) intact for the caller's spectrum analysis.
-function downsample(pcm: Float32Array, rate: number, stride: number) {
-  const x = new Float64Array(Math.ceil(pcm.length / stride));
+function downsample(pcm: Float32Array, rate: number, stride: number, x: Float64Array) {
   const high = 1 - Math.exp((-2 * Math.PI * 50) / rate);
   const low = 1 - Math.exp((-2 * Math.PI * 1600) / rate);
   let dc = 0, a = 0, b = 0, c = 0;
@@ -14,7 +13,6 @@ function downsample(pcm: Float32Array, rate: number, stride: number) {
     c += low * (b - c);
     if (i % stride === 0) x[i / stride] = c;
   }
-  return x;
 }
 
 // Normalized autocorrelation in a 40 ms frame. Search above the voice
@@ -54,21 +52,37 @@ function pitch(x: Float64Array, start: number, end: number, rate: number) {
 
 /** Find a steady 200 ms vowel. Indices refer to original samples, end exclusive. */
 export function measureVowel(pcm: Float32Array, rate: number): { hz: number; start: number; end: number } {
+  return vowelMeter(pcm.length, rate)(pcm);
+}
+
+/** Fit measures many synthesized trials with identical dimensions. Only
+ * the filtered signal and hop powers survive until the next measurement. */
+export function vowelMeter(length: number, rate: number) {
   if (!Number.isFinite(rate) || rate < 16000 || rate > 96000 ||
-      pcm.length < Math.floor(0.45 * rate) || pcm.length > 8 * rate) {
+      !Number.isSafeInteger(length) || length < Math.floor(0.45 * rate) || length > 8 * rate) {
     throw new Error("Invalid recording");
   }
   // Keep at least 12 kHz. At lower rates a high voice's second harmonic
   // can be too coarsely sampled to distinguish adjacent peak heights.
   const stride = Math.round(rate / 16000);
-  const x = downsample(pcm, rate, stride);
+  const x = new Float64Array(Math.ceil(length / stride));
   const fs = rate / stride;
   const hop = Math.round(0.02 * fs);
-  const count = Math.floor(pcm.length / (hop * stride));
-  const power = new Float64Array(count);
+  const power = new Float64Array(Math.floor(length / (hop * stride)));
+  return (pcm: Float32Array) => {
+    if (pcm.length !== length) throw new Error("Invalid recording");
+    downsample(pcm, rate, stride, x);
+    return steadyWindow(x, power, fs, hop, stride);
+  };
+}
+
+function steadyWindow(x: Float64Array, power: Float64Array, fs: number, hop: number, stride: number) {
+  const count = power.length;
   const frames = [];
   for (let i = 0; i < count; i++) {
-    for (let j = i * hop; j < (i + 1) * hop; j++) power[i] += x[j] * x[j];
+    let sum = 0;
+    for (let j = i * hop; j < (i + 1) * hop; j++) sum += x[j] * x[j];
+    power[i] = sum;
     if (i > 0) {
       const usable = Math.min(power[i], power[i - 1]) > hop * 1e-12;
       frames.push(usable ? pitch(x, (i - 1) * hop, (i + 1) * hop, fs) : null);

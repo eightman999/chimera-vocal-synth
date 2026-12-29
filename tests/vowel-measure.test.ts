@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { measureVowel } from "../src/song/vowelMeasure.ts";
+import { measureVowel, vowelMeter } from "../src/song/vowelMeasure.ts";
 
 const tau = 2 * Math.PI;
 const signal = (rate: number, seconds: number, wave: (t: number) => number) =>
@@ -77,6 +77,21 @@ test("choose the held vowel within padding, a noisy attack and a noisy release",
   expect(m.start / rate).toBeGreaterThanOrEqual(0.31);
   expect(m.end / rate).toBeLessThanOrEqual(0.79);
   expect(Math.abs(m.hz / 182 - 1)).toBeLessThan(0.01);
+});
+
+test("a reused meter forgets loud hops, rejected inputs and filter history", () => {
+  const hz = 48000, n = hz / 2;
+  const meter = vowelMeter(n, hz);
+  const early = signal(hz, 0.5, (t) => t < 0.25 ? Math.sin(tau * 220 * t) : 0);
+  const late = signal(hz, 0.5, (t) => t > 0.25 ? 0.01 * Math.sin(tau * 140 * t) : 0);
+  const invalid = early.slice();
+  invalid[n - 1] = NaN;
+  expect(meter(early)).toEqual(measureVowel(early, hz));
+  expect(() => meter(invalid)).toThrow();
+  expect(() => meter(late.subarray(1))).toThrow();
+  expect(meter(late)).toEqual(measureVowel(late, hz));
+  expect(() => meter(new Float32Array(n))).toThrow();
+  expect(meter(early)).toEqual(measureVowel(early, hz));
 });
 
 test("reject silence, DC, white noise, isolated bursts and a rapid pitch sweep", () => {
