@@ -54,6 +54,25 @@ fn real_radiation_has_mirror_symmetry_and_does_not_feed_the_microphone_back_into
 }
 
 #[test]
+fn a_prepared_voice_starts_at_the_microphones_after_the_flight_time() {
+    // Both capsules are over 4.1 m from all three radiators. Switching
+    // from silence leaves no previous signal to crossfade into this gap.
+    let stage = Stage { mic: true, mic_x: 3., mic_y: 3., mic_z: 2., ..Stage::default() };
+    for fs in [16000., 44100., 48000.] {
+        let mut e = Engine::new(fs);
+        e.set_stage(stage);
+        let mut next = Engine::prepare_voice(fs, BodyMix::FEMALE);
+        e.install_voice(&mut next, BodyMix::FEMALE);
+        e.set_gate(1.);
+        let wait = (fs * 0.012) as usize;
+        for channel in record(&mut e, (fs * 0.080) as usize, 71) {
+            assert_eq!(power(&channel[..wait]), 0., "direct sound at {fs} Hz");
+            assert!(power(&channel[wait..]) > 1e-6);
+        }
+    }
+}
+
+#[test]
 fn moves_switches_and_body_replacements_work_across_arbitrary_audio_blocks() {
     let s = Stage { mic: true, mic_x: 0.7, ..Stage::default() };
     let mut a = singer(48000., s);

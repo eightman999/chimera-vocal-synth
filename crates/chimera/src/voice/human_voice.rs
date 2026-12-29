@@ -805,6 +805,10 @@ impl HumanVoice {
 
     /// Retarget the performer and the free-field receiver without rebuilding the airway.
     pub fn set_stage(&mut self, stage: Stage) {
+        self.configure_stage(stage, self.clock == 0.0);
+    }
+
+    pub(crate) fn configure_stage(&mut self, stage: Stage, fresh: bool) {
         let s = stage.clamped();
         self.stage = s;
         if let Some(body) = &mut self.wall.body {
@@ -819,7 +823,7 @@ impl HumanVoice {
             self.last_flow = [self.airway.rad_lips, self.airway.rad_nose].map(|id| self.airway.net.radiated_flow(id));
             self.right_dc = [self.dc_x, self.dc_y];
         }
-        if self.clock == 0.0 && (s.mic || active) {
+        if fresh && (s.mic || active) {
             self.receiver.clear();
         }
     }

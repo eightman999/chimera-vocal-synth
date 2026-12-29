@@ -84,7 +84,9 @@ Mono clients receive the mean. The dry path stays mono and skips the spatial cal
 A live edit takes about 10 ms. Small path-length changes move a delay tap. A jump of at
 least 4 cm blends two paths to avoid an extreme pitch sweep. The last of several changes
 during a transition waits for that transition to finish. Enabling the mic during playback
-first fills its delay history. A new take starts with a silent past.
+first fills its delay history. A new take starts with a silent past, including when the
+host prepares a new body off the audio thread. The first sound from the new singer
+travels the full distance. The previous output can fade out over the first 3 ms.
 
 ## Change one part at a time
 
@@ -109,11 +111,12 @@ atlas endpoint stays absent. Use `{"bodyMass":{}}` to restore the reference.
 Each edit adds or removes mass at its measured location in both reference bodies.
 The parallel-axis theorem gives the new inertia about the shifted link centre. Total
 body mass changes too. If a part belongs to a moving group, the same edit changes
-the group's inertia relative to its support. Geometry, attachment, response frequency
-and muscle force limits stay fixed. A heavier great toe and pressing harder on that
-toe are separate experiments. The vocalis entries contribute to neck load. The tissue
-solver has its own effective vibrating mass, which cannot be inferred from the weight
-of a whole muscle.
+the group's inertia relative to its support. Geometry, attachment, spring stiffness,
+damping ratio and muscle force limits stay fixed. At the same posture the natural
+frequency varies with the inverse square root of the group's mass. A heavier great
+toe and pressing harder on that toe are separate experiments. The vocalis entries
+contribute to neck load. The tissue solver has its own effective vibrating mass,
+which cannot be inferred from the weight of a whole muscle.
 
 Try the note above with just the indicated parts at 1.2 times their mass. Subtract
 the reference column `pressure_delta_cmH2O` from the corresponding edited column
