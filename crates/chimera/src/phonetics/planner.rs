@@ -49,8 +49,9 @@ const LET_GO_ROOM: f64 = 2.0 * (LET_GO_OPENING - LET_GO_OPEN_AT);
 
 /// Only recognize a complete release at the end of a separately
 /// planned phrase. An internal one may already have a shorter hold but
-/// still have its full closing ramp.
-pub(crate) fn exhale_end(g: &Gesture) -> Option<f64> {
+/// still have its full closing ramp. The bool says to check the breath
+/// too: a stop with 30 ms removed can look like a short voiced release.
+pub(crate) fn exhale_end(g: &Gesture) -> Option<(f64, bool)> {
     if g.ramp_out != EXHALE_CLOSE || g.tag.is_some() || g.strength <= 0.0
         || g.release_hold.is_some() || g.label_str() != EXHALE_LABEL
     {
@@ -58,8 +59,12 @@ pub(crate) fn exhale_end(g: &Gesture) -> Option<f64> {
     }
     let end = g.t1 - EXHALE_HOLD;
     let matches = |offset: f64| (g.t0 - end - offset).abs() < 1e-6;
-    let intact = if g.ramp_in > 0.08 { matches(LET_GO_OPEN_AT) } else { matches(QUICK_VOICED) || matches(QUICK_UNVOICED) };
-    intact.then_some(end)
+    if g.ramp_in > 0.08 {
+        matches(LET_GO_OPEN_AT).then_some((end, false))
+    } else {
+        let voiced = matches(QUICK_VOICED);
+        (voiced || matches(QUICK_UNVOICED)).then_some((end, voiced))
+    }
 }
 
 /// The breath gesture's ramps (s): in before its start, out after its end (an utterance that is not

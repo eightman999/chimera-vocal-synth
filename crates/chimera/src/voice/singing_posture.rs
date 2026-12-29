@@ -12,33 +12,50 @@ fn sung_pitch(g: &Gesture) -> bool {
     g.strength >= 6.0 && g.tag.is_none() && g.targets.has(ControlKey::F0) && g.label_str() == "pitch"
 }
 
+#[derive(Clone, Copy, Debug)]
+struct ReleaseBoundary {
+    times: (f64, f64),
+    count: usize,
+    until: f64,
+}
+
 /// A short rest can split a song into two calls to the planner. The first
 /// call then cannot see the next onset. Keep the submitted score intact:
 /// gesture chunks can arrive in any order, even after the release begins.
 #[derive(Clone, Debug, Default)]
 pub(super) struct PhraseRelease {
-    boundary: Option<(f64, usize, f64)>,
+    // Rapid short phrases can have several simultaneous releases.
+    boundaries: [Option<ReleaseBoundary>; 4],
 }
 
 impl PhraseRelease {
     pub fn invalidate(&mut self) {
-        self.boundary = None;
+        self.boundaries.fill(None);
     }
 
-    fn next(score: &GestureScore, g: &Gesture, end: f64) -> f64 {
+    fn next(score: &GestureScore, g: &Gesture, end: f64, check_breath: bool) -> f64 {
         // Every pitched segment of a song has its own interval, including
         // unvoiced consonants. A consonant may even start before the
         // preceding short vowel. Look past its end, not for a later beat.
         let mut found = false;
         let mut until = g.end();
-        for p in score.candidates(end, until).filter(|p| sung_pitch(p)) {
+        let mut breath = !check_breath;
+        for p in score.candidates(end, until) {
+            if !sung_pitch(p) {
+                if !breath && (p.t1 - end).abs() < 1e-6 && p.tag.is_none()
+                    && p.targets.has(ControlKey::BREATH) && p.label_str() == "breath"
+                {
+                    breath = true;
+                }
+                continue;
+            }
             if (p.t1 - end).abs() < 1e-6 {
                 found = true;
             } else if p.t1 > end && p.t0 < until {
                 until = p.t0;
             }
         }
-        if found { until } else { g.end() }
+        if found && breath { until } else { g.end() }
     }
 
     /// Use the same shortened release for pressure and glottal opening.
@@ -47,12 +64,15 @@ impl PhraseRelease {
         let adjust = |p: &mut SingingPosture, g: &Gesture, a| {
             if natural > 0.0 { p.add(g, a, natural, t) } else { a }
         };
-        if g.targets.has(ControlKey::ABDUCTION) && let Some(end) = exhale_end(g) {
-            let until = match self.boundary {
-                Some((last, n, until)) if last == g.t1 && n == score.size() => until,
-                _ => {
-                    let at = Self::next(score, g, end);
-                    self.boundary = Some((g.t1, score.size(), at));
+        if g.targets.has(ControlKey::ABDUCTION) && let Some((end, check_breath)) = exhale_end(g) {
+            let times = (g.t0, g.t1);
+            let count = score.size();
+            let until = match self.boundaries.iter().flatten().find(|b| b.times == times && b.count == count) {
+                Some(b) => b.until,
+                None => {
+                    let at = Self::next(score, g, end, check_breath);
+                    self.boundaries.rotate_right(1);
+                    self.boundaries[0] = Some(ReleaseBoundary { times, count, until: at });
                     at
                 }
             };
@@ -522,6 +542,34 @@ mod tests {
     fn pitch(duration: f64) -> Gesture {
         let f0 = Targets::default().with(ControlKey::F0, 220.0);
         Gesture::new(0.0, duration, 0.03, 0.03, 6.0, f0).label("pitch")
+    }
+
+    #[test]
+    fn a_shortened_release_after_t_is_not_a_new_release_on_the_preceding_vowel() {
+        use crate::phonetics::sing::{SongOptions, SungNote, plan_song};
+        use crate::phonetics::{Segment, Syllable};
+
+        let vowel = Syllable { nucleus: Segment::new("a"), ..Default::default() };
+        let mut first = vowel.clone();
+        first.phrase_end = true;
+        let mut stop = Segment::new("t");
+        stop.dur = Some(0.030);
+        first.coda.push(stop);
+        let notes = [
+            SungNote { midi: 60., beats: 0.5, syl: first },
+            SungNote { midi: 60., beats: 0.5, syl: vowel },
+        ];
+        let opts = SongOptions { bpm: 60., t0: 0.3, catch_breath: 1. / 12., ..Default::default() };
+        let plan = plan_song(&notes, &opts);
+        let mut score = GestureScore::new();
+        score.add_all(&plan.gestures);
+        let g = plan.gestures.iter().find(|g| g.label_str() == EXHALE_LABEL).unwrap();
+        // The planner already took 30 ms out of the hold. This now
+        // looks like a full opening after the preceding voiced segment.
+        assert!((g.t0 - 0.685).abs() < 1e-6 && (g.t1 - 0.740).abs() < 1e-6, "{g:?}");
+        let mut p = SingingPosture::default();
+        let a = PhraseRelease::default().weight(&score, &mut p, g, 1., 1., 0.70);
+        assert_eq!(a, 1.);
     }
 
     #[test]
