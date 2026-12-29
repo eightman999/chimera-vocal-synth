@@ -92,7 +92,9 @@ impl Support {
         }
         let kg = size * size * size * s.mass;
         let weight = G * kg * mass;
-        let vertical = weight * cos(recline).max(0.);
+        // At full recline the back takes the entire weight. The residual
+        // cos(π/2) would let an unloaded toe change the abdominal drive.
+        let vertical = if s.recline == 90. { 0. } else { weight * cos(recline).max(0.) };
         let back = weight * sin(recline);
         let centre = first / mass;
         // A flexor tension acts over a short sesamoid moment arm. Hallux

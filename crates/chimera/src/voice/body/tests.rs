@@ -28,7 +28,12 @@ fn bilateral_links_close_the_mass_and_supported_force_budgets() {
                             assert!((moment * size - b.cop * vertical).abs() < 1.0e-8);
                             assert!((0.0..=1.).contains(&b.demand));
                             if toes == 0. { assert_eq!(toe, 0.); }
-                            if recline == 90. { assert!(vertical < 1.0e-8); }
+                            if recline == 90. {
+                                assert_eq!(b.back, b.weight);
+                                assert_eq!(b.forces, [0.; 3]);
+                                assert_eq!(b.demand, 0.);
+                                assert_eq!(b.assist, 0.);
+                            }
                             cases += 1;
                         }
                     }
