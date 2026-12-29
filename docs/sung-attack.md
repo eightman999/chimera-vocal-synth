@@ -187,3 +187,88 @@ window). Periodic onset and the first simulated cycle had zero median
 shift in the higher modulated set. These are different tests of the attack.
 Soft singing and the time it takes level and pitch to settle together
 still need work.
+
+## A soft high note
+
+Try **Solo** with the mechanical folds, normal movement, lungs, support
+0.85, pressure 6.5 cmH₂O and no vibrato. Compare a held /e/ at 530 Hz on
+the shorter folds with a short /a e/ rising from 240 to 445 Hz on the
+longer folds. Listen for the start, the change of pitch and the last few
+cycles separately. The microphone can move during the exercise.
+
+### Where the controls act
+
+- The extra coordination peaks at a **source setting** of 6.5 cmH₂O and
+  tapers to zero at 4.5 and 9. It needs a voiced pitch gesture and scored
+  breath above the performer's gate. The attack uses completed cycles of
+  the lower margin. Over cycles 1–5 it speeds the pressure rise toward
+  the same target. The extra speed fades by 140 ms. Over cycles 8–22
+  the folds can give back some automatic breath and posterior closure.
+  Changing pitch in one breath keeps the phrase clock running.
+- As the voice settles, the upper margin can vibrate with less effective
+  mass. The change ramps in between 75 and 205 ms. Its pitch factor uses
+  target Hz times relative fold length, rising from 255 to 350 on that
+  scale. The reduction is bounded by 18% and the existing material
+  minimum. The lower mass, the performer's stored settings and the phase
+  of the mechanical solver are preserved.
+- A short leap with automatic glide can transfer weight between two
+  adjacent pitch ramps. Tagged notes, three simultaneous pitch gestures
+  and an explicit slower glide keep their existing interpolation. Breath
+  and opening follow the same release so the last vowel can last longer
+  within its written time.
+- A held aspirated stop can saturate the opening control well into its
+  45 ms return. Adduction can start earlier **within that return**. As
+  another opening takes over, its own area is preserved and only the
+  stop's correction fades. Dropping the correction at the first trace of
+  the next /h/ could jump from 0.019 to 0.360 in one control tick.
+
+These ranges and time constants are engineering choices.
+[Register transitions in sopranos](https://journals.plos.org/plosone/article?id=10.1371/journal.pone.0175865)
+and [vocal fold geometry](https://pmc.ncbi.nlm.nih.gov/articles/PMC10514229/)
+motivate testing different contact patterns. Neither study gives a mass
+setting for a singer. [Voice onset time varies with the task](https://pubmed.ncbi.nlm.nih.gov/16426814/).
+The timing reference here is the score.
+
+### Checks against the previous controller
+
+Run `cargo test -p chimera --test soft_singing` and
+`cargo test -p chimera --lib singing_posture`. The first drives the
+mechanical voice through the public planner. The second includes an
+overlapping stop and /h/ and checks both command orders.
+
+In 240 two-vowel drills at 48 kHz, 75 of 480 note endings previously
+missed the target by more than a semitone. Now 36 do. In the middle of
+each note the count fell from 16 to 9. The ending estimate fits the
+lower-margin cycle times over 60 ms ending 5 ms before release. The
+drills include both fold lengths, rests of 0, 35 and 160 ms, and pressure
+settings 5.8, 7.15 and 8.05. The 36 misses include large leaps.
+
+For /ka ta pa/ at 410 and 595 Hz, both alone and after a vowel, the mean
+absolute offset of the first cycle in a run of four fell from 23.9 to
+1.3 ms over 12 trials. Use the **written beat**. The second /ka/ borrows
+47.25 ms here, so adding its usual 50 ms to the vowel start gives a
+different time. Reopening of the oral tract stayed at the same tick.
+The recorded sound gave a separate result. A trailing correlation test
+could catch a short burst before voicing on /pa/. Requiring ten
+consecutive 1 ms readings at 0.75 moved the median detection time from
+37 to 14 ms after the beat. This includes the detector's own delay.
+
+After selecting the controller, we checked held vowels against 71
+steady 200 ms windows from 17 VocalSet singers in slow piano scales.
+A singer contributed at most one example per vowel. We matched the vowel,
+fold group and pitch rounded to 10 Hz, using 50 distinct synthetic
+vowels at 44.1 kHz. We averaged absolute errors in H1, H3 and H4 relative
+to H2 within each singer, then weighted singers equally.
+
+| Reference windows | Singers | Before (dB) | After (dB) | Singers closer |
+| --- | ---: | ---: | ---: | ---: |
+| 390–700 Hz, 71 | 17 | 10.84 | 10.42 | 11 |
+| 500–700 Hz subset, 45 | 10 | 12.81 | 12.08 | 7 |
+
+The broader 1–5 kHz to 0.1–1 kHz level ratio got **worse** in the higher
+subset, from 8.73 to 9.02 dB absolute error. The recordings overlap with
+earlier work by singer. Selecting stable vowels excludes difficult
+starts. In a separate check of ten soft attacks from seven singers, six
+had a smaller paired level error, while the two group medians went from
+1.80 to 1.83 dB. These tests measure acoustics and timing. They cannot
+tell us which voice a listener will prefer.
