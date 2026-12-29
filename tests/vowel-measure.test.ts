@@ -43,6 +43,19 @@ test("the second harmonic can dominate, even with the fundamental missing", () =
   }
 });
 
+test("the first strong peak can still lose to a full period just outside the tie", () => {
+  // The 320 Hz peak comes close to one. Only the second of these 160 Hz
+  // components makes the later peak better by more than the tie tolerance.
+  const rate = 16000;
+  for (const [level, expected] of [[0.049, 320], [0.051, 160]]) {
+    const pcm = signal(rate, 0.6, t => {
+      const p = tau * 160 * t;
+      return level * Math.sin(p) + Math.sin(2 * p);
+    });
+    expect(Math.abs(measureVowel(pcm, rate).hz - expected)).toBeLessThan(0.02);
+  }
+});
+
 test("a short held vowel near the end of an eight second recording", () => {
   const rate = 96000;
   const pcm = signal(rate, 8, t => t < 7.71 ? 0 : 0.02 * Math.sin(tau * 135 * t));

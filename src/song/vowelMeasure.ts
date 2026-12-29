@@ -19,22 +19,22 @@ function downsample(pcm: Float32Array, rate: number, stride: number) {
 
 // Normalized autocorrelation in a 40 ms frame. Search above the voice
 // range too, so an out-of-range tone isn't mistaken for a lower octave.
-function pitch(x: Float64Array, start: number, end: number, rate: number, ac: Float64Array) {
-  const first = Math.floor(rate / 1300);
-  for (let lag = first - 1; lag < ac.length; lag++) {
+function pitch(x: Float64Array, start: number, end: number, rate: number) {
+  const first = Math.floor(rate / 1300), last = Math.ceil(rate / 75);
+  let period = 0, confidence = 0;
+  let m = 0, r = 0;
+  for (let lag = first - 1; lag <= last + 1; lag++) {
     let cross = 0, power = 0;
     for (let i = start; i < end - lag; i++) {
       const a = x[i], b = x[i + lag];
       cross += a * b;
       power += a * a + b * b;
     }
-    ac[lag] = power > 0 ? (2 * cross) / power : 0;
-  }
-
-  let period = 0, confidence = 0;
-  for (let i = first; i < ac.length - 1; i++) {
-    const l = ac[i - 1], m = ac[i], r = ac[i + 1];
-    if (m < 0.65 || m <= l || m < r) continue;
+    // Judge the middle lag as soon as both its neighbours are known.
+    const l = m;
+    m = r;
+    r = power > 0 ? (2 * cross) / power : 0;
+    if (lag <= first || m < 0.65 || m <= l || m < r) continue;
     // Interpolate *before* comparing peaks. A multiple of the true period
     // may happen to land closer to an integer sample. Prefer the shortest
     // near-tie, but let a full cycle beat a strong second harmonic.
@@ -42,7 +42,9 @@ function pitch(x: Float64Array, start: number, end: number, rate: number, ac: Fl
     const peak = Math.min(1, m + 0.25 * (r - l) * offset);
     if (peak > confidence + 0.005) {
       confidence = peak;
-      period = i + offset;
+      period = lag - 1 + offset;
+      // Every peak is capped at one, so no later peak can win this tie.
+      if (confidence + 0.005 >= 1) break;
     }
   }
   const hz = period ? rate / period : 0;
@@ -64,13 +66,12 @@ export function measureVowel(pcm: Float32Array, rate: number): { hz: number; sta
   const hop = Math.round(0.02 * fs);
   const count = Math.floor(pcm.length / (hop * stride));
   const power = new Float64Array(count);
-  const ac = new Float64Array(Math.ceil(fs / 75) + 2);
   const frames = [];
   for (let i = 0; i < count; i++) {
     for (let j = i * hop; j < (i + 1) * hop; j++) power[i] += x[j] * x[j];
     if (i > 0) {
       const usable = Math.min(power[i], power[i - 1]) > hop * 1e-12;
-      frames.push(usable ? pitch(x, (i - 1) * hop, (i + 1) * hop, fs, ac) : null);
+      frames.push(usable ? pitch(x, (i - 1) * hop, (i + 1) * hop, fs) : null);
     }
   }
 
