@@ -238,9 +238,13 @@ consumption or sums (noise sources, gestures). It retunes nothing. The checks:
 
 ## Build
 
-- `bun run wasm` runs `cargo build -p chimera-wasm --release --target wasm32-unknown-unknown`
-  and copies the result to `src/wasm/chimera.wasm`, which Vite imports with `?url`. `dev`,
-  `build` and `test` run it first.
+- `dev`, `build` and `test` all start with `bun run wasm`. It builds the release library
+  for `wasm32-unknown-unknown` and copies it to `src/wasm/chimera.wasm`. Vite imports it
+  with `?url`. See [the wasm script](../package.json) for the exact command.
+- `cargo rustc --lib` sends [`--compress-relocations`](https://lld.llvm.org/WebAssembly.html)
+  to the browser library's linker. It removes padding from instruction operands once the
+  linker knows their final values. This changes code offsets, so use ordinary `cargo build`
+  for a WASM build with debug information. Native builds use their usual flags.
 - `bun test` keeps the TS-side tests (the codec, the facade, and the e2e run against the built
   app). `cargo test` holds the engine tests.
 
