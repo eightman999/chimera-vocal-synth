@@ -154,7 +154,7 @@ impl PortSpec {
 enum BranchData {
     Port(PortSpec),
     Moving,
-    Fixed([f64; 5]), // L, R, Rh, K forward, K backward
+    Fixed([f64; 5]), // L, L/dt + R + Rh, Rh, K forward, K backward
 }
 
 const _: () = assert!(size_of::<BranchData>() <= size_of::<Option<PortSpec>>());
@@ -1243,17 +1243,21 @@ impl AirwayNetwork {
                 let a = b_a[j];
                 let b = b_b[j];
                 let l: f64;
-                let r: f64;
+                let bq: f64;
                 let mut kf: f64;
                 let mut kb: f64;
-                let a_eff: f64;
                 // the high-frequency loss's resistance on this branch (series branches, when on)
                 let mut rh = 0.0;
                 let series = b_kind[j] == KIND_SERIES;
-                if series {
+                let cached;
+                if pass == Pass::Reuse && let BranchData::Fixed(values) = data[j] {
+                    [l, bq, rh, kf, kb] = values;
+                    cached = true;
+                } else if series {
+                    cached = false;
                     let ma = amin[a];
                     let mb = amin[b];
-                    a_eff = if ma < mb { ma } else { mb };
+                    let a_eff = if ma < mb { ma } else { mb };
                     // The geometry sweep clamps each minimum to its current
                     // area, so a closed cell also closes its minimum.
                     if a_eff < closed {
@@ -1269,56 +1273,55 @@ impl AirwayNetwork {
                         branch_area[j] = a_eff;
                         continue;
                     }
-                    if pass == Pass::Reuse && let BranchData::Fixed(values) = data[j] {
-                        [l, r, rh, kf, kb] = values;
+                    branch_area[j] = a_eff;
+                    let ia = inv_a[a];
+                    let ib = inv_a[b];
+                    let l0 = half_rho * (half_l[a] + half_l[b]);
+                    // viscous: R = S·l/A² · sqrt(ρμω/2) with S = perimeter of each half-section
+                    let r = 0.5 * visc * (half_r[a] + half_r[b]);
+                    if hf_on {
+                        // the loss's inductor rh·τ comes out of the branch's own inertance, within
+                        // the stability cap (`hf_share_max`: reduce rh, never the low-frequency inertance)
+                        rh = hf_m * r;
+                        let f_max = Self::hf_share_max(hf_cap, t2_rho_c2_half, l0, vol[a], vol[b]);
+                        if rh * hf_tau > f_max * l0 {
+                            rh = f_max * l0 / hf_tau;
+                        }
+                        l = l0 - rh * hf_tau;
                     } else {
-                        let ia = inv_a[a];
-                        let ib = inv_a[b];
-                        let l0 = half_rho * (half_l[a] + half_l[b]);
-                        // viscous: R = S·l/A² · sqrt(ρμω/2) with S = perimeter of each half-section
-                        r = 0.5 * visc * (half_r[a] + half_r[b]);
-                        if hf_on {
-                            // the loss's inductor rh·τ comes out of the branch's own inertance, within
-                            // the stability cap (`hf_share_max`: reduce rh, never the low-frequency inertance)
-                            rh = hf_m * r;
-                            let f_max = Self::hf_share_max(hf_cap, t2_rho_c2_half, l0, vol[a], vol[b]);
-                            if rh * hf_tau > f_max * l0 {
-                                rh = f_max * l0 / hf_tau;
-                            }
-                            l = l0 - rh * hf_tau;
+                        l = l0;
+                    }
+                    // Borda–Carnot: the jet leaving the narrowest point of the upstream node expands into
+                    // the downstream node (sub-section minima make short constrictions lossy as they should be)
+                    let ima = inv_amin[a];
+                    let imb = inv_amin[b];
+                    // A positive expansion in one direction is a contraction in the other.
+                    // Keep 0.1 of the reverse expansion as the vena contracta loss.
+                    let ef = (ima - ib).max(0.0);
+                    let eb = (imb - ia).max(0.0);
+                    kf = half_rho * ef * ef + 0.1 * half_rho * eb * eb;
+                    kb = half_rho * eb * eb + 0.1 * half_rho * ef * ef;
+                    let linear = l * inv_t + r;
+                    bq = if hf_on { linear + rh } else { linear };
+                    if pass == Pass::Fill {
+                        data[j] = if stationary(a) && stationary(b) {
+                            BranchData::Fixed([l, bq, rh, kf, kb])
                         } else {
-                            l = l0;
-                        }
-                        // Borda–Carnot: the jet leaving the narrowest point of the upstream node expands into
-                        // the downstream node (sub-section minima make short constrictions lossy as they should be)
-                        let ima = inv_amin[a];
-                        let imb = inv_amin[b];
-                        // A positive expansion in one direction is a contraction in the other.
-                        // Keep 0.1 of the reverse expansion as the vena contracta loss.
-                        let ef = (ima - ib).max(0.0);
-                        let eb = (imb - ia).max(0.0);
-                        kf = half_rho * ef * ef + 0.1 * half_rho * eb * eb;
-                        kb = half_rho * eb * eb + 0.1 * half_rho * ef * ef;
-                        if pass == Pass::Fill {
-                            data[j] = if stationary(a) && stationary(b) {
-                                BranchData::Fixed([l, r, rh, kf, kb])
-                            } else {
-                                BranchData::Moving
-                            };
-                        }
+                            BranchData::Moving
+                        };
                     }
                 } else {
+                    cached = false;
                     port_area[j] += port_area_step[j];
                     let mut ap = port_area[j];
                     if ap < 0.0 {
                         port_area[j] = 0.0;
                         ap = 0.0;
                     }
-                    a_eff = ap;
+                    branch_area[j] = ap;
                     if ap < closed {
                         u_arr[j] = 0.0;
                         mom[j] = 0.0;
-                        branch_area[j] = ap;
                         continue;
                     }
                     let ip = 1.0 / ap;
@@ -1331,7 +1334,7 @@ impl AirwayNetwork {
                     let w = port_slit[j];
                     let mut rr = if w > 0.0 { (12.0 * MU * len * w * w) * ip * ip * ip } else { visc * 2.0 * sqrt(PI) * len * sqrt(ap) * ip * ip };
                     rr += port_load[j].resistance;
-                    r = rr;
+                    bq = l * inv_t + rr;
                     // kinetic: entrance (contraction) + exit (jet expansion into the downstream node)
                     let ex_f = ip - inv_a[b]; // flow a→b exits into b
                     let ex_b = ip - inv_a[a]; // flow b→a exits into a
@@ -1339,20 +1342,25 @@ impl AirwayNetwork {
                     kf = kin + port_kex[j] * half_rho * (if ex_f > 0.0 { ex_f * ex_f } else { 0.0 });
                     kb = kin + port_kex[j] * half_rho * (if ex_b > 0.0 { ex_b * ex_b } else { 0.0 });
                 }
-                branch_area[j] = a_eff;
-                // energy-safe momentum transfer when the inertance changes: closing (L↑) conserves
-                // momentum (flow drops), opening (L↓) conserves flow — never injects kinetic energy
                 if symmetric {
                     let km = if kf > kb { kf } else { kb };
                     kf = km;
                     kb = km;
                 }
-                let lp = l_prev[j];
-                let m0 = if enable_energy_safe && l < lp { l * u_arr[j] } else { mom[j] };
-                let mut c = p[a] - p[b] + psrc[j] + m0 * inv_t;
-                let mut bq = l * inv_t + r;
+                // Fill has already transferred momentum and flux at the
+                // new L and Rh. Across the same run neither changes on a
+                // fixed series branch, but pressure and currents still do.
+                let mut m0 = mom[j];
                 let hf_here = hf_on && series;
-                if hf_here {
+                if !cached {
+                    // Closing (L↑) conserves momentum. On opening, conserve
+                    // flow instead so the falling inertance cannot add energy.
+                    if enable_energy_safe && l < l_prev[j] {
+                        m0 = l * u_arr[j];
+                    }
+                    l_prev[j] = l;
+                }
+                if hf_here && !cached {
                     // The inductor rh·τ grows as a section narrows. Holding its current while it grows
                     // handed a closing gap energy (a sliding closure with trapped pressure spiked), so
                     // conserve its flux then, as the branch's own inertance does (`energy_safe`).
@@ -1361,9 +1369,11 @@ impl AirwayNetwork {
                         hf_lp[j] *= rp / rh;
                     }
                     hf_r_prev[j] = rh;
+                }
+                let mut c = p[a] - p[b] + psrc[j] + m0 * inv_t;
+                if hf_here {
                     // semi-implicit: the resistor carries u − (the inductor's current last step)
                     c += rh * hf_lp[j];
-                    bq += rh;
                 }
                 let k = if c >= 0.0 { kf } else { kb };
                 let u = if k > 0.0 {
@@ -1376,7 +1386,6 @@ impl AirwayNetwork {
                     hf_lp[j] += hf_k * (u - hf_lp[j]);
                 }
                 mom[j] = l * u;
-                l_prev[j] = l;
                 flow_sum[a] -= u;
                 flow_sum[b] += u;
                 if is_j[a] | is_j[b] {
@@ -1751,13 +1760,23 @@ mod tests {
         net.set_tube_targets(tube, &[1.0; 7], None, Some(&minima));
         net.snap_to_targets();
         let mut areas = [1.0; 7];
-        for phase in 0..4 {
+        for phase in 0..7 {
             net.snap_to_targets();
             match phase {
                 0 => areas[3] = 0.85,
                 1 => minima[3] = 0.0,
                 2 => minima[3] = 0.04,
-                _ => {} // fully stationary, with nonzero waves and filter histories
+                3 => {} // fully stationary, with nonzero waves and filter histories
+                // The next fill must see new loss even with identical geometry.
+                4 => net.set_hf_loss(0.0, HF_CORNER_HZ),
+                5 => {
+                    net.symmetric_kinetic = true;
+                    net.set_hf_loss(12.0, HF_CORNER_HZ);
+                }
+                _ => {
+                    net.energy_safe = false;
+                    net.set_hf_loss(1.0, HF_CORNER_HZ);
+                }
             }
             net.set_tube_targets(tube, &areas, None, Some(&minima));
             net.begin_block(64);
@@ -1783,6 +1802,11 @@ mod tests {
                 for (a, b) in [
                     (&net.p, &reference.p),
                     (&net.u, &reference.u),
+                    (&net.branch_area, &reference.branch_area),
+                    (&net.mom, &reference.mom),
+                    (&net.l_prev, &reference.l_prev),
+                    (&net.hf_lp, &reference.hf_lp),
+                    (&net.hf_r_prev, &reference.hf_r_prev),
                     (&net.vol_src1, &reference.vol_src1),
                     (&net.vol_src2, &reference.vol_src2),
                 ] {
