@@ -2,6 +2,7 @@
 use chimera::anatomy::human::BodyMix;
 use chimera::phonetics::sing::{SongOptions, SungNote, plan_song, singer_preset};
 use chimera::phonetics::japanese::word_syllables;
+use chimera::phonetics::mandarin::pinyin_syllable;
 use chimera::phonetics::{Plan, Segment, Syllable};
 use chimera::voice::human_voice::{HumanVoice, SourcePatch, VoiceTelemetry, oversample_for};
 
@@ -176,4 +177,36 @@ fn the_high_weak_vowel_lasts_until_its_release() {
     let longest = events.windows(2).map(|pair| pair[1] - pair[0]).max().unwrap();
     eprintln!("longest gap {} ms", longest as f64 / 4.);
     assert!(longest < 48, "lost 12 ms or more before the end of the vowel");
+}
+
+#[test]
+fn the_folds_return_on_the_beat_after_a_quiet_aspirated_stop() {
+    for (body, hz) in [(BodyMix::FEMALE, 595.), (BodyMix::MALE, 410.)] {
+        // Mandarin ka keeps the longer aspiration specified by its front end.
+        for name in ["か", "た", "ぱ", "ka"] {
+            let note = if name == "ka" {
+                SungNote { syl: pinyin_syllable(name, name).unwrap(), ..vowel("", hz, 0.22) }
+            } else {
+                kana(name, hz, 0.22)
+            };
+            let requested = note.syl.voice_lag.unwrap();
+            let (mut v, plan) = sing(48000., body, &[note]);
+            let air = plan.gestures.iter().find(|g| g.label_str() == "aspiration").unwrap();
+            let mut first = None;
+            for step in 1..=1520 {
+                v.render(&mut [0.; 12]);
+                if v.glottis.tissue_state().cycles > 0 {
+                    first = Some(step as f64 / 4000.);
+                    break;
+                }
+            }
+            let onset = first.expect("lost the vowel");
+            let lag = (onset - 0.3) * 1000.;
+            eprintln!("{name} at {hz} Hz, first cycle {lag:+.2} ms from the beat");
+            assert!(onset > air.t1, "voiced the held aspiration");
+            let delay = onset - plan.segments.last().unwrap().t0;
+            assert!((delay - requested).abs() < 0.010, "{name} expected {requested}, heard {delay}");
+            assert!(lag.abs() < 10., "{name} at {hz} Hz, lag {lag} ms");
+        }
+    }
 }

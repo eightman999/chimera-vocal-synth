@@ -298,6 +298,8 @@ pub(super) struct SingingPosture {
     palatal: f64,
     release: f64,
     other_opening: f64,
+    /// Active weight and fraction of the return ramp after a held aspiration.
+    stop_return: Option<(f64, f64)>,
     // Fractions of the breath taken up by the working folds this tick.
     pickup: f64,
     settled: f64,
@@ -394,6 +396,13 @@ impl SingingPosture {
                 self.release = js_max(self.release, activation);
             } else {
                 self.other_opening += g.strength * activation;
+                // Only the planner's full closing ramp. A shortened
+                // aspiration or an unaspirated stop already closes early.
+                if t > g.t1 && g.ramp_out == 0.045 && g.strength == 6.0
+                    && g.tag.is_none() && g.label_str() == "aspiration"
+                {
+                    self.stop_return = Some((g.strength * activation, (t - g.t1) / g.ramp_out));
+                }
             }
         }
         if g.targets.get(ArticKey::Jaw).is_some() {
@@ -544,17 +553,37 @@ impl SingingPosture {
         high * soft * clamp(s.lungs, 0.0, 1.0)
     }
 
+    fn scored_breath(b: &[Blended; N_CONTROL]) -> f64 {
+        let breath = b[ControlKey::BREATH.index()];
+        js_min(1.0, breath.value * js_min(1.0, breath.weight))
+    }
+
     /// At low pressure a short note may end before the glottis has
     /// finished changing pitch. Coordinate the two drives in one tick.
     pub fn connect(&mut self, b: &mut [Blended; N_CONTROL], s: &VoiceSource, pedal: f64, auto_glide: bool) {
-        if !self.scored_pitch || !Self::can_lighten(s) || pedal >= 1.0 || b[ControlKey::BREATH.index()].value <= 0.0
-            || b[ControlKey::CLOSURE.index()].value > 0.0 || self.other_opening > 0.0
-        {
+        if !self.scored_pitch || !Self::can_lighten(s) || b[ControlKey::CLOSURE.index()].value > 0.0 {
+            return;
+        }
+        let breath = Self::scored_breath(b);
+        if breath <= pedal {
+            return;
+        }
+        let support = smoothstep(0.0, 0.45, s.lung_support) * smoothstep(breath, 0.0, pedal);
+        let carry = Self::light_register(s, b[ControlKey::F0.index()].value) * support;
+        if self.other_opening > 0.0 {
+            // The six-unit command saturates the two-unit opening for
+            // most of the closing ramp. At low pressure the folds then
+            // take several more cycles to start. Begin adducting during
+            // the ramp, after the requested hold, only for this stop.
+            let air = &mut b[ControlKey::ABDUCTION.index()];
+            if let Some((weight, u)) = self.stop_return && weight == air.weight && carry > 0.0 {
+                let drive = carry * clamp(s.natural, 0.0, 1.0);
+                air.value *= smoothstep(0.5 * drive, drive, 1.0 - u);
+            }
             return;
         }
         let pitch = &mut b[ControlKey::F0.index()];
-        let support = smoothstep(0.0, 0.45, s.lung_support) * smoothstep(1.0, 0.0, pedal);
-        self.carry = Self::light_register(s, pitch.value) * support;
+        self.carry = carry;
         if auto_glide && pitch.weight > 0.0 && let Handoff::Pair(transfer) = self.handoff {
             pitch.value += self.carry * clamp(s.natural, 0.0, 1.0) * transfer / pitch.weight;
         }
@@ -569,8 +598,7 @@ impl SingingPosture {
         {
             return;
         }
-        let breath = b[ControlKey::BREATH.index()];
-        let score = js_min(1.0, breath.value * js_min(1.0, breath.weight));
+        let score = Self::scored_breath(b);
         let cycles = tissue.cycles.wrapping_sub(start) as f64;
         if score <= pedal || cycles <= 1.0 {
             return;
@@ -769,6 +797,31 @@ mod tests {
     }
 
     #[test]
+    fn a_returning_stop_needs_the_opening_to_itself() {
+        let source = VoiceSource { pressure: 6.5, ..supported() };
+        let spread = Targets::default().with(ControlKey::ABDUCTION, 0.36);
+        let stop = |fall| Gesture::new(0.0, 0.05, 0.035, fall, 6.0, spread).label("aspiration");
+        let at = |t, gestures: &[Gesture]| {
+            let mut score = GestureScore::new();
+            score.add(pitch(0.2));
+            for &g in gestures { score.add(g); }
+            let mut b = [Blended::default(); N_CONTROL];
+            let mut p = SingingPosture::default();
+            score.blend_with(t, &mut b, 0.0, |g, a| p.add(g, a, 1.0, t));
+            b[ControlKey::BREATH.index()] = Blended { weight: 2.0, value: 1.0, ..Default::default() };
+            let before = b[ControlKey::ABDUCTION.index()].value;
+            p.connect(&mut b, &source, 0.0, true);
+            b[ControlKey::ABDUCTION.index()].value - before
+        };
+        let full = stop(0.045);
+        assert_eq!(at(0.05, &[full]), 0.0);
+        assert!(at(0.07, &[full]) < 0.0);
+        assert_eq!(at(0.07, &[full.tag(2.0)]), 0.0);
+        assert_eq!(at(0.07, &[full, full.label("h")]), 0.0);
+        assert_eq!(at(0.06, &[stop(0.02)]), 0.0);
+    }
+
+    #[test]
     fn quiet_portamento_only_redistributes_two_adjacent_pitch_ramps() {
         let note = |start, hz| {
             let f0 = Targets::default().with(ControlKey::F0, hz);
@@ -782,7 +835,7 @@ mod tests {
             let mut b = [Blended::default(); N_CONTROL];
             let mut p = SingingPosture::default();
             score.blend_with(0.153, &mut b, 0.0, |g, a| p.add(g, a, 1.0, 0.153));
-            b[ControlKey::BREATH.index()].value = 1.0;
+            b[ControlKey::BREATH.index()] = Blended { weight: 2.0, value: 0.9, ..Default::default() };
             let before = b[ControlKey::F0.index()];
             p.connect(&mut b, &source, pedal, auto);
             let after = b[ControlKey::F0.index()];
@@ -796,6 +849,7 @@ mod tests {
         assert_eq!(up, shift(&[high, low], source, 0.0, true));
         assert_eq!(shift(&pair, source, 0.0, false), 0.0);
         assert_eq!(shift(&pair, source, 1.0, true), 0.0);
+        assert_eq!(shift(&pair, source, 0.9, true), 0.0);
         assert_eq!(shift(&pair, VoiceSource { pressure: 9.0, ..source }, 0.0, true), 0.0);
         for untouched in [
             vec![low, high.tag(1.0)], vec![low, high, high], vec![low, high, low.tag(2.0)],
