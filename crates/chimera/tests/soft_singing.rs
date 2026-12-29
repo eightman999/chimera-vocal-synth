@@ -1,7 +1,8 @@
 //! Quiet attacks with the mechanical source. All motion starts from lung pressure.
 use chimera::anatomy::human::BodyMix;
 use chimera::phonetics::sing::{SongOptions, SungNote, plan_song, singer_preset};
-use chimera::phonetics::{Segment, Syllable};
+use chimera::phonetics::japanese::word_syllables;
+use chimera::phonetics::{Plan, Segment, Syllable};
 use chimera::voice::human_voice::{HumanVoice, SourcePatch, VoiceTelemetry, oversample_for};
 
 fn vowel(ipa: &str, hz: f64, beats: f64) -> SungNote {
@@ -9,7 +10,7 @@ fn vowel(ipa: &str, hz: f64, beats: f64) -> SungNote {
     SungNote { syl, midi: 69.0 + 12.0 * (hz / 440.0).log2(), beats }
 }
 
-fn solo(rate: f64, body: BodyMix, notes: &[SungNote]) -> HumanVoice {
+fn sing(rate: f64, body: BodyMix, notes: &[SungNote]) -> (HumanVoice, Plan) {
     let p = singer_preset("solo");
     let o = SongOptions {
         body, t0: 0.3, bpm: 60., natural: 1., vibrato: 0., style: "solo".into(), meter: 4.,
@@ -23,8 +24,13 @@ fn solo(rate: f64, body: BodyMix, notes: &[SungNote]) -> HumanVoice {
         strain: Some(p.strain), raw: Some(p.raw), vibrato_pulse: Some(p.vibrato_pulse),
         ..SourcePatch::NONE
     });
-    v.schedule(&plan_song(notes, &o).gestures);
-    v
+    let plan = plan_song(notes, &o);
+    v.schedule(&plan.gestures);
+    (v, plan)
+}
+
+fn solo(rate: f64, body: BodyMix, notes: &[SungNote]) -> HumanVoice {
+    sing(rate, body, notes).0
 }
 
 #[test]
@@ -126,4 +132,48 @@ fn upper_register_support_does_not_follow_the_render_buffer() {
         assert!(whole.glottis.tissue_state().cycles > 410, "{rate} Hz");
         assert!(a[rate * 3 / 4..].iter().any(|s| s.abs() > 0.001));
     }
+}
+
+fn kana(text: &str, hz: f64, beats: f64) -> SungNote {
+    SungNote { syl: word_syllables(text).remove(0), ..vowel("", hz, beats) }
+}
+
+/// Completed lower-margin cycles in the second vowel, at quarter-millisecond resolution.
+fn second_vowel(body: BodyMix, notes: [SungNote; 2]) -> (Vec<usize>, usize, usize) {
+    let (mut v, plan) = sing(48000., body, &notes);
+    let second = &plan.segments[1];
+    let start = (second.t0 * 4000.).round() as usize + 120;
+    let end = (second.t1 * 4000.).round() as usize - 20;
+    let mut events = Vec::new();
+    let mut prev = 0;
+    for i in 1..=end {
+        v.render(&mut [0.; 12]);
+        let cycles = v.glottis.tissue_state().cycles;
+        if cycles != prev && i > start {
+            events.push(i);
+        }
+        prev = cycles;
+    }
+    (events, start, end)
+}
+
+#[test]
+fn a_short_soft_leap_reaches_the_new_vowel_in_time() {
+    let (events, _, end) = second_vowel(BodyMix::MALE, [kana("あ", 240., 0.250), kana("え", 445., 0.145)]);
+    let tail = &events[events.partition_point(|&i| i <= end - 240)..];
+    assert!(tail.len() > 20);
+    let hz = 4000. * (tail.len() - 1) as f64 / (tail.last().unwrap() - tail[0]) as f64;
+    let cents = 1200. * (hz / 445.).log2();
+    eprintln!("last 60 ms {hz:.1} Hz, {cents:.1} cents");
+    assert!(cents.abs() < 100.);
+}
+
+#[test]
+fn the_high_weak_vowel_lasts_until_its_release() {
+    let (mut events, start, end) = second_vowel(BodyMix::FEMALE, [kana("お", 295., 0.120), kana("い", 570., 0.350)]);
+    events.insert(0, start);
+    events.push(end);
+    let longest = events.windows(2).map(|pair| pair[1] - pair[0]).max().unwrap();
+    eprintln!("longest gap {} ms", longest as f64 / 4.);
+    assert!(longest < 48, "lost 12 ms or more before the end of the vowel");
 }

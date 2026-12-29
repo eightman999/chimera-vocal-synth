@@ -228,9 +228,67 @@ pub(crate) struct VowelDynamics {
     pub profile: VowelProfile,
 }
 
+/// The two pitch ramps can arrive in either order. Only their share of
+/// the pitch blend moves. Intonation, vibrato and the gesture times stay put.
+#[derive(Clone, Copy)]
+struct PitchRamp {
+    start: f64,
+    end: f64,
+    rise: f64,
+    fall: f64,
+    weight: f64,
+    hz: f64,
+}
+
+impl PitchRamp {
+    /// Change in weighted Hz, before division by the total active weight.
+    fn transfer(self, next: Self) -> f64 {
+        let gap = next.start - self.end;
+        let window = js_min(self.fall, next.rise);
+        if gap < -1e-6 || window <= 0.0 || gap >= window {
+            return 0.0;
+        }
+        let jump = next.hz - self.hz;
+        let span = smoothstep(0.048, 0.25, jump.abs() / js_max(1.0, js_max(self.hz, next.hz)));
+        let short = smoothstep(0.400, 0.150, js_min(self.end - self.start, next.end - next.start));
+        let overlap = smoothstep(1.0, 0.45, gap / window);
+        let both = self.weight + next.weight;
+        let u = next.weight / both;
+        // Stay with the outgoing pitch at the edge of the ramp, then
+        // commit to the next one early enough for the folds to follow.
+        overlap * span * short * both * jump * (smoothstep(0.26, 0.62, u) - u)
+    }
+}
+
+#[derive(Default)]
+enum Handoff {
+    #[default]
+    Empty,
+    One(PitchRamp),
+    Pair(f64),
+    Ambiguous,
+}
+
+impl Handoff {
+    fn add(&mut self, g: &Gesture, activation: f64) {
+        let note = PitchRamp {
+            start: g.t0, end: g.t1, rise: g.ramp_in, fall: g.ramp_out,
+            weight: g.strength * activation, hz: g.targets.get(ControlKey::F0).unwrap_or(0.0),
+        };
+        *self = match *self {
+            Self::Empty => Self::One(note),
+            Self::One(first) if first.start < note.start => Self::Pair(first.transfer(note)),
+            Self::One(first) => Self::Pair(note.transfer(first)),
+            _ => Self::Ambiguous,
+        };
+    }
+}
+
 #[derive(Default)]
 pub(super) struct SingingPosture {
     pub(super) scored_pitch: bool,
+    handoff: Handoff,
+    carry: f64,
     voiced_air: f64,
     open_a: f64,
     close_front: f64,
@@ -295,6 +353,11 @@ impl SingingPosture {
     pub fn add(&mut self, g: &Gesture, activation: f64, natural: f64, t: f64) -> f64 {
         let note = sung_pitch(g);
         self.scored_pitch |= note;
+        if note && activation > 0.0 {
+            self.handoff.add(g, activation);
+        } else if g.tag.is_some() && g.targets.has(ControlKey::F0) {
+            self.handoff = Handoff::Ambiguous;
+        }
         // A legato overshoot also has label "intonation" and may be
         // only 6 ms from a pitch change. Recognise the opening ramp.
         if g.t0 == g.t1 && g.tag.is_none() && g.strength == 6.0
@@ -475,6 +538,28 @@ impl SingingPosture {
             && s.pressure > 4.5 && s.pressure < 9.0
     }
 
+    fn light_register(s: &VoiceSource, hz: f64) -> f64 {
+        let high = smoothstep(135.0, 275.0, hz);
+        let soft = smoothstep(4.5, 6.5, s.pressure) * smoothstep(9.0, 6.5, s.pressure);
+        high * soft * clamp(s.lungs, 0.0, 1.0)
+    }
+
+    /// At low pressure a short note may end before the glottis has
+    /// finished changing pitch. Coordinate the two drives in one tick.
+    pub fn connect(&mut self, b: &mut [Blended; N_CONTROL], s: &VoiceSource, pedal: f64, auto_glide: bool) {
+        if !self.scored_pitch || !Self::can_lighten(s) || pedal >= 1.0 || b[ControlKey::BREATH.index()].value <= 0.0
+            || b[ControlKey::CLOSURE.index()].value > 0.0 || self.other_opening > 0.0
+        {
+            return;
+        }
+        let pitch = &mut b[ControlKey::F0.index()];
+        let support = smoothstep(0.0, 0.45, s.lung_support) * smoothstep(1.0, 0.0, pedal);
+        self.carry = Self::light_register(s, pitch.value) * support;
+        if auto_glide && pitch.weight > 0.0 && let Handoff::Pair(transfer) = self.handoff {
+            pitch.value += self.carry * clamp(s.natural, 0.0, 1.0) * transfer / pitch.weight;
+        }
+    }
+
     /// Wait for real cycles, including on a pickup too short for the
     /// held-note pitch preparation. Neither the microphone nor a room
     /// reflection can advance this handoff. Pressure bands are model choices.
@@ -490,10 +575,9 @@ impl SingingPosture {
         if score <= pedal || cycles <= 1.0 {
             return;
         }
-        let high = smoothstep(135.0, 275.0, b[ControlKey::F0.index()].value);
-        let soft = smoothstep(4.5, 6.5, s.pressure) * smoothstep(9.0, 6.5, s.pressure);
+        let light = Self::light_register(s, b[ControlKey::F0.index()].value);
         let motion = smoothstep(1.0, 5.0, cycles) * clamp(tissue.voicing, 0.0, 1.0);
-        let pickup = high * soft * clamp(s.lungs, 0.0, 1.0) * motion * smoothstep(0.0, 0.18, score - pedal);
+        let pickup = light * motion * smoothstep(0.0, 0.18, score - pedal);
         self.pickup = pickup * clamp(s.lung_support, 0.0, 1.0) * clamp(s.natural, 0.0, 1.0);
         self.settled = pickup * smoothstep(8.0, 22.0, cycles);
     }
@@ -547,8 +631,11 @@ impl SingingPosture {
         // strength (weight 2) needs all its air and its own opening.
         if self.release > 0.0 && b[ControlKey::ABDUCTION.index()].weight > 0.0 {
             let share = natural * (1.0 - smoothstep(0.0, 2.0, self.other_opening));
-            breath *= 1.0 - 0.95 * share * sqrt(self.release);
-            return (breath, 1.0 - share * (1.0 - self.release));
+            // Share the same release curve between the lungs and glottis.
+            // A quiet vowel holds on longer but reaches the same endpoint.
+            let follow = 1.0 - self.carry * (1.0 - self.release);
+            breath *= 1.0 - 0.95 * share * (sqrt(self.release) * follow);
+            return (breath, 1.0 - share * (1.0 - self.release * follow));
         }
         (breath, 1.0)
     }
@@ -679,6 +766,43 @@ mod tests {
     fn opening(hz: f64, rise: f64, fall: f64, at: f64) -> Gesture {
         let target = Targets::default().with(ControlKey::F0, hz);
         Gesture::new(at, at, rise, fall, 6.0, target).label("intonation")
+    }
+
+    #[test]
+    fn quiet_portamento_only_redistributes_two_adjacent_pitch_ramps() {
+        let note = |start, hz| {
+            let f0 = Targets::default().with(ControlKey::F0, hz);
+            Gesture::new(start, start + 0.15, 0.04, 0.04, 6.0, f0).label("pitch")
+        };
+        let (low, high) = (note(0.0, 300.0), note(0.156, 540.0));
+        let source = VoiceSource { pressure: 6.5, ..supported() };
+        let shift = |notes: &[Gesture], source: VoiceSource, pedal, auto| {
+            let mut score = GestureScore::new();
+            for &g in notes { score.add(g); }
+            let mut b = [Blended::default(); N_CONTROL];
+            let mut p = SingingPosture::default();
+            score.blend_with(0.153, &mut b, 0.0, |g, a| p.add(g, a, 1.0, 0.153));
+            b[ControlKey::BREATH.index()].value = 1.0;
+            let before = b[ControlKey::F0.index()];
+            p.connect(&mut b, &source, pedal, auto);
+            let after = b[ControlKey::F0.index()];
+            assert_eq!(before.weight, after.weight);
+            assert_eq!(before.speed, after.speed);
+            after.value - before.value
+        };
+        let pair = [low, high];
+        let up = shift(&pair, source, 0.0, true);
+        assert!(up > 0.0 && up < 120.0);
+        assert_eq!(up, shift(&[high, low], source, 0.0, true));
+        assert_eq!(shift(&pair, source, 0.0, false), 0.0);
+        assert_eq!(shift(&pair, source, 1.0, true), 0.0);
+        assert_eq!(shift(&pair, VoiceSource { pressure: 9.0, ..source }, 0.0, true), 0.0);
+        for untouched in [
+            vec![low, high.tag(1.0)], vec![low, high, high], vec![low, high, low.tag(2.0)],
+            vec![low, note(0.14, 540.0)], vec![low, note(0.156, 310.0)],
+        ] {
+            assert_eq!(shift(&untouched, source, 0.0, true), 0.0);
+        }
     }
 
     #[test]

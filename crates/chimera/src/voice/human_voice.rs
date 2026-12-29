@@ -1255,6 +1255,7 @@ impl HumanVoice {
                 self.release.weight(&self.score, &mut posture, g, a, motion, t)
             });
             if motion > 0.0 {
+                posture.connect(&mut self.blend, &self.source, self.gate_target, self.score_glide <= SCORE_GLIDE);
                 posture.shape(&mut self.blend, self.airway.body.scale, nat);
                 posture.forte(&mut self.blend, self.source.pressure, nat, self.vowel_dynamics);
                 posture.sense_breath(&self.blend, &self.source, self.gate_target, self.glottis.tissue_state(), self.phrase_cycles);
