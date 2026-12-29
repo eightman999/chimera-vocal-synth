@@ -6,15 +6,24 @@ import { PROBE_RATE, vowelProbe } from "./vowelProbe.ts";
 import { checkFitClips, checkFitOptions } from "./voiceFit.ts";
 import type { FitRequest, FitRetry, VoiceBasis, VoiceDials, VoiceFit, Vowel, VowelClip } from "./voiceFit.ts";
 
+function spectrumBuffers(rate: number) {
+  const length = Math.round(rate * 0.08);
+  const n = 2 ** Math.ceil(Math.log2(length * 2));
+  return { rate, fft: new FFT(n), w: hann(length), re: new Float64Array(n), im: new Float64Array(n) };
+}
+
 /** Energy in each harmonic's neighbourhood, averaged over four windows.
  * Use a common pitch grid for the recording and the sung trial. Keep the
  * harmonics through 6 kHz. A higher note has fewer observations. */
 export function harmonicLevels(pcm: Float32Array, rate: number, hz: number): Float64Array {
+  return harmonics(pcm, hz, spectrumBuffers(rate));
+}
+
+function harmonics(pcm: Float32Array, hz: number, buffers: ReturnType<typeof spectrumBuffers>) {
+  const { rate, fft, w, re, im } = buffers;
+  const n = fft.n, length = w.length;
   const count = Math.floor(6000 / hz);
-  const length = Math.round(rate * 0.08);
-  const n = 2 ** Math.ceil(Math.log2(length * 2));
-  const fft = new FFT(n), w = hann(length), levels = new Float64Array(count);
-  const re = new Float64Array(n), im = new Float64Array(n);
+  const levels = new Float64Array(count);
   const bins = hz * n / rate;
   for (let j = 0; j < 4; j++) {
     const p = Math.round(j * (pcm.length - length) / 3);
@@ -123,6 +132,9 @@ export function fitVowels({ module, clips, basis, fitTissue, fitPlacement }: Fit
   // A fresh worker still checks the input. Avoid instantiating the engine
   // when all trials can be replayed from this dialog's scalar errors.
   let probe: ReturnType<typeof vowelProbe> | undefined;
+  // All synthesized trials share one rate. Keep their FFT scratch local to
+  // this search, separate from recordings and the dialog's retry state.
+  let buffers: ReturnType<typeof spectrumBuffers> | undefined;
   const initial = voiceDials(basis);
   const start = { ...initial.body, ...initial.source };
   const evaluate = (dials: VoiceDials, penalty = 0, limit = Infinity) => {
@@ -133,7 +145,7 @@ export function fitVowels({ module, clips, basis, fitTissue, fitPlacement }: Fit
       if (sum / refs.length + penalty >= limit) return Infinity;
       const pcm = (probe ??= vowelProbe(module, basis))(dials, vowel, hz, basis.tissue === 1 ? "fit" : false);
       if (!pcm) return Infinity;
-      const trial = harmonicLevels(pcm, PROBE_RATE, hz);
+      const trial = harmonics(pcm, hz, buffers ??= spectrumBuffers(PROBE_RATE));
       let distance = 0;
       for (let i = 0; i < levels.length; i++) distance += (trial[i] - levels[i]) ** 2;
       sum += distance / levels.length;
