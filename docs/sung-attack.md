@@ -38,14 +38,46 @@ For the respiratory and posture model, see [The singer and the microphone](whole
   consonant or a release can suppress it. The prepared pressure and the measured
   wall contribution overlap, so use the larger compensation once. If a score arrives
   in pieces, a later breath point can complete the plan. Cancelling the score clears
-  the preparation.
+  the preparation. The higher of the positive breath command and the
+  manual gate counts toward the planned level before recruitment. Decay
+  from full effort to 35% over 130–280 ms of voicing-weighted time after
+  the eight-cycle check. Independently fade the entire effort over
+  305–420 ms of phrase time even if voicing never stabilizes.
 
 The length and effort terms require the opening intonation cue. Their weight rises
 with note length from 380 to 700 ms and falls to zero by 420 ms of phrase age.
 Legato intonation, tagged consonant pitches and unpitched speech have separate paths.
 There is no extra waveform, starting impulse or gain envelope on the recorded signal.
 
-## What the measurements mean
+## When two phrases arrive separately
+
+Queue both sets of gestures before rendering the release. The first plan can
+leave a 150 ms exhalation across the following vowel. The voice checks the
+score for the next pitched segment, including an anticipated consonant. It
+refits the opening and pressure drop together on a temporary copy. A shorter
+stop release can have the same ramp as an ordinary vowel release. Check the
+endpoint of the breath before treating that stop as the next phrase. A later
+call cannot change samples already played.
+
+To give the first pickup room, pass the **start of the previous note** in
+seconds on the `t0` clock. Use `previousBeat` with `planSong`, or
+`plan_song_after(notes, options, Some(previous_beat))` in Rust. The notes CLI
+supplies it across a written rest. This hint applies to automatic timing under
+Natural when the language supplies an onset share. For instance, a Japanese
+130 ms pickup with 120 ms between beats can take 54 ms (45%). A 12 ms
+minimum per consonant still applies. Explicit consonant timing and the
+beat itself stay in the performer's hands.
+
+We tested 100 ms second notes after three lengths of first note (100, 200
+and 720 ms), with あ, さ, か and ま at two pitches in 48 kHz WebAssembly.
+At a 20 ms rest **20 of 24** second notes had no mechanical cycles before
+the change, and **none** afterwards. A second check looked for a 40 ms
+window above −57 dBFS with a compatible mechanical cycle count and
+normalized autocorrelation ≥ 0.55 near the target (about ±150 cents). Missing windows fell from 24 to 0 at a 20 ms rest
+and from 11 to 0 at a 50 ms rest. These checks catch dropouts. They
+cannot judge diction, timbre or perceived continuity.
+
+## Earlier measurements of the opening
 
 We compared builds with SHA-256 prefixes `f2d481a4940f` and `b1dca274f8b3`.
 The second includes the body and the airway optimization. No virtual mic was used.
@@ -101,5 +133,49 @@ time differences within singer and then across singers, the joint error fell
 from 115 to 65 ms. Without averaging it **rose from 140 to 165 ms**, with
 13 → 8 synthetic misses and 16 recorded misses by 500 ms. The forward window
 looks ahead. Its leading edge gives no real-time estimate of onset latency.
-The present model still has trouble matching the first few cycles of individual
+That version still had trouble matching the first few cycles of individual
 voices. No recordings or trained parameters are distributed with the engine.
+
+## When to ease abdominal effort
+
+A strong initial effort used to decay on the phrase clock even when the folds
+were still starting. We tried recruiting the stronger part only after voicing.
+That weakened the first 100 ms and increased the level error for five of six
+higher singers in development. We kept the original recruitment and used
+the tissue clock for relaxation. The hard stop still uses phrase time.
+[Respiratory measurements in singers](https://pmc.ncbi.nlm.nih.gov/articles/PMC4861272/)
+show abdominal motion before phonation and individual variation.
+[Measurements at onset](https://pubmed.ncbi.nlm.nih.gov/31481279/) distinguish
+the first oscillations from the first closure. Neither study establishes
+the timing constants in this model.
+
+We compared this change with `2bd7187`. We specified a level measure before
+screening the first long /e o u/ in each of three conditions for 20 VocalSet
+singers. A periodic start requires
+four valid frames out of five in 5 ms steps. Levels are relative to the
+median 500–1000 ms later. Compare the 20th, 50th and 80th percentiles in
+each of the first three 100 ms intervals. Average the nine absolute
+differences in dB per example. A failed synthetic tone counts as 80 dB.
+We used the Solo preset, 44.1 kHz and the nearest 10 Hz, with the same
+fixed vibrato as above for modulated examples. The dividing pitch was
+220 Hz. We retained 80 of 180 recordings from 19 singers, 23 for development and 57 at
+pp and forte for a check after selection. Singers overlap across conditions.
+
+| Group | Recordings | Singers | Before (dB) | After (dB) | Paired change (dB) | Closer / further |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Higher straight, development | 13 | 6 | 2.19 | 1.90 | −0.52 | 4 / 2 |
+| Higher modulated, forte | 21 | 10 | 2.06 | 1.83 | −0.20 | 8 / 2 |
+| Higher modulated, pp | 11 | 5 | 3.01 | 2.40 | +0.33 | 1 / 4 |
+| Lower modulated, forte | 12 | 6 | 1.75 | 1.75 | 0 | 0 / 0 |
+| Lower modulated, pp | 9 | 6 | 12.31 | 12.31 | 0 | 0 / 0 |
+
+Each column uses medians within and then across singers. **Paired change**
+takes the difference on each recording first. At pp the two separate
+medians hide a regression for most higher singers. One higher forte example
+exceeded the steady pitch spread limit in both runs. The lower examples
+were unchanged. On the previous /a i/ set of 38 modulated examples the
+joint timing error rose from 165 to 175 ms (65 to 70 ms with the 180 ms
+window). Periodic onset and the first simulated cycle had zero median
+shift in the higher modulated set. These are different tests of the attack.
+Soft singing and the time it takes level and pitch to settle together
+still need work.
