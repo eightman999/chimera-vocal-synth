@@ -35,6 +35,12 @@ describe("Japanese lyrics in the web app", () => {
     // Voicing lags the vowel segment. Its lead shrinks with the consonant.
     expect(p.segments[1]!.t0).toBeCloseTo(joined.segments[2]!.t0, 8);
     expect(p.segments[1]!.t0).toBeLessThan(1);
+    // The first beat can be closer to zero than the usual 62 ms
+    // preparatory lead. The pickup still shares that short interval.
+    for (const t0 of [0.06, 0.063]) {
+      const early = planSong([note], { ...options, t0, previousBeat: 0 });
+      expect(early.segments[0]!.t0).toBeCloseTo(t0 * 0.55, 8);
+    }
     const alone = planSong([note], options);
     expect(alone.segments[0]!.t0).toBeLessThan(0.88);
     expect(planSong([note], { ...options, previousBeat: 0.3 })).toEqual(alone);

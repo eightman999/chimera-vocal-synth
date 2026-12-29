@@ -1109,12 +1109,17 @@ pub fn plan_song_after(notes: &[SungNote], o: &SongOptions, previous_beat: Optio
         if i == 0 {
             let lead = times[0] - starts[0];
             let cons = total(&onsets[0]) + lead;
-            let mut room = if voice_lag(&notes[0].syl) > 0.0 { times[0] - PHRASE_LEAD } else { cons };
-            if natural > 0.0 && let Some(prev) = previous_beat.filter(|p| p.is_finite() && *p < times[0])
+            // After a written rest the previous beat bounds the pickup,
+            // even inside the usual preparation time at the file's start.
+            let room = if natural > 0.0 && let Some(prev) = previous_beat.filter(|p| *p >= 0.0 && *p < times[0])
                 && let Some(share) = automatic_share(&notes[0].syl)
             {
-                room = js_min(room, share * (times[0] - prev));
-            }
+                js_min(1.0, share) * (times[0] - prev)
+            } else if voice_lag(&notes[0].syl) > 0.0 {
+                times[0] - PHRASE_LEAD
+            } else {
+                cons
+            };
             if cons > room && room > 0.0 {
                 let f = room / cons;
                 for c in onsets[0].iter_mut() {
