@@ -1360,7 +1360,7 @@ impl HumanVoice {
                 // Never turn silence or an inward breath into a preparation cue.
                 let level = if breath_val > 0.0 { js_max(breath_val, self.gate_target) } else { breath_val };
                 let available = level * (1.0 + NAT_BREATH_DRIFT * nat * self.breath_wander);
-                posture.abdominal_drive(&self.score, &mut self.prepared_breath, available, self.phrase_age)
+                posture.abdominal_drive(&self.score, &mut self.prepared_breath, available, self.phrase_age, &self.fold_preparation)
             } else {
                 0.0
             };

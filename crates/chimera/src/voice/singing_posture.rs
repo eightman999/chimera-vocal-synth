@@ -275,14 +275,18 @@ impl SingingPosture {
     /// The phrase and vowel can both start below their sustained level.
     /// Recruit the abdominal wall for a *planned* rise, and let it relax
     /// as the score catches up. Do not lift a deliberately quiet vowel.
-    pub fn abdominal_drive(&self, score: &GestureScore, saved: &mut Option<PreparedBreath>, breath: f64, age: f64) -> f64 {
+    pub fn abdominal_drive(&self, score: &GestureScore, saved: &mut Option<PreparedBreath>, breath: f64, age: f64, folds: &FoldPreparation) -> f64 {
         if self.entry == 0.0 || age <= 0.0 || age >= 0.420 || breath <= 0.0 || self.other_opening > 0.0 || self.release > 0.0 {
             return 0.0;
         }
         let rise = self.planned(score, saved);
         let deficit = js_max(0.0, 1.0 + rise - breath);
+        // A consonant can consume much of the opening before the folds
+        // get to work. Start easing the effort on the same evidence as
+        // the tilt correction. Phrase time still bounds the whole cue.
+        let hold = 0.35 + 0.65 * smoothstep(0.280, 0.130, folds.sensed);
         self.entry * smoothstep(0.0, 0.08, rise) * smoothstep(0.420, 0.305, age)
-            * smoothstep(0.50, 0.78, breath) * js_min(0.25, deficit) * (0.35 + 0.65 * smoothstep(0.280, 0.130, age))
+            * smoothstep(0.50, 0.78, breath) * js_min(0.25, deficit) * hold
     }
 
     pub fn add(&mut self, g: &Gesture, activation: f64, natural: f64, t: f64) -> f64 {
@@ -647,6 +651,42 @@ mod tests {
             assert_eq!(tick(381, &tissue), 1.0);
             assert!(!m.active());
         }
+    }
+
+    #[test]
+    fn a_late_first_cycle_delays_abdominal_relaxation_but_never_extends_the_opening() {
+        let mut score = GestureScore::new();
+        score.add(pitch(1.5));
+        score.add(opening(212.0, ENTRY_INTONATION.0, ENTRY_INTONATION.1, 0.0));
+        let air = Targets::default().with(ControlKey::BREATH, 1.2);
+        score.add(Gesture::new(0.0, 1.5, 0.02, 0.02, 3.0, air).label("breath"));
+
+        // Same vowel, breath and elapsed time. Start voicing early,
+        // late, or never reach eight cycles.
+        let play = |until: u32, first: u32| {
+            let mut m = FoldPreparation::default();
+            let mut tissue = TissueState::default();
+            let mut saved = None;
+            let mut effort = 0.0;
+            for k in 0..=until {
+                let t = k as f64 * 0.001;
+                let p = posture(&score, t).0;
+                if k >= first {
+                    tissue.voicing = 1.0;
+                    tissue.cycles = 1 + (k - first) / 5;
+                }
+                let age = t + 0.04;
+                m.step(&p, &supported(), &tissue, age, 0.001);
+                effort = p.abdominal_drive(&score, &mut saved, 1.0, age, &m);
+            }
+            effort
+        };
+        let early = play(260, 5);
+        let late = play(260, 120);
+        assert!(early > 0.0 && late > early, "early {early}, late {late}");
+        assert_eq!(late, play(260, 230));
+        assert_eq!(play(381, 230), 0.0);
+        assert_eq!(play(381, 500), 0.0);
     }
 
     #[test]
