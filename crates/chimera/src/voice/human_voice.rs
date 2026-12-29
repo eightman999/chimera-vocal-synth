@@ -388,6 +388,7 @@ pub struct HumanVoice {
     stage: Stage,
     pub(crate) vowel_dynamics: VowelDynamics,
     receiver: Microphone,
+    receiver_live: bool,
     // Differentiate at the network tick, before the shared decimation delay.
     radiation: [Decimator; 2],
     last_flow: [f64; 2],
@@ -681,6 +682,7 @@ impl HumanVoice {
             stage: Stage::default(),
             vowel_dynamics: VowelDynamics::default(),
             receiver: Microphone::new(fs_out),
+            receiver_live: false,
             radiation: [Decimator::new(m), Decimator::new(m)],
             last_flow: [0.; 2],
             right_dc: [0.; 2],
@@ -803,12 +805,15 @@ impl HumanVoice {
         }
     }
 
-    /// Retarget the performer and the free-field receiver without rebuilding the airway.
-    pub fn set_stage(&mut self, stage: Stage) {
-        self.configure_stage(stage, self.clock == 0.0);
+    /// Preparation advances the voice clock, but the host may still change
+    /// position several times before the singer takes a breath.
+    pub(crate) fn install_stage(&mut self, stage: Stage) {
+        self.receiver_live = false;
+        self.set_stage(stage);
     }
 
-    pub(crate) fn configure_stage(&mut self, stage: Stage, fresh: bool) {
+    /// Retarget the performer and the free-field receiver without rebuilding the airway.
+    pub fn set_stage(&mut self, stage: Stage) {
         let s = stage.clamped();
         self.stage = s;
         if let Some(body) = &mut self.wall.body {
@@ -823,7 +828,7 @@ impl HumanVoice {
             self.last_flow = [self.airway.rad_lips, self.airway.rad_nose].map(|id| self.airway.net.radiated_flow(id));
             self.right_dc = [self.dc_x, self.dc_y];
         }
-        if fresh && (s.mic || active) {
+        if !self.receiver_live && (s.mic || active) {
             self.receiver.clear();
         }
     }
@@ -1026,6 +1031,7 @@ impl HumanVoice {
             filter.clear_history();
         }
         self.receiver.clear();
+        self.receiver_live = false;
         self.last_flow = [0.; 2];
         self.right_dc = [0.; 2];
         self.dc_x = 0.0;
@@ -1342,6 +1348,9 @@ impl HumanVoice {
         // a breath let go decays toward zero for ever, and a denormal lung pressure makes denormals
         // of the whole airway (see `AirwayNetwork::flush_tiny`): nothing is nothing
         crate::airway::network::tiny(&mut self.gate);
+        // A silent count-in may span many host blocks. From the first
+        // breath onward, preserve even sound still travelling to the mic.
+        self.receiver_live |= self.gate != 0.0;
         self.glottis.flush_tiny();
         crate::airway::network::tiny(&mut self.dc_x);
         crate::airway::network::tiny(&mut self.dc_y);

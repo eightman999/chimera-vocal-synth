@@ -130,9 +130,7 @@ impl Engine {
         self.voice.set_source(&src);
         self.voice.copy_body_masses(prev);
         self.voice.vowel_dynamics = prev.vowel_dynamics;
-        // A prepared voice has rendered silence to size its buffers. Its
-        // clock is nonzero, but it has no live signal to fade into the mic.
-        self.voice.configure_stage(prev.stage(), true);
+        self.voice.install_stage(prev.stage());
         let mut target = ArticPatch::default();
         for (k, x) in prev.artic.target.to_array().iter().enumerate() {
             target.values[k] = Some(*x);
