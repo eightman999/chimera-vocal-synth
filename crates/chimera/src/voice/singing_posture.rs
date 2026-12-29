@@ -240,6 +240,9 @@ pub(super) struct SingingPosture {
     palatal: f64,
     release: f64,
     other_opening: f64,
+    // Fractions of the breath taken up by the working folds this tick.
+    pickup: f64,
+    settled: f64,
     support: f64,
     pub(super) hold: f64,
     pub(super) entry: f64,
@@ -465,6 +468,44 @@ impl SingingPosture {
         b[Larynx.index()].value += k * (0.36 * lift + 0.18 * self.mid_front);
     }
 
+    /// Wait for real cycles, including on a pickup too short for the
+    /// held-note pitch preparation. Neither the microphone nor a room
+    /// reflection can advance this handoff. Pressure bands are model choices.
+    pub fn sense_breath(&mut self, b: &[Blended; N_CONTROL], s: &VoiceSource, pedal: f64, tissue: &TissueState, start: u32) {
+        if !self.scored_pitch || self.release > 0.0 || self.other_opening > 0.0 || b[ControlKey::CLOSURE.index()].value > 0.0
+            || !s.voiced || s.lungs <= 0.0 || s.lung_support <= 0.0 || s.pressure <= 4.5 || s.pressure >= 9.0
+        {
+            return;
+        }
+        let breath = b[ControlKey::BREATH.index()];
+        let score = js_min(1.0, breath.value * js_min(1.0, breath.weight));
+        let cycles = tissue.cycles.wrapping_sub(start) as f64;
+        if score <= pedal || cycles <= 1.0 {
+            return;
+        }
+        let high = smoothstep(135.0, 275.0, b[ControlKey::F0.index()].value);
+        let soft = smoothstep(4.5, 6.5, s.pressure) * smoothstep(9.0, 6.5, s.pressure);
+        let motion = smoothstep(1.0, 5.0, cycles) * clamp(tissue.voicing, 0.0, 1.0);
+        let pickup = high * soft * clamp(s.lungs, 0.0, 1.0) * motion * smoothstep(0.0, 0.18, score - pedal);
+        self.pickup = pickup * clamp(s.lung_support, 0.0, 1.0) * clamp(s.natural, 0.0, 1.0);
+        self.settled = pickup * smoothstep(8.0, 22.0, cycles);
+    }
+
+    /// A quicker approach to the same pressure target, then yield the
+    /// extra pressure and some of the closing effort as vibration settles.
+    pub fn take_up(&self, age: f64) -> f64 {
+        1.0 + 1.75 * self.pickup * smoothstep(0.140, 0.070, age)
+    }
+
+    pub fn closure_relief(&self, s: &VoiceSource, stretch: f64, breath: f64, age: f64) -> f64 {
+        if self.settled == 0.0 || age >= 0.420 {
+            return 0.0;
+        }
+        let below = smoothstep(0.0, 0.06, 1.0 - breath) * smoothstep(0.50, 0.78, breath);
+        let arrival = smoothstep(0.075, 0.205, age) * smoothstep(0.420, 0.230, age);
+        0.60 * smoothstep(135.0, 275.0, stretch) * self.settled * (below * arrival) * clamp(s.lung_support, 0.0, 1.0)
+    }
+
     /// Breath multiplier and fraction of the scored glottal opening.
     pub fn coordinate(&self, b: &[Blended; N_CONTROL], source: &VoiceSource, age: f64, natural: f64) -> (f64, f64) {
         let requested = b[ControlKey::BREATH.index()].value;
@@ -477,7 +518,7 @@ impl SingingPosture {
             // pressure falls very far below the sustained note.
             let arrive = smoothstep(0.075, 0.205, age) * smoothstep(0.420, 0.230, age);
             let dip = smoothstep(0.50, 0.78, requested) * js_max(0.0, 1.0 - requested);
-            breath += 0.42 * natural * clamp(source.lung_support, 0.0, 1.0) * arrive * dip;
+            breath += 0.42 * natural * clamp(source.lung_support, 0.0, 1.0) * arrive * dip * (1.0 - self.settled);
         }
         if self.support > 0.0 {
             breath *= 1.0 + self.support * smoothstep(14.0, 8.0, source.pressure * requested);
@@ -618,6 +659,40 @@ mod tests {
     fn opening(hz: f64, rise: f64, fall: f64, at: f64) -> Gesture {
         let target = Targets::default().with(ControlKey::F0, hz);
         Gesture::new(at, at, rise, fall, 6.0, target).label("intonation")
+    }
+
+    #[test]
+    fn a_quiet_pickup_follows_the_folds_and_leaves_a_consonant_alone() {
+        let start = u32::MAX - 3;
+        let source = VoiceSource { pressure: 6.5, ..supported() };
+        let mut b = [Blended::default(); N_CONTROL];
+        b[ControlKey::BREATH.index()] = Blended { weight: 2.0, value: 0.85, ..Default::default() };
+        b[ControlKey::F0.index()] = Blended { weight: 6.0, value: 360.0, ..Default::default() };
+        let sense = |mut p: SingingPosture, blend: &[Blended; N_CONTROL], n, voicing| {
+            let tissue = TissueState { cycles: start.wrapping_add(n), voicing, ..Default::default() };
+            p.sense_breath(blend, &source, 0.0, &tissue, start);
+            p
+        };
+        let sung = || SingingPosture { scored_pitch: true, ..Default::default() };
+        assert_eq!(sense(sung(), &b, 1, 1.0).take_up(0.05), 1.0);
+        assert_eq!(sense(sung(), &b, 25, 0.0).take_up(0.05), 1.0);
+        let first = sense(sung(), &b, 5, 1.0);
+        assert!(first.take_up(0.05) > 2.0);
+        assert_eq!(first.take_up(0.15), 1.0);
+        assert_eq!(first.closure_relief(&source, 360.0, 0.85, 0.2), 0.0);
+        let steady = sense(sung(), &b, 25, 1.0);
+        let relief = |q: &SingingPosture| q.closure_relief(&source, 360.0, 0.85, 0.2);
+        assert!((0.4..0.6).contains(&relief(&steady)));
+        assert_eq!(steady.closure_relief(&source, 360.0, 1.0, 0.2), 0.0);
+        assert_eq!(steady.closure_relief(&source, 360.0, 0.85, 0.42), 0.0);
+        assert_eq!(steady.coordinate(&b, &source, 0.2, 1.0).0, 0.85);
+        assert!(first.coordinate(&b, &source, 0.2, 1.0).0 > 0.85);
+        for other in [SingingPosture::default(), SingingPosture { release: 0.1, ..sung() },
+                      SingingPosture { other_opening: 1.0, ..sung() }] {
+            assert_eq!(relief(&sense(other, &b, 25, 1.0)), 0.0);
+        }
+        b[ControlKey::CLOSURE.index()].value = 0.1;
+        assert_eq!(relief(&sense(sung(), &b, 25, 1.0)), 0.0);
     }
 
     #[test]

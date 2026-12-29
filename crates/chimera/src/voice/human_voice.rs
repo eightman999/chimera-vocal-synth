@@ -403,6 +403,10 @@ pub struct HumanVoice {
     score_breath_hold: f64,
     /// Time from the start of an outbreath, capped once the onset has passed.
     phrase_age: f64,
+    /// Counts from the last quiet breath. A tissue cycle can straddle a control tick.
+    phrase_cycles: u32,
+    /// Fraction of driven posterior closure withheld during a light attack.
+    closure_relief: f64,
     p_lung: f64,
     /// lung pressure applied this sample, ramped toward `p_lung` across the control block
     p_lung_now: f64,
@@ -692,6 +696,8 @@ impl HumanVoice {
             gate_target: 0.0,
             score_breath_hold: 0.0,
             phrase_age: 0.0,
+            phrase_cycles: 0,
+            closure_relief: 0.0,
             p_lung: 0.0,
             p_lung_now: 0.0,
             p_lung_step: 0.0,
@@ -948,7 +954,7 @@ impl HumanVoice {
         let nat = clamp(s.natural, 0.0, 1.0);
         let gap = 0.008 + 0.03 * s.breathiness;
         // a singer's folds leave next to none of it, unless the voice is soft
-        g.closed_gap = NAT_CLOSED_GAP * (1.0 - soft) * k2;
+        g.closed_gap = NAT_CLOSED_GAP * (1.0 - soft) * k2 * (1.0 - self.closure_relief);
         g.contact_strength = 1.0 - soft;
         g.inverse_area_scale = 1.0 / k2;
         // Length sets the vibrating area and pitch range. How firmly the
@@ -1220,6 +1226,7 @@ impl HumanVoice {
             if motion > 0.0 {
                 posture.shape(&mut self.blend, self.airway.body.scale, nat);
                 posture.forte(&mut self.blend, self.source.pressure, nat, self.vowel_dynamics);
+                posture.sense_breath(&self.blend, &self.source, self.gate_target, self.glottis.tissue_state(), self.phrase_cycles);
             }
             if nat > 0.0 {
                 shape_swell(&mut self.blend, nat);
@@ -1342,7 +1349,7 @@ impl HumanVoice {
             }
         }
         let tau = if gate_goal > self.gate {
-            0.025 * (1.0 - 0.55 * attack)
+            0.025 * (1.0 - 0.55 * attack) / posture.take_up(self.phrase_age)
         } else if self.score_breath_hold > 0.0 {
             0.02
         } else {
@@ -1363,6 +1370,16 @@ impl HumanVoice {
         }
         crate::airway::network::tiny(&mut self.lim_env);
         crate::airway::network::tiny(&mut self.lung_flow);
+        // The two margins still vibrate freely. Relax only the part of
+        // posterior closure that the natural source supplies under pressure.
+        let stretch = f0_target * self.airway.body.fold_length;
+        let relief = posture.closure_relief(&self.source, stretch, breath_val, self.phrase_age);
+        if relief != self.closure_relief {
+            self.closure_relief = relief;
+            let scale = self.airway.body.scale;
+            let g = &mut self.glottis.params;
+            g.closed_gap = NAT_CLOSED_GAP * g.contact_strength * (scale * scale) * (1.0 - relief);
+        }
         let tilt = self.fold_preparation.step(&posture, &self.source, self.glottis.tissue_state(), self.phrase_age, dt);
         // the lungs: what the breath delivers of the pressure asked for, by the air left (off: all of it)
         let lungs = if self.source.lungs > 0.0 {
@@ -1528,6 +1545,7 @@ impl HumanVoice {
         self.glottis.params.posterior = self.base_posterior;
         if self.gate < LUNG_OFF && goal < LUNG_OFF {
             self.phrase_age = 0.0;
+            self.phrase_cycles = self.glottis.tissue_state().cycles;
             return 0.0;
         }
         let t = self.phrase_age;
