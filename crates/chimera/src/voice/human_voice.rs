@@ -1350,8 +1350,12 @@ impl HumanVoice {
         // the lungs: what the breath delivers of the pressure asked for, by the air left (off: all of it)
         let lungs = if self.source.lungs > 0.0 {
             let pitch = if posture.scored_pitch { self.score_f0 } else { None };
-            let available = breath_val * (1.0 + NAT_BREATH_DRIFT * nat * self.breath_wander);
             let drive = if self.fold_preparation.active() {
+                // Compare against the unattenuated breath target, before the score's
+                // opening ramp. A stronger pedal already supplies part of the rise.
+                // Never turn silence or an inward breath into a preparation cue.
+                let level = if breath_val > 0.0 { js_max(breath_val, self.gate_target) } else { breath_val };
+                let available = level * (1.0 + NAT_BREATH_DRIFT * nat * self.breath_wander);
                 posture.abdominal_drive(&self.score, &mut self.prepared_breath, available, self.phrase_age)
             } else {
                 0.0
@@ -1881,6 +1885,33 @@ mod attack_tests {
     use super::*;
     use crate::control::score::Targets;
     use crate::phonetics::sing::ENTRY_INTONATION;
+
+    #[test]
+    fn a_manual_breath_that_already_covers_the_swell_needs_no_extra_abdominal_drive() {
+        let recruitment = |gate: f64| {
+            let mut v = HumanVoice::new(48000.0, BODY_FEMALE, 2);
+            v.set_source(&SourcePatch {
+                natural: Some(1.0), lungs: Some(1.0), lung_support: Some(0.85), tissue: Some(1.0),
+                ..SourcePatch::NONE
+            });
+            v.set_gate(gate);
+            let pitch = |hz| Targets::default().with(ControlKey::F0, hz);
+            let air = |level| Targets::default().with(ControlKey::BREATH, level);
+            v.schedule(&[
+                Gesture::new(0.0, 1.4, 0.06, 0.06, 6.0, pitch(260.0)).label("pitch"),
+                Gesture::new(0.0, 0.0, ENTRY_INTONATION.0, ENTRY_INTONATION.1, 6.0, pitch(255.0)).label("intonation"),
+                Gesture::new(0.0, 0.3, 0.03, 0.2, 1.0, air(0.9)).label("breath"),
+                Gesture::new(0.5, 1.4, 0.2, 0.03, 1.0, air(1.2)).label("breath"),
+            ]);
+            v.render(&mut [0.0; 3200]);
+            assert!(v.fold_preparation.active());
+            v.wall.prepared(v.source.pressure)
+        };
+        let scored = recruitment(0.0);
+        assert!(scored > 0.0);
+        assert_eq!(recruitment(0.5), scored);
+        assert_eq!(recruitment(1.4), 0.0);
+    }
 
     #[test]
     fn a_late_breath_knot_can_complete_the_plan_and_cancellation_clears_the_motor() {
