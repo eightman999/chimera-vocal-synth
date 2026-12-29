@@ -293,7 +293,8 @@ pub struct AirwayNetwork {
     /// neighbour lists (CSR) for redistributing squeezed volume of nearly closed nodes
     nbr_start: Vec<usize>,
     nbr_list: Vec<usize>,
-    spill: Vec<f64>,
+    /// Step / acoustic compliance for ordinary sections. Only geometry changes this.
+    pressure_gain: Vec<f64>,
     /// band-limited moving-wall volume source (2-pole low-pass state per node)
     vol_src1: Vec<f64>,
     vol_src2: Vec<f64>,
@@ -451,7 +452,7 @@ impl AirwayNetwork {
             inv_amin: Vec::new(),
             nbr_start: Vec::new(),
             nbr_list: Vec::new(),
-            spill: Vec::new(),
+            pressure_gain: Vec::new(),
             vol_src1: Vec::new(),
             vol_src2: Vec::new(),
             vol_lp_coef: 0.0,
@@ -761,7 +762,7 @@ impl AirwayNetwork {
             self.nbr_list[fill_n[bb]] = a;
             fill_n[bb] += 1;
         }
-        self.spill = zf(n);
+        self.pressure_gain = zf(n);
         self.vol_src1 = zf(n);
         self.vol_src2 = zf(n);
         self.vol_lp_coef = 1.0 - exp((-2.0 * PI * self.volume_source_hz) / self.fs);
@@ -1089,7 +1090,7 @@ impl AirwayNetwork {
         let sq = self.squeeze_area;
         let vol_on = self.enable_volume_source;
         if vol_on {
-            self.spill.fill(0.0);
+            self.flow_sum.fill(0.0);
         }
         {
             // Give each sweep equally long checked slices: no per-node bounds checks
@@ -1097,7 +1098,8 @@ impl AirwayNetwork {
             let (area, amin, dx) = (&mut self.area[..n], &mut self.amin[..n], &mut self.dx[..n]);
             let (area_step, amin_step, dx_step) = (&self.area_step[..n], &self.amin_step[..n], &self.dx_step[..n]);
             let vol = &mut self.vol[..n];
-            let inj = &mut self.spill[..n]; // the per-node raw injection accumulator
+            // Reuse the flow buffer until the filtered injection is ready.
+            let inj = &mut self.flow_sum[..n];
             // After the first sweep, a zero-increment cell is clamped,
             // has constant volume and produces no raw injection. Moving
             // neighbours may still spill into it, so filter all n below.
@@ -1153,7 +1155,9 @@ impl AirwayNetwork {
             let (wall_perim, visc_f) = (&self.wall_perim[..n], &self.visc_f[..n]);
             let (inv_a, inv_amin) = (&mut self.inv_a[..n], &mut self.inv_amin[..n]);
             let (wall_surface, half_l, half_r) = (&mut self.wall_surface[..n], &mut self.half_l[..n], &mut self.half_r[..n]);
+            let pressure_gain = &mut self.pressure_gain[..n];
             for k in nodes {
+                pressure_gain[k] = t / (vol[k] / RHO_C2);
                 let a = area[k];
                 let d = dx[k];
                 let ia = 1.0 / (if a > 1e-6 { a } else { 1e-6 });
@@ -1167,22 +1171,23 @@ impl AirwayNetwork {
                 half_r[k] = wall_perim[k] * d * sa * ia * ia * visc_f[k];
             }
             self.inv_lsum[..n].fill(0.0);
-            self.flow_sum[..n].copy_from_slice(&self.ext_flow[..n]);
-            self.ext_flow[..n].fill(0.0);
         }
+        let ext_flow = &mut self.ext_flow[..n];
         if vol_on {
-            let spill = &self.spill[..n];
             let vol_src1 = &mut self.vol_src1[..n];
             let vol_src2 = &mut self.vol_src2[..n];
             let flow_sum = &mut self.flow_sum[..n];
             let c = self.vol_lp_coef;
             for k in 0..n {
-                vol_src1[k] += c * (spill[k] - vol_src1[k]);
+                vol_src1[k] += c * (flow_sum[k] - vol_src1[k]);
                 let s1 = vol_src1[k];
                 vol_src2[k] += c * (s1 - vol_src2[k]);
-                flow_sum[k] += vol_src2[k];
+                flow_sum[k] = ext_flow[k] + vol_src2[k];
             }
+        } else {
+            self.flow_sum[..n].copy_from_slice(ext_flow);
         }
+        ext_flow.fill(0.0);
 
         // 2) turbulence noise → series pressure sources
         self.psrc.fill(0.0);
@@ -1414,17 +1419,7 @@ impl AirwayNetwork {
         let is_junction = &self.is_junction[..n];
         let inv_lsum = &self.inv_lsum[..n];
         let t2 = t * t;
-        // Native builds can vectorize these independent pressure increments.
-        // Keep the existing scalar pass for wasm, where another sweep costs
-        // more. The volume source has finished with the spill scratch.
-        #[cfg(not(target_arch = "wasm32"))]
-        let rise = {
-            let rise = &mut self.spill[..n];
-            for k in 0..n {
-                rise[k] = (t / (vol[k] / RHO_C2)) * flow_sum[k];
-            }
-            rise
-        };
+        let pressure_gain = &self.pressure_gain[..n];
         let mut rad_total = wall_rad_sum;
         let cl = self.closed_area;
         for k in 0..n {
@@ -1465,9 +1460,8 @@ impl AirwayNetwork {
             }
             // Write in node order, so a sealed cell still sees the same
             // neighbours. Junctions and radiators need their own compliance.
-            #[cfg(not(target_arch = "wasm32"))]
             if rad_of[k] < 0 && !is_junction[k] {
-                p[k] += rise[k];
+                p[k] += pressure_gain[k] * flow_sum[k];
                 continue;
             }
             let mut c = vol[k] / RHO_C2;
@@ -1717,6 +1711,32 @@ impl AirwayNetwork {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_external_flow_pulse_is_not_a_wall_displacement_or_a_persistent_flow() {
+        let mut net = AirwayNetwork::new(96000.);
+        let cell = net.add_tube(TubeSpec::new("isolated", 1, 2., Area::Uniform(1.)));
+        net.finalize();
+        for (area, wall) in [(1., true), (0.5, false), (1.25, true)] {
+            net.set_tube_targets(cell, &[area], None, None);
+            net.snap_to_targets();
+            net.enable_volume_source = wall;
+            net.begin_block(16);
+            let mut run = net.geometry_run(16, 16);
+            let before = net.p[0];
+            let after = before + (net.t / (2. * area / RHO_C2)) * 0.7;
+            for i in 0..16 {
+                if i == 7 {
+                    net.ext_flow[0] = 0.7;
+                }
+                net.step_in_run(&mut run);
+                assert_eq!(net.p[0], if i < 7 { before } else { after });
+                assert_eq!(net.ext_flow[0], 0.);
+                assert_eq!(net.vol_src1[0], 0.);
+                assert_eq!(net.vol_src2[0], 0.);
+            }
+        }
+    }
 
     #[test]
     fn moving_section_still_displaces_air_into_both_stationary_neighbours() {
