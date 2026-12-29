@@ -83,3 +83,47 @@ fn keep_the_performers_breath_and_unassisted_closure() {
         }
     }
 }
+
+#[test]
+fn the_second_harmonic_survives_a_light_high_e() {
+    use chimera::analysis::fft::{Fft, hann, power_spectrum_db};
+
+    // The weak second harmonic is particularly audible on this vowel.
+    // Measure the radiated signal well after pickup and allow for pitch drift.
+    let rate = 44100.;
+    let mut v = solo(rate, BodyMix::FEMALE, &[vowel("e", 530., 1.5)]);
+    v.render(&mut vec![0.; 39690]);
+    let start = v.glottis.tissue_state().cycles;
+    let mut frame = vec![0.; 8820];
+    v.render(&mut frame);
+    let periods = v.glottis.tissue_state().cycles - start;
+    assert!((101..=111).contains(&periods), "{periods} periods in 200 ms");
+    let audio: Vec<_> = frame.iter().map(|&x| x as f64).collect();
+    let db = power_spectrum_db(&audio, &Fft::new(16384), &hann(audio.len()));
+    let peak = |hz: f64| {
+        db.iter().enumerate()
+            .filter(|(k, _)| (*k as f64 * rate / 16384. - hz).abs() < hz * 0.05)
+            .map(|(_, &v)| v).fold(f64::NEG_INFINITY, f64::max)
+    };
+    let tilt = peak(530.) - peak(1060.);
+    eprintln!("{periods} cycles, H1-H2 {tilt:.2} dB");
+    assert!(tilt < 28., "H1-H2 {tilt:.2} dB");
+    assert_eq!(v.source.upper_mass, 1.);
+}
+
+#[test]
+fn upper_register_support_does_not_follow_the_render_buffer() {
+    for rate in [16000, 48000, 96000] {
+        let mut whole = solo(rate as f64, BodyMix::FEMALE, &[vowel("u", 660., 1.5)]);
+        let mut split = whole.clone();
+        let mut a = vec![0.; rate];
+        let mut b = vec![0.; rate];
+        whole.render(&mut a);
+        for block in b.chunks_mut(97) {
+            split.render(block);
+        }
+        assert!(a == b && a.iter().all(|s| s.is_finite()), "{rate} Hz");
+        assert!(whole.glottis.tissue_state().cycles > 410, "{rate} Hz");
+        assert!(a[rate * 3 / 4..].iter().any(|s| s.abs() > 0.001));
+    }
+}

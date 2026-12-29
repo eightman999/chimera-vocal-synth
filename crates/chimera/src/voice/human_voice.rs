@@ -407,6 +407,8 @@ pub struct HumanVoice {
     phrase_cycles: u32,
     /// Fraction of driven posterior closure withheld during a light attack.
     closure_relief: f64,
+    /// Part of the upper margin left out of the moving mass in a light head voice.
+    upper_unloading: f64,
     p_lung: f64,
     /// lung pressure applied this sample, ramped toward `p_lung` across the control block
     p_lung_now: f64,
@@ -698,6 +700,7 @@ impl HumanVoice {
             phrase_age: 0.0,
             phrase_cycles: 0,
             closure_relief: 0.0,
+            upper_unloading: 0.0,
             p_lung: 0.0,
             p_lung_now: 0.0,
             p_lung_step: 0.0,
@@ -901,18 +904,35 @@ impl HumanVoice {
         self.release.invalidate();
         self.prepared_breath = None;
         self.fold_preparation = FoldPreparation::default();
+        self.set_fold_load(0.0, 0.0);
     }
 
     /// breath/voice on (1) or off (0); intermediate values scale the pressure
     pub fn set_gate(&mut self, level: f64) {
         self.gate_target = clamp(level, 0.0, 1.5);
+        if self.gate_target >= 1.0 {
+            self.set_fold_load(0.0, 0.0);
+        }
+    }
+
+    fn set_fold_load(&mut self, relief: f64, unloading: f64) {
+        if relief != self.closure_relief {
+            self.closure_relief = relief;
+            let scale = self.airway.body.scale;
+            let g = &mut self.glottis.params;
+            g.closed_gap = NAT_CLOSED_GAP * g.contact_strength * (scale * scale) * (1.0 - relief);
+        }
+        if unloading != self.upper_unloading {
+            self.upper_unloading = unloading;
+            self.apply_folds();
+        }
     }
 
     fn apply_folds(&mut self) {
         let s = self.source;
         let body = self.airway.body;
         let material = crate::sources::tissue::Material {
-            upper_mass: clamp(s.upper_mass, 0.8, 1.2),
+            upper_mass: js_max(0.8, clamp(s.upper_mass, 0.8, 1.2) * (1.0 - self.upper_unloading)),
             coupling: clamp(s.fold_coupling, 0.8, 1.2),
             damping: clamp(s.fold_damping, 0.8, 1.2),
             gap: clamp(s.rest_gap, 0.7, 1.3),
@@ -922,6 +942,10 @@ impl HumanVoice {
     }
 
     fn apply_source(&mut self) {
+        if !SingingPosture::can_lighten(&self.source) {
+            self.closure_relief = 0.0;
+            self.upper_unloading = 0.0;
+        }
         self.apply_folds();
         let s = self.source;
         let body = self.airway.body;
@@ -1374,12 +1398,12 @@ impl HumanVoice {
         // posterior closure that the natural source supplies under pressure.
         let stretch = f0_target * self.airway.body.fold_length;
         let relief = posture.closure_relief(&self.source, stretch, breath_val, self.phrase_age);
-        if relief != self.closure_relief {
-            self.closure_relief = relief;
-            let scale = self.airway.body.scale;
-            let g = &mut self.glottis.params;
-            g.closed_gap = NAT_CLOSED_GAP * g.contact_strength * (scale * scale) * (1.0 - relief);
-        }
+        // Recruitment changes over several cycles. The tissue solver
+        // slews the resulting mass to its target without resetting phase.
+        let goal = posture.upper_unloading(&self.source, stretch, score_breath, self.phrase_age);
+        let delta = goal - self.upper_unloading;
+        let unloading = if delta.abs() < 1e-7 { goal } else { self.upper_unloading + dt / (0.025 + dt) * delta };
+        self.set_fold_load(relief, unloading);
         let tilt = self.fold_preparation.step(&posture, &self.source, self.glottis.tissue_state(), self.phrase_age, dt);
         // the lungs: what the breath delivers of the pressure asked for, by the air left (off: all of it)
         let lungs = if self.source.lungs > 0.0 {
@@ -1920,6 +1944,39 @@ mod attack_tests {
     use super::*;
     use crate::control::score::Targets;
     use crate::phonetics::sing::ENTRY_INTONATION;
+
+    #[test]
+    fn changing_the_material_keeps_recruitment_but_bypassing_the_singer_clears_it() {
+        let mut v = HumanVoice::new(48000.0, BODY_FEMALE, 2);
+        v.set_source(&SourcePatch {
+            pressure: Some(6.5), natural: Some(1.0), lungs: Some(1.0), lung_support: Some(0.85),
+            tissue: Some(1.0), ..SourcePatch::NONE
+        });
+        let gap = v.glottis.params.closed_gap;
+        v.set_fold_load(0.5, 0.12);
+        v.set_source(&SourcePatch { upper_mass: Some(0.85), ..SourcePatch::NONE });
+        assert_eq!(v.glottis.params.closed_gap, 0.5 * gap);
+        assert_eq!(v.upper_unloading, 0.12);
+        for patch in [
+            SourcePatch { pressure: Some(9.0), ..SourcePatch::NONE },
+            SourcePatch { lungs: Some(0.0), ..SourcePatch::NONE },
+            SourcePatch { natural: Some(0.0), ..SourcePatch::NONE },
+            SourcePatch { tissue: Some(0.0), ..SourcePatch::NONE },
+        ] {
+            let mut off = v.clone();
+            off.set_source(&patch);
+            assert_eq!(off.upper_unloading, 0.0);
+            assert_eq!(off.glottis.params.closed_gap, gap);
+            assert_eq!(off.source.upper_mass, 0.85);
+        }
+        let mut live = v.clone();
+        live.set_gate(1.0);
+        v.cancel_score();
+        for voice in [&live, &v] {
+            assert_eq!(voice.upper_unloading, 0.0);
+            assert_eq!(voice.glottis.params.closed_gap, gap);
+        }
+    }
 
     #[test]
     fn a_manual_breath_that_already_covers_the_swell_needs_no_extra_abdominal_drive() {

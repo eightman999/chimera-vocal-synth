@@ -468,12 +468,19 @@ impl SingingPosture {
         b[Larynx.index()].value += k * (0.36 * lift + 0.18 * self.mid_front);
     }
 
+    /// Restrict automatic lightening to supported mechanical singing.
+    /// Leave the threshold of phonation and the loud register alone.
+    pub fn can_lighten(s: &VoiceSource) -> bool {
+        s.voiced && s.tissue >= 0.5 && s.natural > 0.0 && s.lungs > 0.0 && s.lung_support > 0.0
+            && s.pressure > 4.5 && s.pressure < 9.0
+    }
+
     /// Wait for real cycles, including on a pickup too short for the
     /// held-note pitch preparation. Neither the microphone nor a room
     /// reflection can advance this handoff. Pressure bands are model choices.
     pub fn sense_breath(&mut self, b: &[Blended; N_CONTROL], s: &VoiceSource, pedal: f64, tissue: &TissueState, start: u32) {
         if !self.scored_pitch || self.release > 0.0 || self.other_opening > 0.0 || b[ControlKey::CLOSURE.index()].value > 0.0
-            || !s.voiced || s.lungs <= 0.0 || s.lung_support <= 0.0 || s.pressure <= 4.5 || s.pressure >= 9.0
+            || !Self::can_lighten(s)
         {
             return;
         }
@@ -504,6 +511,19 @@ impl SingingPosture {
         let below = smoothstep(0.0, 0.06, 1.0 - breath) * smoothstep(0.50, 0.78, breath);
         let arrival = smoothstep(0.075, 0.205, age) * smoothstep(0.420, 0.230, age);
         0.60 * smoothstep(135.0, 275.0, stretch) * self.settled * (below * arrival) * clamp(s.lung_support, 0.0, 1.0)
+    }
+
+    /// A smaller effective moving mass at the upper margin. The
+    /// anatomical setting and the mass of the lower edge stay fixed.
+    pub fn upper_unloading(&self, s: &VoiceSource, stretch: f64, breath: f64, age: f64) -> f64 {
+        if self.settled == 0.0 {
+            return 0.0;
+        }
+        // Use F0 times relative fold length. Short folds reach this
+        // regime at higher pitches than long ones.
+        let head = smoothstep(255.0, 350.0, stretch);
+        let supported = clamp(s.natural, 0.0, 1.0) * clamp(s.lung_support, 0.0, 1.0);
+        0.18 * self.settled * supported * head * smoothstep(0.25, 0.72, breath) * smoothstep(0.075, 0.205, age)
     }
 
     /// Breath multiplier and fraction of the scored glottal opening.
