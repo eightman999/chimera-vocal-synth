@@ -970,6 +970,19 @@ pub(crate) fn fit_exhale(g: &mut Gesture, at: f64) -> bool {
 
 /// Plan a whole melody: one utterance per phrase, so each phrase gets its own breath.
 pub fn plan_song(notes: &[SungNote], o: &SongOptions) -> Plan {
+    plan_song_after(notes, o, None)
+}
+
+/// A language may reserve a share of the preceding beat for a consonant.
+/// Never refit the performer's timing, even when that share is exceeded.
+fn automatic_share(syl: &Syllable) -> Option<f64> {
+    syl.onset_share.filter(|s| *s > 0.0 && syl.onset.iter().all(|c| c.dur.is_none() && (c.vot.is_none() || c.vot == syl.voice_lag)))
+}
+
+/// Like [`plan_song`], with the previous note's beat in the same seconds
+/// as `o.t0`. A short written rest can otherwise let an anticipated
+/// consonant cover the entire vowel of a separately planned phrase.
+pub fn plan_song_after(notes: &[SungNote], o: &SongOptions, previous_beat: Option<f64>) -> Plan {
     // with catch breaths, a long run without a phrase end breathes where a singer would
     // ([`auto_breath_points`]): the planner's own copy of the notes ends a phrase there
     let marked: Vec<SungNote>;
@@ -1072,10 +1085,7 @@ pub fn plan_song(notes: &[SungNote], o: &SongOptions) -> Plan {
         // A phrase-initial か used to close over almost the entire preceding
         // sixteenth. Honour the same share across the break, keeping its
         // phrase-initial articulation and any explicitly timed consonants.
-        let fit_across = natural > 0.0 && notes.get(j + 1).is_some_and(|n| {
-            n.syl.onset_share.is_some_and(|s| s > 0.0)
-                && n.syl.onset.iter().all(|c| c.dur.is_none() && (c.vot.is_none() || c.vot == n.syl.voice_lag))
-        });
+        let fit_across = natural > 0.0 && notes.get(j + 1).and_then(|n| automatic_share(&n.syl)).is_some();
         for k in i..j + usize::from(fit_across) {
             let Some(share) = notes[k + 1].syl.onset_share.filter(|s| *s > 0.0) else { continue };
             let lead = times[k + 1] - starts[k + 1];
@@ -1096,10 +1106,15 @@ pub fn plan_song(notes: &[SungNote], o: &SongOptions) -> Plan {
         // is where a render starts. A syllable that leads the beat (`Syllable::voice_lag`)
         // shortens its consonants to fit, as it does on a fast note: sung 90 ms earlier, 窗
         // chuang's began 13 ms before time 0 from a beat at 0.3 s, and the start was cut
-        if i == 0 && voice_lag(&notes[0].syl) > 0.0 {
+        if i == 0 {
             let lead = times[0] - starts[0];
             let cons = total(&onsets[0]) + lead;
-            let room = times[0] - PHRASE_LEAD;
+            let mut room = if voice_lag(&notes[0].syl) > 0.0 { times[0] - PHRASE_LEAD } else { cons };
+            if natural > 0.0 && let Some(prev) = previous_beat.filter(|p| p.is_finite() && *p < times[0])
+                && let Some(share) = automatic_share(&notes[0].syl)
+            {
+                room = js_min(room, share * (times[0] - prev));
+            }
             if cons > room && room > 0.0 {
                 let f = room / cons;
                 for c in onsets[0].iter_mut() {

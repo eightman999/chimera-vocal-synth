@@ -297,6 +297,8 @@ export interface SungShape {
  *  0..1 (omitted: the style's own): `kobushi` a quick turn before a note change, `shakuri` a scoop into a
  *  phrase's first note, `fall` a fall at its end, `vibratoLate` the vibrato starting late in a long note */
 export interface SongShape extends SungShape {
+  /** Previous note's beat in seconds on t0's clock, when a rest split the song into separate calls. */
+  previousBeat?: number;
   natural?: number;
   support?: number;
   meter?: number;

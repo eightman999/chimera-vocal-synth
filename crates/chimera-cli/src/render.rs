@@ -20,7 +20,7 @@ use chimera::phonetics::planner::{
 };
 use chimera::phonetics::sing::{
     LegatoFrom, NoteOnOptions, SongOptions, SungNote, midi_to_hz, plan_note_off, plan_note_on,
-    plan_song, singer_preset, STYLES,
+    plan_song, plan_song_after, singer_preset, STYLES,
 };
 use chimera::phonetics::songs::{DEMO_SONGS, DemoSong};
 use chimera::phonetics::mandarin::{MandarinLexicon, is_han};
@@ -1157,12 +1157,12 @@ pub fn notes(ctx: &Ctx, a: &[String]) -> Result<(), String> {
     let (mut t, mut k, mut end) = (t0, 0usize, 0.0f64);
     let mut phrase: Vec<SungNote> = Vec::new();
     let (mut start, mut beats, mut start_beats) = (t, 0.0f64, 0.0f64);
-    let flush = |phrase: &mut Vec<SungNote>, start: f64, start_beats: f64, v: &mut HumanVoice, end: &mut f64| {
-        if phrase.is_empty() {
-            return;
-        }
+    let mut previous_beat = None;
+    let mut flush = |phrase: &mut Vec<SungNote>, start: f64, start_beats: f64, finish: f64, v: &mut HumanVoice, end: &mut f64| {
+        let Some(last) = phrase.last() else { return };
         let bar_pos = if meter > 0.0 { (start_beats - upbeat).rem_euclid(meter) } else { 0.0 };
-        let plan = plan_song(phrase, &SongOptions { body: mix, bpm, t0: start, vibrato, natural, support, openness, meter, bar_pos, accent, style: style.clone(), posture, nasal, kobushi, shakuri, fall, vibrato_late, register, pitch_adapt, catch_breath, lungs: v.source.lungs, vibrato_shape });
+        let plan = plan_song_after(phrase, &SongOptions { body: mix, bpm, t0: start, vibrato, natural, support, openness, meter, bar_pos, accent, style: style.clone(), posture, nasal, kobushi, shakuri, fall, vibrato_late, register, pitch_adapt, catch_breath, lungs: v.source.lungs, vibrato_shape }, previous_beat);
+        previous_beat = Some(finish - last.beats * beat);
         v.schedule(&plan.gestures);
         *end = js_max(*end, plan.end);
         phrase.clear();
@@ -1176,12 +1176,12 @@ pub fn notes(ctx: &Ctx, a: &[String]) -> Result<(), String> {
             phrase.push(SungNote { midi: n[0], beats: n[1], syl: syl[k].clone() });
             k += 1;
         } else {
-            flush(&mut phrase, start, start_beats, &mut v, &mut end);
+            flush(&mut phrase, start, start_beats, t, &mut v, &mut end);
         }
         t += n[1] * beat;
         beats += n[1];
     }
-    flush(&mut phrase, start, start_beats, &mut v, &mut end);
+    flush(&mut phrase, start, start_beats, t, &mut v, &mut end);
     if mass_file.is_some() || j.get("bodyMass").is_some() {
         let wav = Some(out_name.as_str());
         check_output_path("WAV", &out_name, &[Some(input), voice_file, mass_file])?;

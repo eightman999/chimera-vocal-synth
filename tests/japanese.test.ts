@@ -5,7 +5,7 @@ import { describe, expect, test } from "bun:test";
 import { initEngine } from "./harness.ts";
 
 await initEngine();
-const { hasKana, japanesePhrases, lyricsToSyllables, planPhrases, DEMO_SONGS } = await import("../src/wasm/engine.ts");
+const { hasKana, japanesePhrases, lyricsToSyllables, planPhrases, planSong, DEMO_SONGS } = await import("../src/wasm/engine.ts");
 
 describe("Japanese lyrics in the web app", () => {
   test("kana are sung one note per mora, beside Latin and Hangul words", () => {
@@ -18,6 +18,28 @@ describe("Japanese lyrics in the web app", () => {
     expect(s[6]!.melisma).toBe(true); // こう sings oo
     expect(s.slice(7, 9).map((x) => x.text)).toEqual(["빵", "야"]);
     expect(s.length).toBeGreaterThan(9);
+  });
+
+  test("a pickup after a rest leaves room for the previous vowel", () => {
+    const body = { female: 0, child: 0 };
+    const options = { body, t0: 1, bpm: 120, natural: 1, vibrato: 0 };
+    const [a, sa] = lyricsToSyllables("あさ");
+    const note = { syl: sa!, midi: 60, beats: 0.6 };
+    const p = planSong([note], { ...options, previousBeat: 0.88 });
+    const joined = planSong(
+      [{ syl: { ...a!, phraseEnd: true }, midi: 60, beats: 0.24 }, note],
+      { ...options, t0: 0.88 },
+    );
+    expect(p.segments[0]!.t0).toBeCloseTo(1 - 0.12 * 0.45, 8);
+    expect(p.segments[0]!.t0).toBeCloseTo(joined.segments[1]!.t0, 8);
+    // Voicing lags the vowel segment. Its lead shrinks with the consonant.
+    expect(p.segments[1]!.t0).toBeCloseTo(joined.segments[2]!.t0, 8);
+    expect(p.segments[1]!.t0).toBeLessThan(1);
+    const alone = planSong([note], options);
+    expect(alone.segments[0]!.t0).toBeLessThan(0.88);
+    expect(planSong([note], { ...options, previousBeat: 0.3 })).toEqual(alone);
+    const timed = { ...note, syl: { ...sa!, onset: [{ ...sa!.onset[0]!, dur: 0.095 }] } };
+    expect(planSong([timed], { ...options, previousBeat: 0.88 })).toEqual(planSong([timed], options));
   });
 
   test("kana read the same whichever language Latin script is in (EN/TR)", () => {

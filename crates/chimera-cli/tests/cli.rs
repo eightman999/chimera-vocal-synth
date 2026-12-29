@@ -420,6 +420,35 @@ fn render_notes_preset_matches_explicit_controls_and_respects_zero_overrides() {
 }
 
 #[test]
+fn a_rest_does_not_let_the_next_s_erase_a_short_sung_vowel() {
+    let json = tmp("rest-pickup.json");
+    let stem = tmp("rest-pickup");
+    std::fs::write(&json, r#"{
+        "bpm":60, "t0":0.3, "lyrics":"あさ", "notes":[[55,0.1],[0,0.02],[55,0.1]],
+        "preset":"solo", "natural":1, "vibrato":0, "shakuri":0, "fall":0, "kobushi":0,
+        "source":{"tissue":1,"natural":1,"lungs":1,"lungSupport":0.85,"pressure":9}
+    }"#).unwrap();
+    chimera(&["render", "notes", &json, &stem, "male"]);
+    let bytes = std::fs::read(format!("{stem}.wav")).unwrap();
+    let x: Vec<_> = bytes[44..].chunks_exact(2)
+        .map(|b| i16::from_le_bytes([b[0], b[1]]) as f64 / 32768.).collect();
+    // /s/ itself was loud. Check for a periodic vowel at 196 Hz
+    // (245 samples per cycle) somewhere on each 100 ms note.
+    for ms in [300, 420] {
+        let note = &x[ms * 48..(ms + 100) * 48];
+        assert!(note.windows(40 * 48).step_by(5 * 48).any(|frame| {
+            let mut product = 0.;
+            let mut energy = 0.;
+            for (&a, &b) in frame.iter().zip(&frame[245..]) {
+                product += 2. * a * b;
+                energy += a * a + b * b;
+            }
+            energy > 0.01 && product > 0.45 * energy
+        }), "missing voiced onset at {ms} ms");
+    }
+}
+
+#[test]
 fn render_notes_can_change_the_person_without_replacing_the_part() {
     use serde_json::{Value, json};
     let score = tmp("voice-file-score.json");
